@@ -1,0 +1,6 @@
+{
+  "name": "Open Attendance",
+  "description": "Open-source modular attendance platform (PIN to RFID) with centralized theming, pluggable database, and secure load-balanced architecture.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

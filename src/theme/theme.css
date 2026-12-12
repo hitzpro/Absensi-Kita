@@ -1,0 +1,108 @@
+/*
+ * ============================================================================
+ * OPEN ATTENDANCE — CENTRALIZED THEME FILE
+ * Edit this single file (or use the built-in Live Theme Editor) to control
+ * colors, typography, H1-H6 colors, radii, borders, and dark mode tokens.
+ * ============================================================================
+ */
+
+:root {
+  /* Typography */
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* 60-30-10 Surface & Neutral Palette (Light Mode) */
+  --color-bg: #ffffff;
+  --color-surface: #f8fafc;
+  --color-surface-elevated: #ffffff;
+  --color-surface-muted: #f1f5f9;
+
+  /* Ink & Borders */
+  --color-text: #0f172a;
+  --color-text-muted: #475569;
+  --color-text-subtle: #64748b;
+  --color-border: #e2e8f0;
+  --color-border-strong: #0f172a;
+
+  /* Heading Colors (H1 - H6) */
+  --color-h1: #0f172a;
+  --color-h2: #0f172a;
+  --color-h3: #1e293b;
+  --color-h4: #1e293b;
+  --color-h5: #334155;
+  --color-h6: #475569;
+
+  /* Primary Accent */
+  --color-accent: #0f172a;
+  --color-accent-hover: #1e293b;
+  --color-accent-text: #ffffff;
+
+  /* Semantic Status Colors (always paired with explicit text/icon) */
+  --color-success: #16a34a;
+  --color-success-bg: #f0fdf4;
+  --color-success-border: #bbf7d0;
+
+  --color-warning: #d97706;
+  --color-warning-bg: #fffbeb;
+  --color-warning-border: #fde68a;
+
+  --color-danger: #dc2626;
+  --color-danger-bg: #fef2f2;
+  --color-danger-border: #fecaca;
+
+  --color-info: #2563eb;
+  --color-info-bg: #eff6ff;
+  --color-info-border: #bfdbfe;
+
+  /* Geometry & Motion */
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --border-width: 1px;
+  --card-shadow: none;
+  --focus-ring: 0 0 0 2px #ffffff, 0 0 0 4px #0f172a;
+  --transition-fast: 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dark {
+  --color-bg: #0b1120;
+  --color-surface: #0f172a;
+  --color-surface-elevated: #111a2e;
+  --color-surface-muted: #1e293b;
+
+  --color-text: #f8fafc;
+  --color-text-muted: #cbd5e1;
+  --color-text-subtle: #94a3b8;
+  --color-border: #1e293b;
+  --color-border-strong: #94a3b8;
+
+  --color-h1: #f8fafc;
+  --color-h2: #f8fafc;
+  --color-h3: #e2e8f0;
+  --color-h4: #e2e8f0;
+  --color-h5: #cbd5e1;
+  --color-h6: #94a3b8;
+
+  --color-accent: #f8fafc;
+  --color-accent-hover: #e2e8f0;
+  --color-accent-text: #0f172a;
+
+  --color-success: #4ade80;
+  --color-success-bg: #052e16;
+  --color-success-border: #166534;
+
+  --color-warning: #fbbf24;
+  --color-warning-bg: #2e1d05;
+  --color-warning-border: #92400e;
+
+  --color-danger: #f87171;
+  --color-danger-bg: #2c0b0e;
+  --color-danger-border: #991b1b;
+
+  --color-info: #60a5fa;
+  --color-info-bg: #0c1d3d;
+  --color-info-border: #1e40af;
+
+  --focus-ring: 0 0 0 2px #0f172a, 0 0 0 4px #f8fafc;
+}

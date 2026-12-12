@@ -1,0 +1,94 @@
+import type { ReactNode } from 'react';
+import { useTheme } from '../../theme/ThemeContext';
+import type { TableStylePreset } from '../../theme/themeConfig';
+
+export interface TableColumn<T> {
+  key: string;
+  header: string;
+  align?: 'left' | 'right';
+  render: (row: T) => ReactNode;
+}
+
+export interface TableProps<T> {
+  columns: Array<TableColumn<T>>;
+  rows: T[];
+  rowKey: (row: T) => string | number;
+  emptyText?: string;
+  stylePreset?: TableStylePreset;
+}
+
+export function Table<T>({
+  columns,
+  rows,
+  rowKey,
+  emptyText = 'Belum ada data untuk ditampilkan.',
+  stylePreset,
+}: TableProps<T>) {
+  const { draftTheme } = useTheme();
+  const activeStyle = stylePreset || draftTheme.tableStyle;
+
+  const isCompact = activeStyle === 'compact';
+  const isBordered = activeStyle === 'bordered';
+  const isStriped = activeStyle === 'striped';
+
+  const cellPadding = isCompact ? 'py-2 px-3' : 'py-3 px-4';
+
+  return (
+    <div
+      className={`overflow-x-auto rounded-[var(--radius-md)] ${
+        isBordered
+          ? 'border border-[var(--color-border-strong)] [border-width:var(--border-width)]'
+          : 'border border-[var(--color-border)]'
+      }`}
+    >
+      <table className="w-full text-left text-sm border-collapse">
+        <thead className="bg-[var(--color-surface)] border-b border-[var(--color-border)] text-xs text-[var(--color-text-muted)]">
+          <tr>
+            {columns.map((col) => (
+              <th
+                key={col.key}
+                className={`${cellPadding} font-semibold whitespace-nowrap ${
+                  col.align === 'right' ? 'text-right' : 'text-left'
+                } ${isBordered ? 'border-r last:border-r-0 border-[var(--color-border)]' : ''}`}
+              >
+                {col.header}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-[var(--color-border)] bg-[var(--color-bg)]">
+          {rows.length === 0 ? (
+            <tr>
+              <td
+                colSpan={columns.length}
+                className="py-8 px-4 text-center text-sm text-[var(--color-text-subtle)]"
+              >
+                {emptyText}
+              </td>
+            </tr>
+          ) : (
+            rows.map((row, idx) => (
+              <tr
+                key={rowKey(row)}
+                className={`transition-colors hover:bg-[var(--color-surface-muted)] ${
+                  isStriped && idx % 2 === 1 ? 'bg-[var(--color-surface)]' : ''
+                }`}
+              >
+                {columns.map((col) => (
+                  <td
+                    key={col.key}
+                    className={`${cellPadding} ${
+                      col.align === 'right' ? 'text-right tabular-nums font-mono' : 'text-left'
+                    } ${isBordered ? 'border-r last:border-r-0 border-[var(--color-border)]' : ''}`}
+                  >
+                    {col.render(row)}
+                  </td>
+                ))}
+              </tr>
+            ))
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
