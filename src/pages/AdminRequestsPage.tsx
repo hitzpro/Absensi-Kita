@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
+  ChevronDown,
   FileCheck2,
   Megaphone,
   MessageSquare,
@@ -84,6 +85,19 @@ export function AdminRequestsPage({
 }) {
   const { pushToast } = useToast();
   const [activeTab, setActiveTab] = useState<'requests' | 'announcements' | 'messages'>('requests');
+  const [tabMenuOpen, setTabMenuOpen] = useState(false);
+  const tabMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!tabMenuOpen) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (tabMenuRef.current && !tabMenuRef.current.contains(event.target as Node)) {
+        setTabMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [tabMenuOpen]);
 
   // Requests state
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
@@ -360,68 +374,111 @@ export function AdminRequestsPage({
     }
   };
 
+  const tabItems = [
+    { id: 'requests' as const, label: 'Pengajuan Masuk', Icon: FileCheck2, hasDot: pendingCount > 0 },
+    { id: 'announcements' as const, label: 'Pengumuman', Icon: Megaphone, hasDot: false },
+    { id: 'messages' as const, label: 'Kirim Pesan', Icon: MessageSquare, hasDot: false },
+  ];
+  const currentTabMeta = tabItems.find((t) => t.id === activeTab) || tabItems[0];
+  const CurrentTabIcon = currentTabMeta.Icon;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Pengajuan & Pengumuman</h1>
-          <p className="text-xs text-[var(--color-text-muted)] mt-0.5 tabular-nums">
-            {pendingCount > 0
-              ? `${pendingCount} pengajuan menunggu tinjauan`
-              : 'Semua pengajuan telah ditinjau'}
-          </p>
-        </div>
+        <h1 className="text-2xl font-bold tracking-tight">Pengajuan & Izin</h1>
 
-        <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-md)]">
+        <div className="relative" ref={tabMenuRef}>
           <button
             type="button"
-            onClick={() => setActiveTab('requests')}
-            className={`relative inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
-              activeTab === 'requests'
-                ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] font-semibold'
-                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-            }`}
+            onClick={() => setTabMenuOpen((v) => !v)}
+            aria-expanded={tabMenuOpen}
+            aria-haspopup="listbox"
+            className="h-9 min-w-[190px] px-3 inline-flex items-center justify-between gap-2.5 text-xs font-medium bg-[var(--color-bg)] text-[var(--color-text)] border-[1.5px] border-[var(--color-border-strong)] rounded-[var(--radius-md)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
           >
-            <FileCheck2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Pengajuan Masuk</span>
-            {pendingCount > 0 && (
-              <span
-                aria-label={`${pendingCount} menunggu tinjauan`}
-                className="w-2 h-2 rounded-full bg-[var(--color-danger)] shrink-0"
-              />
-            )}
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <CurrentTabIcon className="w-3.5 h-3.5 shrink-0 text-[var(--color-text-muted)]" aria-hidden="true" />
+              <span className="truncate">{currentTabMeta.label}</span>
+              {currentTabMeta.hasDot && (
+                <span
+                  aria-label={`${pendingCount} menunggu tinjauan`}
+                  className="w-2 h-2 rounded-full bg-[var(--color-danger)] shrink-0"
+                />
+              )}
+            </span>
+            <ChevronDown
+              className={`w-3.5 h-3.5 shrink-0 text-[var(--color-text-muted)] transition-transform duration-150 ${
+                tabMenuOpen ? 'rotate-180' : ''
+              }`}
+              aria-hidden="true"
+            />
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('announcements')}
-            className={`inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
-              activeTab === 'announcements'
-                ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] font-semibold'
-                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-            }`}
-          >
-            <Megaphone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Pengumuman</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('messages')}
-            className={`inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
-              activeTab === 'messages'
-                ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] font-semibold'
-                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-            }`}
-          >
-            <MessageSquare className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Kirim Pesan</span>
-          </button>
+
+          {tabMenuOpen && (
+            <div
+              role="listbox"
+              className="absolute right-0 top-full mt-1.5 z-30 w-52 py-1.5 rounded-[var(--radius-md)] bg-[var(--color-bg)] border-[1.5px] border-[var(--color-border-strong)] shadow-xl text-left"
+            >
+              {tabItems.map(({ id, label, Icon, hasDot }) => {
+                const selected = activeTab === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    onClick={() => {
+                      setActiveTab(id);
+                      setTabMenuOpen(false);
+                    }}
+                    className={`w-full px-3.5 py-2 text-xs font-medium flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                      selected
+                        ? 'bg-[var(--color-surface-muted)] text-[var(--color-text)] font-semibold'
+                        : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface)]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2.5 min-w-0">
+                      <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{label}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 shrink-0">
+                      {hasDot && (
+                        <span className="w-2 h-2 rounded-full bg-[var(--color-danger)]" />
+                      )}
+                      {selected && <Check className="w-3.5 h-3.5 text-[var(--color-accent)]" aria-hidden="true" />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
       {activeTab === 'requests' && (
         <Card>
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-            <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--color-surface-muted)] rounded-[var(--radius-md)]">
+          <div className="flex items-center justify-between gap-3 mb-5">
+            {/* Mobile: Status Dropdown */}
+            <div className="sm:hidden flex-1 min-w-0">
+              <select
+                value={statusFilter}
+                aria-label="Filter status pengajuan"
+                onChange={(e) => {
+                  setStatusFilter(e.target.value as 'all' | 'pending' | 'approved' | 'rejected');
+                  setPage(1);
+                }}
+                className="w-full h-9 px-3 text-xs font-medium bg-[var(--color-bg)] text-[var(--color-text)] border-[1.5px] border-[var(--color-border-strong)] rounded-[var(--radius-md)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
+              >
+                <option value="all">Semua</option>
+                <option value="pending">
+                  Menunggu{pendingCount > 0 ? ` (${pendingCount})` : ''}
+                </option>
+                <option value="approved">Disetujui</option>
+                <option value="rejected">Ditolak</option>
+              </select>
+            </div>
+
+            {/* Desktop: Segmented Tabs */}
+            <div className="hidden sm:flex flex-wrap items-center gap-1 p-1 bg-[var(--color-surface-muted)] rounded-[var(--radius-md)]">
               {(
                 [
                   ['all', 'Semua'],
@@ -451,17 +508,18 @@ export function AdminRequestsPage({
               ))}
             </div>
 
-            <Button
-              variant="outline"
-              size="sm"
+            <button
+              type="button"
               onClick={() => void loadRequests(page, statusFilter)}
+              aria-label="Segarkan daftar pengajuan"
+              title="Segarkan"
+              className="w-9 h-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-[var(--color-bg)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer shrink-0"
             >
               <RefreshCw
-                className={`w-3.5 h-3.5 shrink-0 ${loadingReq ? 'animate-spin' : ''}`}
+                className={`w-4 h-4 ${loadingReq ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
-              Segarkan
-            </Button>
+            </button>
           </div>
 
           <Table
@@ -482,25 +540,30 @@ export function AdminRequestsPage({
                 ),
               },
               {
-                key: 'detail',
-                header: 'Jenis & Detail',
+                key: 'category',
+                header: 'Jenis',
                 render: (r) => (
-                  <div className="space-y-0.5 max-w-xs">
-                    <p className="text-sm font-medium">
-                      {r.title || CATEGORY_LABELS[r.category] || r.category}
-                    </p>
-                    <p className="text-xs text-[var(--color-text-muted)]">
-                      {r.reason}
-                      {r.requestedTime ? ` · Jam ${r.requestedTime}` : ''}
-                      {r.courseName ? ` · ${r.courseName}` : ''}
-                    </p>
-                    {r.adminNote && (
-                      <p className="text-xs text-[var(--color-text-subtle)]">
-                        Catatan admin: {r.adminNote}
-                      </p>
-                    )}
-                  </div>
+                  <span className="text-sm font-medium whitespace-nowrap">
+                    {CATEGORY_LABELS[r.category] || r.title || r.category}
+                  </span>
                 ),
+              },
+              {
+                key: 'detail',
+                header: 'Detail',
+                render: (r) => {
+                  const categoryLabel = CATEGORY_LABELS[r.category];
+                  const hasDistinctTitle =
+                    r.title &&
+                    (!categoryLabel ||
+                      r.title.trim().toLowerCase() !== categoryLabel.toLowerCase());
+                  const summaryText = hasDistinctTitle ? r.title : r.reason || r.title || '—';
+                  return (
+                    <span className="text-xs text-[var(--color-text)] max-w-xs block truncate">
+                      {summaryText}
+                    </span>
+                  );
+                },
               },
               {
                 key: 'date',
@@ -573,9 +636,10 @@ export function AdminRequestsPage({
             <div className="space-y-4 text-left">
               <Input
                 label="Judul Pengumuman"
+                labelClassName="block text-xs font-medium text-[var(--color-text-muted)]"
                 value={annTitle}
                 onChange={(e) => setAnnTitle(e.target.value)}
-                placeholder="Contoh: Jadwal Operasional Libur"
+                placeholder="Masukkan judul pengumuman"
               />
               <div>
                 <label className="block text-xs font-medium text-[var(--color-text-muted)] mb-1.5">
@@ -585,8 +649,8 @@ export function AdminRequestsPage({
                   rows={4}
                   value={annBody}
                   onChange={(e) => setAnnBody(e.target.value)}
-                  placeholder="Tuliskan pengumuman untuk ditampilkan di Portal User..."
-                  className="w-full px-3 py-2 text-sm bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-md)] focus:outline-none focus:border-[var(--color-accent)]"
+                  placeholder="Tulis isi pengumuman..."
+                  className="w-full px-3 py-2 text-sm bg-[var(--color-bg)] border-[1.5px] border-[var(--color-border-strong)] rounded-[var(--radius-md)] placeholder:text-[var(--color-text-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] focus:border-[var(--color-accent)]"
                 />
               </div>
               <Button
@@ -662,7 +726,7 @@ export function AdminRequestsPage({
                 <select
                   value={msgTarget}
                   onChange={(e) => setMsgTarget(e.target.value)}
-                  className="w-full h-10 px-3 text-sm bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-md)] focus:outline-none focus:border-[var(--color-accent)]"
+                  className="w-full h-10 px-3 text-sm bg-[var(--color-bg)] border-[1.5px] border-[var(--color-border-strong)] rounded-[var(--radius-md)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] focus:border-[var(--color-accent)]"
                 >
                   <option value="all">Semua Anggota Aktif</option>
                   {memberOptions.map((m) => (
@@ -674,9 +738,10 @@ export function AdminRequestsPage({
               </div>
               <Input
                 label="Judul Pesan"
+                labelClassName="block text-xs font-medium text-[var(--color-text-muted)]"
                 value={msgTitle}
                 onChange={(e) => setMsgTitle(e.target.value)}
-                placeholder="Contoh: Pemberitahuan Kartu RFID / Jadwal"
+                placeholder="Masukkan judul pesan"
               />
               <div>
                 <label className="block text-xs font-medium text-[var(--color-text-muted)] mb-1.5">
@@ -686,8 +751,8 @@ export function AdminRequestsPage({
                   rows={4}
                   value={msgBody}
                   onChange={(e) => setMsgBody(e.target.value)}
-                  placeholder="Pesan akan masuk langsung ke menu Notifikasi pada Portal User..."
-                  className="w-full px-3 py-2 text-sm bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-md)] focus:outline-none focus:border-[var(--color-accent)]"
+                  placeholder="Tulis isi pesan..."
+                  className="w-full px-3 py-2 text-sm bg-[var(--color-bg)] border-[1.5px] border-[var(--color-border-strong)] rounded-[var(--radius-md)] placeholder:text-[var(--color-text-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] focus:border-[var(--color-accent)]"
                 />
               </div>
               <Button
@@ -758,6 +823,7 @@ export function AdminRequestsPage({
       {/* Review / Edit Status Modal */}
       <Modal
         open={reviewTarget !== null}
+        mode="drawer"
         variant={reviewDecision === 'approved' ? 'success' : 'warning'}
         onClose={() => setReviewTarget(null)}
         title={`${
@@ -839,13 +905,10 @@ export function AdminRequestsPage({
 
           <Input
             label="Catatan Admin (Opsional)"
+            labelClassName="block text-xs font-medium text-[var(--color-text-muted)]"
             value={adminNote}
             onChange={(e) => setAdminNote(e.target.value)}
-            placeholder={
-              reviewDecision === 'approved'
-                ? 'Contoh: Disetujui, tetap jaga komunikasi tim'
-                : 'Contoh: Lampiran atau jam koreksi belum sesuai'
-            }
+            placeholder="Tambahkan catatan (opsional)"
           />
 
           {reviewDecision === 'approved' && reviewTarget?.category === 'correction' && (

@@ -6,8 +6,12 @@ export type ModalVariant = 'default' | 'success' | 'error' | 'warning' | 'info';
 export interface ModalProps {
   open: boolean;
   variant?: ModalVariant;
+  /** 'drawer' renders as a bottom sheet on mobile and centered modal on desktop (use for input/form modals); 'dialog' stays centered on all viewports (use for alerts/confirmations). */
+  mode?: 'dialog' | 'drawer';
   title: string;
-  description?: string;
+  description?: ReactNode;
+  subtitleLeft?: ReactNode;
+  subtitleRight?: ReactNode;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
@@ -15,34 +19,40 @@ export interface ModalProps {
 
 const modalVariantMeta: Record<
   ModalVariant,
-  { border: string; iconClass: string; badgeText?: string; Icon?: typeof Info }
+  {
+    border: string;
+    iconClass: string;
+    iconBgClass: string;
+    Icon?: typeof Info;
+  }
 > = {
   default: {
     border: 'border-[var(--color-border-strong)]',
     iconClass: 'text-[var(--color-text)]',
+    iconBgClass: 'bg-[var(--color-surface-muted)] border-[var(--color-border-strong)]',
   },
   success: {
     border: 'border-[var(--color-success-border)]',
     iconClass: 'text-[var(--color-success)]',
-    badgeText: 'Berhasil',
+    iconBgClass: 'bg-[var(--color-success-soft)] border-[var(--color-success-border)]',
     Icon: CheckCircle2,
   },
   error: {
     border: 'border-[var(--color-danger-border)]',
     iconClass: 'text-[var(--color-danger)]',
-    badgeText: 'Gagal',
+    iconBgClass: 'bg-[var(--color-danger-soft)] border-[var(--color-danger-border)]',
     Icon: XCircle,
   },
   warning: {
     border: 'border-[var(--color-warning-border)]',
     iconClass: 'text-[var(--color-warning)]',
-    badgeText: 'Peringatan',
+    iconBgClass: 'bg-[var(--color-warning-soft)] border-[var(--color-warning-border)]',
     Icon: AlertTriangle,
   },
   info: {
     border: 'border-[var(--color-info-border)]',
     iconClass: 'text-[var(--color-info)]',
-    badgeText: 'Informasi',
+    iconBgClass: 'bg-[var(--color-info-soft)] border-[var(--color-info-border)]',
     Icon: Info,
   },
 };
@@ -50,8 +60,11 @@ const modalVariantMeta: Record<
 export function Modal({
   open,
   variant = 'default',
+  mode = 'dialog',
   title,
   description,
+  subtitleLeft,
+  subtitleRight,
   onClose,
   children,
   footer,
@@ -71,35 +84,65 @@ export function Modal({
 
   const meta = modalVariantMeta[variant];
   const Icon = meta.Icon;
+  const hasSplitSubtitle = Boolean(subtitleLeft || subtitleRight);
+  const isDrawer = mode === 'drawer';
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[2px]"
+      className={`fixed inset-0 z-50 flex justify-center bg-slate-950/55 backdrop-blur-[2px] ${
+        isDrawer ? 'items-end sm:items-center p-0 sm:p-4' : 'items-center p-4'
+      }`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
       onClick={onClose}
     >
       <div
-        className={`w-full max-w-lg bg-[var(--color-bg)] border-2 rounded-[var(--radius-lg)] p-6 shadow-xl ${meta.border}`}
+        className={`w-full bg-[var(--color-surface)] border shadow-2xl flex flex-col max-h-[90vh] ${meta.border} ${
+          isDrawer
+            ? 'sm:max-w-lg rounded-t-2xl sm:rounded-[var(--radius-lg)] p-5 sm:p-6 border-b-0 sm:border-b'
+            : 'max-w-lg rounded-[var(--radius-lg)] p-6'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-4 pb-4 border-b border-[var(--color-border)]">
-          <div className="flex items-start gap-3 min-w-0">
+        {isDrawer && (
+          <div
+            aria-hidden="true"
+            className="sm:hidden w-10 h-1 rounded-full bg-[var(--color-border-strong)]/30 mx-auto mb-3 shrink-0"
+          />
+        )}
+
+        <div className="flex items-start justify-between gap-4 pb-4 border-b border-[var(--color-border)] shrink-0">
+          <div className="flex items-center gap-3.5 min-w-0 flex-1">
             {Icon && (
-              <Icon className={`w-5 h-5 shrink-0 mt-0.5 ${meta.iconClass}`} aria-hidden="true" />
+              <div
+                className={`w-11 h-11 rounded-[var(--radius-md)] border flex items-center justify-center shrink-0 ${meta.iconBgClass}`}
+              >
+                <Icon className={`w-6 h-6 shrink-0 ${meta.iconClass}`} aria-hidden="true" />
+              </div>
             )}
-            <div className="min-w-0">
-              {meta.badgeText && (
-                <p className={`text-xs font-semibold mb-0.5 ${meta.iconClass}`}>
-                  {meta.badgeText}
-                </p>
-              )}
-              <h3 id="modal-title" className="text-base font-semibold text-[var(--color-text)]">
+            <div className="flex flex-col min-w-0 flex-1 gap-1 text-left">
+              <h3
+                id="modal-title"
+                className="text-base font-semibold text-[var(--color-text)] leading-snug truncate"
+              >
                 {title}
               </h3>
-              {description && (
-                <p className="mt-1 text-sm text-[var(--color-text-muted)]">{description}</p>
+              {hasSplitSubtitle ? (
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--color-text-muted)]">
+                  {subtitleLeft && (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-[var(--radius-sm)] bg-[var(--color-surface-muted)] border border-[var(--color-border)] font-mono text-[11px] font-medium text-[var(--color-text)]">
+                      {subtitleLeft}
+                    </span>
+                  )}
+                  {subtitleRight && <span className="shrink-0">{subtitleRight}</span>}
+                </div>
+              ) : (
+                description && (
+                  <div className="text-xs text-[var(--color-text-muted)] leading-snug">
+                    {description}
+                  </div>
+                )
               )}
             </div>
           </div>
@@ -107,16 +150,18 @@ export function Modal({
             type="button"
             onClick={onClose}
             aria-label="Tutup dialog"
-            className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-text-subtle)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
+            className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-text-subtle)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="py-5 text-sm text-[var(--color-text)]">{children}</div>
+        <div className="py-5 text-sm text-[var(--color-text)] overflow-y-auto flex-1">
+          {children}
+        </div>
 
         {footer && (
-          <div className="flex flex-wrap items-center justify-end gap-3 pt-4 border-t border-[var(--color-border)]">
+          <div className="flex flex-wrap items-center justify-end gap-3 pt-4 border-t border-[var(--color-border)] shrink-0">
             {footer}
           </div>
         )}

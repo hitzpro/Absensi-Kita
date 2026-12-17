@@ -54,6 +54,7 @@ export interface DashboardSnapshot {
 
 export interface OperationalSettings {
   organizationName: string;
+  organizationLogo: string;
   workStartTime: string;
   workEndTime: string;
   lateToleranceMinutes: number;
@@ -1086,6 +1087,7 @@ export const attendanceRepository = {
     const map = await systemRepository.getSettingsMap();
     return {
       organizationName: map['organization_name'] || 'Open Attendance',
+      organizationLogo: map['organization_logo'] || '',
       workStartTime: map['work_start_time'] || '08:00',
       workEndTime: map['work_end_time'] || '17:00',
       lateToleranceMinutes: Math.max(0, Number(map['late_tolerance_minutes'] ?? 15) || 0),
@@ -1098,6 +1100,7 @@ export const attendanceRepository = {
   async updateOperationalSettings(input: OperationalSettings): Promise<OperationalSettings> {
     await Promise.all([
       systemRepository.upsertSetting('organization_name', input.organizationName),
+      systemRepository.upsertSetting('organization_logo', input.organizationLogo),
       systemRepository.upsertSetting('work_start_time', input.workStartTime),
       systemRepository.upsertSetting('work_end_time', input.workEndTime),
       systemRepository.upsertSetting(

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Eye, Plus, Save, Trash2 } from 'lucide-react';
+import { Plus, Save, Trash2 } from 'lucide-react';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -8,7 +8,6 @@ import { Modal } from '../components/ui/Modal';
 import { Table } from '../components/ui/Table';
 import { useToast } from '../components/ui/Toast';
 import {
-  getCurrentWeekdayKey,
   SOP_CATEGORY_LABELS,
   WEEKDAY_OPTIONS,
   type ScheduleSopConfig,
@@ -22,7 +21,6 @@ export interface ScheduleSopPageProps {
   saving: boolean;
   onChange: (next: ScheduleSopConfig) => void;
   onSave: () => Promise<void>;
-  onPreviewClosedKiosk: () => void;
 }
 
 type ScheduleSopTab = 'schedule' | 'sop' | 'violations';
@@ -59,7 +57,6 @@ export function ScheduleSopPage({
   saving,
   onChange,
   onSave,
-  onPreviewClosedKiosk,
 }: ScheduleSopPageProps) {
   const { pushToast } = useToast();
   const [activeTab, setActiveTab] = useState<ScheduleSopTab>('schedule');
@@ -70,10 +67,6 @@ export function ScheduleSopPage({
   const [newThreshold, setNewThreshold] = useState('');
   const [newSanction, setNewSanction] = useState('');
   const [newPoints, setNewPoints] = useState('10');
-
-  const todayKey = getCurrentWeekdayKey();
-  const isCurrentlyClosed =
-    config.schedule.isHolidayOverride || !config.schedule.activeDays[todayKey];
 
   const updateScheduleField = <K extends keyof ScheduleSopConfig['schedule']>(
     key: K,
@@ -163,95 +156,77 @@ export function ScheduleSopPage({
   };
 
   return (
-    <div className="space-y-5">
-      {/* Clean Header */}
+    <div className="space-y-6">
+      {/* Header: Title Left, Tab Switch Right */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <h1 className="text-2xl font-bold tracking-tight">Jadwal & SOP</h1>
-          <Badge
-            variant={isCurrentlyClosed ? 'warning' : 'success'}
-            label={isCurrentlyClosed ? 'Tutup / Libur' : 'Beroperasi'}
-          />
-        </div>
+        <h1 className="text-2xl font-bold tracking-tight">Jadwal & SOP</h1>
 
-        <div className="flex items-center gap-2.5">
-          <Button variant="outline" size="md" onClick={onPreviewClosedKiosk}>
-            <Eye className="w-4 h-4 shrink-0" aria-hidden="true" />
-            Pratinjau Kiosk
-          </Button>
-          <Button
-            variant="primary"
-            size="md"
-            loading={saving}
-            onClick={() => void handleSaveClick()}
-          >
-            <Save className="w-4 h-4 shrink-0" aria-hidden="true" />
-            Simpan
-          </Button>
+        <div
+          role="tablist"
+          aria-label="Tab Jadwal dan SOP"
+          className="inline-flex items-center gap-1 p-1 bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-md)]"
+        >
+          {(
+            [
+              ['schedule', 'Jadwal'],
+              ['sop', 'Aturan SOP'],
+              ['violations', 'Pelanggaran'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === id}
+              onClick={() => setActiveTab(id)}
+              className={`px-3.5 py-1.5 text-xs font-medium rounded-[var(--radius-sm)] transition-colors whitespace-nowrap cursor-pointer ${
+                activeTab === id
+                  ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] font-semibold'
+                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* Dedicated Tab Bar */}
-      <div
-        role="tablist"
-        className="inline-flex items-center gap-1 p-1 bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-md)]"
-      >
-        {(
-          [
-            ['schedule', 'Jadwal'],
-            ['sop', 'Aturan SOP'],
-            ['violations', 'Pelanggaran'],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === id}
-            onClick={() => setActiveTab(id)}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-[var(--radius-sm)] transition-colors whitespace-nowrap cursor-pointer ${
-              activeTab === id
-                ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] font-semibold'
-                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {/* TAB 1: JADWAL */}
+      {/* TAB 1: JADWAL — Vertical Categories + Bottom-Right Save Button */}
       {activeTab === 'schedule' && (
         <Card>
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 text-left">
-            {/* Left: Days & Hours */}
-            <div className="lg:col-span-7 space-y-5">
-              <div>
-                <p className="text-xs font-medium text-[var(--color-text-muted)] mb-2">
-                  Hari Aktif
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {WEEKDAY_OPTIONS.map((day) => {
-                    const active = Boolean(config.schedule.activeDays[day.key]);
-                    return (
-                      <button
-                        key={day.key}
-                        type="button"
-                        onClick={() => toggleDay(day.key)}
-                        className={`w-11 py-1.5 text-xs font-medium border rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] border-[var(--color-accent)]'
-                            : 'bg-[var(--color-bg)] text-[var(--color-text-muted)] border-[var(--color-border)] hover:text-[var(--color-text)]'
-                        }`}
-                      >
-                        {day.short}
-                      </button>
-                    );
-                  })}
-                </div>
+          <div className="flex flex-col divide-y divide-[var(--color-border)] text-left">
+            {/* Kategori 1: Hari Aktif */}
+            <section className="pb-6 space-y-3">
+              <h2 className="text-base font-semibold tracking-tight text-[var(--color-text)]">
+                Hari Aktif
+              </h2>
+              <div className="flex flex-wrap gap-2">
+                {WEEKDAY_OPTIONS.map((day) => {
+                  const active = Boolean(config.schedule.activeDays[day.key]);
+                  return (
+                    <button
+                      key={day.key}
+                      type="button"
+                      onClick={() => toggleDay(day.key)}
+                      className={`w-12 py-2 text-xs font-medium border rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] border-[var(--color-accent)]'
+                          : 'bg-[var(--color-bg)] text-[var(--color-text-muted)] border-[var(--color-border)] hover:text-[var(--color-text)] hover:border-[var(--color-border-strong)]'
+                      }`}
+                    >
+                      {day.short}
+                    </button>
+                  );
+                })}
               </div>
+            </section>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {/* Kategori 2: Kelola Waktu (2x2 Grid) */}
+            <section className="py-6 space-y-4">
+              <h2 className="text-base font-semibold tracking-tight text-[var(--color-text)]">
+                Kelola Waktu
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-2xl">
                 <Input
                   label="Buka"
                   type="time"
@@ -271,7 +246,7 @@ export function ScheduleSopPage({
                   onChange={(e) => updateScheduleField('workStartTime', e.target.value)}
                 />
                 <Input
-                  label="Telat (mnt)"
+                  label="Toleransi Terlambat (menit)"
                   type="number"
                   min={0}
                   max={240}
@@ -284,39 +259,58 @@ export function ScheduleSopPage({
                   }
                 />
               </div>
-            </div>
+            </section>
 
-            {/* Right: Holiday & Lock */}
-            <div className="lg:col-span-5 lg:border-l lg:border-[var(--color-border)] lg:pl-8 space-y-4">
-              <label className="flex items-center justify-between gap-3 cursor-pointer">
-                <span className="text-sm font-medium">Mode Libur / Tutup</span>
-                <input
-                  type="checkbox"
-                  checked={config.schedule.isHolidayOverride}
-                  onChange={(e) => updateScheduleField('isHolidayOverride', e.target.checked)}
-                  className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
+            {/* Kategori 3: Mode Libur */}
+            <section className="pt-6 space-y-4">
+              <h2 className="text-base font-semibold tracking-tight text-[var(--color-text)]">
+                Mode Libur
+              </h2>
+              <div className="space-y-4 max-w-2xl">
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <span className="text-sm font-medium text-[var(--color-text)]">
+                    Mode Libur / Tutup
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={config.schedule.isHolidayOverride}
+                    onChange={(e) => updateScheduleField('isHolidayOverride', e.target.checked)}
+                    className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
+                  />
+                </label>
+
+                <Input
+                  label="Keterangan Libur"
+                  value={config.schedule.holidayNote}
+                  onChange={(e) => updateScheduleField('holidayNote', e.target.value)}
+                  placeholder="Hari Libur Nasional"
                 />
-              </label>
 
-              <Input
-                label="Keterangan Libur"
-                value={config.schedule.holidayNote}
-                onChange={(e) => updateScheduleField('holidayNote', e.target.value)}
-                placeholder="Hari Libur Nasional"
-              />
+                <label className="flex items-center justify-between gap-3 pt-1 cursor-pointer">
+                  <span className="text-sm text-[var(--color-text-muted)]">
+                    Kunci PIN saat libur / tutup
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={config.schedule.enforceClosedState}
+                    onChange={(e) => updateScheduleField('enforceClosedState', e.target.checked)}
+                    className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
+                  />
+                </label>
+              </div>
+            </section>
+          </div>
 
-              <label className="flex items-center justify-between gap-3 pt-1 cursor-pointer">
-                <span className="text-sm text-[var(--color-text-muted)]">
-                  Kunci PIN saat libur / tutup
-                </span>
-                <input
-                  type="checkbox"
-                  checked={config.schedule.enforceClosedState}
-                  onChange={(e) => updateScheduleField('enforceClosedState', e.target.checked)}
-                  className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
-                />
-              </label>
-            </div>
+          <div className="flex justify-end pt-6 mt-6 border-t border-[var(--color-border)]">
+            <Button
+              variant="primary"
+              size="sm"
+              loading={saving}
+              onClick={() => void handleSaveClick()}
+            >
+              <Save className="w-4 h-4 shrink-0" aria-hidden="true" />
+              Simpan
+            </Button>
           </div>
         </Card>
       )}
@@ -379,6 +373,17 @@ export function ScheduleSopPage({
               },
             ]}
           />
+          <div className="flex justify-end pt-5 mt-5 border-t border-[var(--color-border)]">
+            <Button
+              variant="primary"
+              size="sm"
+              loading={saving}
+              onClick={() => void handleSaveClick()}
+            >
+              <Save className="w-4 h-4 shrink-0" aria-hidden="true" />
+              Simpan
+            </Button>
+          </div>
         </Card>
       )}
 
@@ -415,6 +420,7 @@ export function ScheduleSopPage({
 
       <Modal
         open={addModalOpen}
+        mode="drawer"
         variant="info"
         onClose={() => setAddModalOpen(false)}
         title="Tambah Aturan SOP"

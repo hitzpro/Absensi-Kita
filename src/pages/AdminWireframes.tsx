@@ -1,35 +1,45 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import QRCode from 'qrcode';
 import {
   AlertCircle,
   CalendarOff,
   CheckCircle2,
+  ChevronDown,
   CreditCard,
   Download,
+  FileSpreadsheet,
+  FileText,
+  Filter,
+  Fingerprint,
   Flag,
-  History,
   KeyRound,
   LayoutGrid,
   List,
+  LogIn,
+  LogOut,
+  Monitor,
   Pencil,
   Plus,
-  Printer,
+  Power,
   QrCode,
   RefreshCw,
   Save,
+  Search,
   ShieldAlert,
   SlidersHorizontal,
   Smartphone,
   Table2,
   Trash2,
+  Upload,
   UserCheck,
+  Users,
 } from 'lucide-react';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Input } from '../components/ui/Input';
 import { LiveClock } from '../components/ui/LiveClock';
-import { Modal, type ModalVariant } from '../components/ui/Modal';
+import { Modal } from '../components/ui/Modal';
 import { Pagination } from '../components/ui/Pagination';
 import { PinPad } from '../components/ui/PinPad';
 import { Table } from '../components/ui/Table';
@@ -43,7 +53,6 @@ import { PORTAL_PROFILE_LABELS, type UserProfileType } from '../config/userPorta
 import { apiDownload, apiRequest, ApiError } from '../services/api';
 import { useTheme } from '../theme/ThemeContext';
 import type { DataViewMode } from '../theme/themeConfig';
-import type { ErrorCodeType } from './ErrorPages';
 
 interface AttendanceRow {
   id: number;
@@ -80,13 +89,6 @@ interface MemberPortalAccountInfo {
   boundAt: string | null;
 }
 
-interface MemberOption {
-  id: number;
-  name: string;
-  code: string;
-  isActive: boolean;
-}
-
 interface DashboardSnapshot {
   todayDate: string;
   todayLabel: string;
@@ -101,6 +103,7 @@ interface DashboardSnapshot {
 
 interface OperationalSettings {
   organizationName: string;
+  organizationLogo?: string;
   workStartTime: string;
   workEndTime: string;
   lateToleranceMinutes: number;
@@ -187,7 +190,7 @@ function ViewModeSwitch({
 }) {
   return (
     <div
-      className="inline-flex items-center gap-1 p-1 bg-[var(--color-surface-muted)] rounded-[var(--radius-md)]"
+      className="inline-flex items-center gap-0.5 p-1 bg-[var(--color-surface-muted)] rounded-[var(--radius-md)] shrink-0"
       role="group"
       aria-label="Mode tampilan data"
     >
@@ -202,17 +205,126 @@ function ViewModeSwitch({
           key={mode}
           type="button"
           onClick={() => onChange(mode)}
-          className={`inline-flex flex-row items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-[var(--radius-sm)] transition-colors cursor-pointer whitespace-nowrap ${
+          title={label}
+          aria-label={label}
+          aria-pressed={value === mode}
+          className={`inline-flex items-center justify-center w-8 h-8 rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
             value === mode
               ? 'bg-[var(--color-bg)] text-[var(--color-text)] shadow-sm'
               : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
           }`}
         >
           <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>{label}</span>
         </button>
       ))}
     </div>
+  );
+}
+
+interface StatSlideItem {
+  label: string;
+  value: string | number;
+  showUserIcon?: boolean;
+}
+
+function StatsCarousel({ items }: { items: StatSlideItem[] }) {
+  const [activeIdx, setActiveIdx] = useState(0);
+
+  useEffect(() => {
+    if (items.length <= 1) return;
+    const timer = window.setInterval(() => {
+      setActiveIdx((prev) => (prev + 1) % items.length);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [items.length]);
+
+  const safeIdx = items.length > 0 ? activeIdx % items.length : 0;
+  const activeItem = items[safeIdx];
+
+  return (
+    <>
+      {/* Mobile: 1-card auto-sliding carousel with indicator dots */}
+      {activeItem && (
+        <div className="sm:hidden space-y-2.5">
+          <Card>
+            <p className="text-xs font-medium text-[var(--color-text-muted)]">
+              {activeItem.label}
+            </p>
+            <div className="mt-2 flex items-center gap-2.5">
+              <p className="text-3xl font-bold font-mono tabular-nums text-[var(--color-text)]">
+                {activeItem.value}
+              </p>
+              {activeItem.showUserIcon && (
+                <Users className="w-5 h-5 text-[var(--color-text-subtle)] shrink-0" aria-hidden="true" />
+              )}
+            </div>
+          </Card>
+          <div
+            className="flex items-center justify-center gap-1.5"
+            role="tablist"
+            aria-label="Indikator statistik"
+          >
+            {items.map((item, idx) => (
+              <button
+                key={item.label}
+                type="button"
+                role="tab"
+                aria-selected={idx === safeIdx}
+                aria-label={item.label}
+                onClick={() => setActiveIdx(idx)}
+                className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                  idx === safeIdx
+                    ? 'w-5 bg-[var(--color-accent)]'
+                    : 'w-1.5 bg-[var(--color-border-strong)] hover:bg-[var(--color-text-subtle)]'
+                }`}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Desktop: 3-column stats grid */}
+      <div className="hidden sm:grid sm:grid-cols-3 gap-4">
+        {items.map((item) => (
+          <Card key={item.label}>
+            <p className="text-xs font-medium text-[var(--color-text-muted)]">{item.label}</p>
+            <div className="mt-2 flex items-center gap-2.5">
+              <p className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-[var(--color-text)]">
+                {item.value}
+              </p>
+              {item.showUserIcon && (
+                <Users className="w-5 h-5 text-[var(--color-text-subtle)] shrink-0" aria-hidden="true" />
+              )}
+            </div>
+          </Card>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function AttendanceMethodIcon({ source }: { source?: string }) {
+  const normalized = (source || '').toLowerCase();
+  const label = formatAttendanceSource(source);
+  const Icon =
+    normalized === 'rfid'
+      ? CreditCard
+      : normalized === 'qr'
+        ? QrCode
+        : normalized === 'fingerprint'
+          ? Fingerprint
+          : normalized === 'manual'
+            ? SlidersHorizontal
+            : KeyRound;
+
+  return (
+    <span
+      title={`Metode: ${label}`}
+      aria-label={`Metode: ${label}`}
+      className="inline-flex items-center justify-center w-5 h-5 rounded-[var(--radius-sm)] bg-[var(--color-surface-muted)] border border-[var(--color-border)] text-[var(--color-text-muted)] shrink-0"
+    >
+      <Icon className="w-3 h-3" aria-hidden="true" />
+    </span>
   );
 }
 
@@ -221,6 +333,26 @@ export function DashboardWireframe() {
   const { pushToast } = useToast();
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const [recentSearch, setRecentSearch] = useState('');
+  const [recentViewMode, setRecentViewMode] = useState<'table' | 'list'>('table');
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [draftStatus, setDraftStatus] = useState<'all' | 'on_time' | 'late'>('all');
+  const [draftMethod, setDraftMethod] = useState<string>('all');
+  const [appliedStatus, setAppliedStatus] = useState<'all' | 'on_time' | 'late'>('all');
+  const [appliedMethod, setAppliedMethod] = useState<string>('all');
+  const filterRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!filterOpen) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (filterRef.current && !filterRef.current.contains(event.target as Node)) {
+        setFilterOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [filterOpen]);
 
   const loadDashboard = useCallback(
     async (silent = false) => {
@@ -251,85 +383,289 @@ export function DashboardWireframe() {
     return () => window.clearInterval(timer);
   }, [loadDashboard]);
 
+  const activeFilterCount =
+    (appliedStatus !== 'all' ? 1 : 0) + (appliedMethod !== 'all' ? 1 : 0);
+
+  const filteredRecent = (snapshot?.recent || []).filter((r) => {
+    const q = recentSearch.trim().toLowerCase();
+    if (
+      q &&
+      !r.memberName.toLowerCase().includes(q) &&
+      !r.memberCode.toLowerCase().includes(q)
+    ) {
+      return false;
+    }
+    if (appliedStatus !== 'all' && r.status !== appliedStatus) {
+      return false;
+    }
+    if (appliedMethod !== 'all') {
+      const normalizedSource = (r.source || 'pin').toLowerCase();
+      if (appliedMethod === 'pin') {
+        if (normalizedSource !== 'pin' && normalizedSource !== 'kiosk' && normalizedSource !== '') {
+          return false;
+        }
+      } else if (normalizedSource !== appliedMethod) {
+        return false;
+      }
+    }
+    return true;
+  });
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Ringkasan Hari Ini</h1>
-          {snapshot?.todayLabel && (
-            <p className="text-xs text-[var(--color-text-muted)] mt-0.5">{snapshot.todayLabel}</p>
-          )}
-        </div>
-        <Button variant="outline" size="sm" onClick={() => void loadDashboard(false)}>
-          <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-          Segarkan
+      <div className="flex items-center justify-between gap-4">
+        <h1 className="text-2xl font-bold tracking-tight">Ringkasan Hari Ini</h1>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => void loadDashboard(false)}
+          aria-label="Segarkan"
+          title="Segarkan"
+          className="px-2.5"
+        >
+          <RefreshCw className={`w-4 h-4 shrink-0 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
         </Button>
       </div>
 
       {draftTheme.showDashboardKpi && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <Card>
-            <p className="text-xs text-[var(--color-text-muted)]">Hadir</p>
-            <p className="mt-2 text-3xl font-bold font-mono tabular-nums">
-              {snapshot ? snapshot.presentToday : '—'}
-            </p>
-          </Card>
-          <Card>
-            <p className="text-xs text-[var(--color-text-muted)]">Belum Hadir</p>
-            <p className="mt-2 text-3xl font-bold font-mono tabular-nums">
-              {snapshot ? snapshot.notYetPresent : '—'}
-            </p>
-          </Card>
-          <Card>
-            <p className="text-xs text-[var(--color-text-muted)]">Terlambat</p>
-            <p className="mt-2 text-3xl font-bold font-mono tabular-nums">
-              {snapshot ? snapshot.lateToday : '—'}
-            </p>
-          </Card>
-        </div>
-      )}
-
-      <Card title="Absensi Terbaru">
-        <Table
-          rows={snapshot?.recent || []}
-          rowKey={(r) => r.id}
-          emptyText={loading ? 'Memuat data absensi...' : 'Belum ada data absensi.'}
-          columns={[
-            {
-              key: 'name',
-              header: 'Nama Anggota',
-              render: (r) => <span className="font-medium">{r.memberName}</span>,
-            },
-            {
-              key: 'code',
-              header: 'Kode',
-              render: (r) => <span className="font-mono text-xs">{r.memberCode}</span>,
-            },
-            { key: 'date', header: 'Hari & Tanggal', render: (r) => r.dayDateLabel },
-            { key: 'in', header: 'Jam Masuk', align: 'right', render: (r) => r.checkInTime },
-            { key: 'out', header: 'Jam Pulang', align: 'right', render: (r) => r.checkOutTime },
-            {
-              key: 'status',
-              header: 'Status',
-              render: (r) =>
-                r.status === 'on_time' ? (
-                  <Badge variant="success" label="Tepat waktu" />
-                ) : (
-                  <Badge variant="warning" label="Terlambat" />
-                ),
-            },
+        <StatsCarousel
+          items={[
+            { label: 'Hadir', value: snapshot ? snapshot.presentToday : '—' },
+            { label: 'Belum Hadir', value: snapshot ? snapshot.notYetPresent : '—' },
+            { label: 'Terlambat', value: snapshot ? snapshot.lateToday : '—' },
           ]}
         />
+      )}
+
+      <Card>
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 pb-4 mb-5 border-b border-[var(--color-border)]">
+          <h2 className="text-base font-semibold tracking-tight text-left">Absensi Terbaru</h2>
+
+          <div className="flex items-center gap-2 flex-nowrap w-full md:w-auto">
+            <div className="relative flex-1 min-w-0 md:w-56 md:flex-none">
+              <Search
+                className="w-3.5 h-3.5 text-[var(--color-text-subtle)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={recentSearch}
+                onChange={(e) => setRecentSearch(e.target.value)}
+                placeholder="Cari nama / kode..."
+                aria-label="Cari absensi terbaru"
+                className="h-9 w-full pl-8 pr-2.5 text-xs bg-[var(--color-bg)] text-[var(--color-text)] border-[1.5px] border-[var(--color-border-strong)] rounded-[var(--radius-md)] placeholder:text-[var(--color-text-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] focus:border-[var(--color-accent)]"
+              />
+            </div>
+
+            <div className="relative" ref={filterRef}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!filterOpen) {
+                    setDraftStatus(appliedStatus);
+                    setDraftMethod(appliedMethod);
+                  }
+                  setFilterOpen((v) => !v);
+                }}
+                aria-label="Filter absensi terbaru"
+                aria-expanded={filterOpen}
+                title="Filter"
+                className={`relative h-9 w-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border-[1.5px] transition-colors cursor-pointer ${
+                  filterOpen || activeFilterCount > 0
+                    ? 'border-[var(--color-accent)] bg-[var(--color-surface-muted)] text-[var(--color-text)]'
+                    : 'border-[var(--color-border-strong)] bg-[var(--color-bg)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                }`}
+              >
+                <Filter className="w-4 h-4" aria-hidden="true" />
+                {activeFilterCount > 0 && (
+                  <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-[var(--color-accent)] ring-2 ring-[var(--color-bg)]" />
+                )}
+              </button>
+
+              {filterOpen && (
+                <div className="absolute right-0 top-full mt-2 z-30 w-64 p-4 rounded-[var(--radius-lg)] bg-[var(--color-surface)] border-2 border-[var(--color-border-strong)] shadow-xl space-y-3.5 text-left">
+                  <div>
+                    <label className="block text-xs font-medium text-[var(--color-text-muted)] mb-1.5">
+                      Status
+                    </label>
+                    <select
+                      value={draftStatus}
+                      onChange={(e) => setDraftStatus(e.target.value as 'all' | 'on_time' | 'late')}
+                      className="w-full h-9 px-2.5 text-xs bg-[var(--color-bg)] text-[var(--color-text)] border-[1.5px] border-[var(--color-border-strong)] rounded-[var(--radius-md)]"
+                    >
+                      <option value="all">Semua Status</option>
+                      <option value="on_time">Tepat Waktu</option>
+                      <option value="late">Terlambat</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[var(--color-text-muted)] mb-1.5">
+                      Metode
+                    </label>
+                    <select
+                      value={draftMethod}
+                      onChange={(e) => setDraftMethod(e.target.value)}
+                      className="w-full h-9 px-2.5 text-xs bg-[var(--color-bg)] text-[var(--color-text)] border-[1.5px] border-[var(--color-border-strong)] rounded-[var(--radius-md)]"
+                    >
+                      <option value="all">Semua Metode</option>
+                      <option value="pin">PIN</option>
+                      <option value="rfid">RFID</option>
+                      <option value="qr">QR Code</option>
+                      <option value="fingerprint">Fingerprint</option>
+                      <option value="manual">Manual</option>
+                    </select>
+                  </div>
+                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--color-border)]">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setDraftStatus('all');
+                        setDraftMethod('all');
+                        setAppliedStatus('all');
+                        setAppliedMethod('all');
+                        setFilterOpen(false);
+                      }}
+                    >
+                      Reset
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setAppliedStatus(draftStatus);
+                        setAppliedMethod(draftMethod);
+                        setFilterOpen(false);
+                      }}
+                    >
+                      Terapkan
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div
+              className="inline-flex items-center gap-0.5 p-1 bg-[var(--color-surface-muted)] rounded-[var(--radius-md)] shrink-0"
+              role="group"
+              aria-label="Mode tampilan absensi terbaru"
+            >
+              {(
+                [
+                  ['table', 'Tabel', Table2],
+                  ['list', 'List', List],
+                ] as const
+              ).map(([mode, label, Icon]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setRecentViewMode(mode)}
+                  title={label}
+                  aria-label={label}
+                  aria-pressed={recentViewMode === mode}
+                  className={`inline-flex items-center justify-center w-8 h-8 rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
+                    recentViewMode === mode
+                      ? 'bg-[var(--color-bg)] text-[var(--color-text)] shadow-sm'
+                      : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {recentViewMode === 'table' ? (
+          <Table
+            rows={filteredRecent}
+            rowKey={(r) => r.id}
+            emptyText={loading ? 'Memuat data absensi...' : 'Belum ada data absensi.'}
+            columns={[
+              {
+                key: 'name',
+                header: 'Nama Anggota',
+                render: (r) => <span className="font-medium">{r.memberName}</span>,
+              },
+              {
+                key: 'code',
+                header: 'Kode',
+                render: (r) => <span className="font-mono text-xs">{r.memberCode}</span>,
+              },
+              { key: 'date', header: 'Hari & Tanggal', render: (r) => r.dayDateLabel },
+              { key: 'in', header: 'Jam Masuk', align: 'right', render: (r) => r.checkInTime },
+              { key: 'out', header: 'Jam Pulang', align: 'right', render: (r) => r.checkOutTime },
+              {
+                key: 'status',
+                header: 'Status',
+                render: (r) =>
+                  r.status === 'on_time' ? (
+                    <Badge variant="success" label="Tepat waktu" />
+                  ) : (
+                    <Badge variant="warning" label="Terlambat" />
+                  ),
+              },
+            ]}
+          />
+        ) : filteredRecent.length === 0 ? (
+          <p className="py-8 text-center text-sm text-[var(--color-text-muted)]">
+            {loading ? 'Memuat data absensi...' : 'Belum ada data absensi.'}
+          </p>
+        ) : (
+          <div className="space-y-2.5 text-left">
+            {filteredRecent.map((r) => (
+              <div
+                key={r.id}
+                className="p-3.5 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] hover:bg-[var(--color-surface)] transition-colors space-y-2.5 sm:space-y-0 sm:flex sm:items-center sm:justify-between sm:gap-4"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-[var(--color-text)] truncate">
+                    {r.memberName}
+                  </p>
+                  <p className="mt-0.5 text-xs font-mono text-[var(--color-text-subtle)] truncate">
+                    <span>{r.memberCode}</span>
+                    <span className="hidden sm:inline font-sans">
+                      {' '}· {r.dayDateLabel} · {formatAttendanceSource(r.source)}
+                    </span>
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-between sm:justify-end gap-4 pt-2 sm:pt-0 border-t sm:border-t-0 border-[var(--color-border)] shrink-0">
+                  <div className="flex items-center gap-4">
+                    <div>
+                      <span className="block text-[10px] text-[var(--color-text-subtle)]">Masuk</span>
+                      <span className="text-xs font-mono font-semibold tabular-nums text-[var(--color-text)]">
+                        {r.checkInTime}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] text-[var(--color-text-subtle)]">Pulang</span>
+                      <span className="text-xs font-mono font-semibold tabular-nums text-[var(--color-text)]">
+                        {r.checkOutTime}
+                      </span>
+                    </div>
+                  </div>
+                  {r.status === 'on_time' ? (
+                    <Badge variant="success" label="Tepat waktu" />
+                  ) : (
+                    <Badge variant="warning" label="Terlambat" />
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </Card>
     </div>
   );
 }
 
 function formatAttendanceSource(source?: string): string {
-  if (source === 'manual') return 'Manual';
-  if (source === 'rfid') return 'Tap RFID';
-  if (source === 'qr') return 'Scan QR';
-  return 'Kiosk PIN';
+  const normalized = (source || '').toLowerCase();
+  if (normalized === 'manual') return 'Manual';
+  if (normalized === 'rfid') return 'RFID';
+  if (normalized === 'qr') return 'QR Code';
+  if (normalized === 'fingerprint') return 'Fingerprint';
+  return 'PIN';
 }
 
 export function MembersWireframe({
@@ -380,6 +716,19 @@ export function MembersWireframe({
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
 
   const [accountMap, setAccountMap] = useState<Record<number, MemberPortalAccountInfo>>({});
+  const [openCardMenuId, setOpenCardMenuId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (openCardMenuId === null) return;
+    const handleOutsideClick = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && !target.closest('[data-member-card-menu]')) {
+        setOpenCardMenuId(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [openCardMenuId]);
 
   const viewMode = draftTheme.dataViews.members;
   const contextLabel = PORTAL_PROFILE_LABELS[portalProfileType];
@@ -662,6 +1011,7 @@ export function MembersWireframe({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-2xl font-bold tracking-tight">Anggota</h1>
         <Button
+          size="sm"
           onClick={() => {
             setAddError(null);
             setAddModalOpen(true);
@@ -673,22 +1023,40 @@ export function MembersWireframe({
       </div>
 
       <Card>
-        <div className="flex flex-wrap items-end justify-between gap-4 mb-5">
-          <div className="w-full sm:max-w-xs">
-            <Input
-              label="Cari Anggota"
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(1);
-              }}
-              placeholder="Nama atau kode..."
+        <div className="mb-5 space-y-2 sm:space-y-0 sm:flex sm:items-center sm:justify-between sm:gap-4 text-left">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 flex-1 min-w-0">
+            <label
+              htmlFor="members-search"
+              className="text-xs sm:text-sm font-medium text-[var(--color-text-muted)] sm:text-[var(--color-text)] whitespace-nowrap shrink-0"
+            >
+              Cari Anggota
+            </label>
+            <div className="flex items-center gap-2 flex-nowrap w-full sm:w-auto">
+              <input
+                id="members-search"
+                type="text"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Nama atau kode..."
+                className="h-9 sm:h-10 flex-1 min-w-0 sm:w-64 px-3 text-xs sm:text-sm bg-[var(--color-bg)] text-[var(--color-text)] border-[1.5px] border-[var(--color-border-strong)] rounded-[var(--radius-md)] placeholder:text-[var(--color-text-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] focus:border-[var(--color-accent)]"
+              />
+              <div className="sm:hidden shrink-0">
+                <ViewModeSwitch
+                  value={viewMode}
+                  onChange={(m) => updateActiveDataView('members', m)}
+                />
+              </div>
+            </div>
+          </div>
+          <div className="hidden sm:block shrink-0">
+            <ViewModeSwitch
+              value={viewMode}
+              onChange={(m) => updateActiveDataView('members', m)}
             />
           </div>
-          <ViewModeSwitch
-            value={viewMode}
-            onChange={(m) => updateActiveDataView('members', m)}
-          />
         </div>
 
         {viewMode === 'table' && (
@@ -780,115 +1148,205 @@ export function MembersWireframe({
 
         {viewMode === 'cards' && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-left">
-            {rows.map((m) => (
-              <div
-                key={m.id}
-                className="p-4 border border-[var(--color-border)] rounded-[var(--radius-md)] bg-[var(--color-bg)] flex flex-col justify-between gap-3"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="text-sm font-semibold">{m.name}</p>
-                    <p className="text-xs font-mono text-[var(--color-text-subtle)]">{m.code}</p>
+            {rows.map((m) => {
+              const menuOpen = openCardMenuId === m.id;
+              return (
+                <div
+                  key={m.id}
+                  className="p-4 border border-[var(--color-border)] rounded-[var(--radius-md)] bg-[var(--color-bg)] flex flex-col justify-between gap-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold truncate">{m.name}</p>
+                      <p className="text-xs font-mono text-[var(--color-text-subtle)]">{m.code}</p>
+                    </div>
+                    {m.isActive ? (
+                      <Badge variant="success" label="Aktif" />
+                    ) : (
+                      <Badge variant="neutral" label="Nonaktif" />
+                    )}
                   </div>
-                  {m.isActive ? (
-                    <Badge variant="success" label="Aktif" />
-                  ) : (
-                    <Badge variant="neutral" label="Nonaktif" />
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--color-border)] text-xs">
-                  <span className="text-[var(--color-text-muted)]">
-                    {m.hasPin ? 'PIN' : 'Tanpa PIN'}
-                    {m.rfidUid ? ` · ${m.rfidUid}` : ''}
-                  </span>
-                  <div className="flex items-center gap-1">
-                    <Button variant="ghost" size="sm" onClick={() => openEditModal(m)}>
-                      Edit
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setPinTarget(m);
-                        setResetPinValue('');
-                        setPinError(null);
-                      }}
-                    >
-                      PIN
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void handleToggleStatus(m)}
-                    >
-                      {m.isActive ? 'Nonaktif' : 'Aktif'}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`Hapus ${m.name}`}
-                      onClick={() => setDeleteTarget(m)}
-                    >
-                      <Trash2 className="w-3.5 h-3.5 text-[var(--color-danger)]" aria-hidden="true" />
-                    </Button>
+                  <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[var(--color-border)] text-xs">
+                    <span className="text-[var(--color-text-muted)] truncate">
+                      {m.hasPin ? 'PIN' : 'Tanpa PIN'}
+                      {m.rfidUid ? ` · ${m.rfidUid}` : ''}
+                    </span>
+                    <div className="relative shrink-0" data-member-card-menu>
+                      <button
+                        type="button"
+                        onClick={() => setOpenCardMenuId(menuOpen ? null : m.id)}
+                        aria-label={`Aksi untuk ${m.name}`}
+                        aria-expanded={menuOpen}
+                        title="Modifikasi"
+                        className={`w-8 h-8 inline-flex items-center justify-center rounded-[var(--radius-sm)] border transition-colors cursor-pointer ${
+                          menuOpen
+                            ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] border-[var(--color-accent)]'
+                            : 'bg-[var(--color-surface)] text-[var(--color-text-muted)] border-[var(--color-border)] hover:text-[var(--color-text)] hover:border-[var(--color-border-strong)]'
+                        }`}
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+
+                      {menuOpen && (
+                        <div className="absolute right-0 bottom-full mb-1.5 z-30 w-44 p-1 bg-[var(--color-bg)] border border-[var(--color-border-strong)] rounded-[var(--radius-md)] shadow-lg space-y-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenCardMenuId(null);
+                              openEditModal(m);
+                            }}
+                            className="w-full flex items-center gap-2 px-2.5 py-2 text-xs text-left rounded-[var(--radius-sm)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5 text-[var(--color-text-muted)] shrink-0" aria-hidden="true" />
+                            <span>Edit Data</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenCardMenuId(null);
+                              setPinTarget(m);
+                              setResetPinValue('');
+                              setPinError(null);
+                            }}
+                            className="w-full flex items-center gap-2 px-2.5 py-2 text-xs text-left rounded-[var(--radius-sm)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
+                          >
+                            <KeyRound className="w-3.5 h-3.5 text-[var(--color-text-muted)] shrink-0" aria-hidden="true" />
+                            <span>Ubah PIN</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenCardMenuId(null);
+                              void handleToggleStatus(m);
+                            }}
+                            className="w-full flex items-center gap-2 px-2.5 py-2 text-xs text-left rounded-[var(--radius-sm)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
+                          >
+                            <Power className="w-3.5 h-3.5 text-[var(--color-text-muted)] shrink-0" aria-hidden="true" />
+                            <span>{m.isActive ? 'Nonaktifkan' : 'Aktifkan'}</span>
+                          </button>
+                          <div className="my-1 border-t border-[var(--color-border)]" />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenCardMenuId(null);
+                              setDeleteTarget(m);
+                            }}
+                            className="w-full flex items-center gap-2 px-2.5 py-2 text-xs text-left rounded-[var(--radius-sm)] text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)] transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>Hapus</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
         {viewMode === 'list' && (
           <div className="divide-y divide-[var(--color-border)] border border-[var(--color-border)] rounded-[var(--radius-md)] bg-[var(--color-bg)] text-left">
-            {rows.map((m) => (
-              <div
-                key={m.id}
-                className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-[var(--color-surface)]"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="text-sm font-medium">{m.name}</span>
-                  <span className="text-xs font-mono text-[var(--color-text-subtle)]">
-                    · {m.code} {m.rfidUid ? `· ${m.rfidUid}` : ''}
-                  </span>
+            {rows.map((m, idx) => {
+              const menuOpen = openCardMenuId === m.id;
+              const openDownward = idx < 2;
+              return (
+                <div
+                  key={m.id}
+                  className="px-3.5 sm:px-4 py-3 flex items-center justify-between gap-3 hover:bg-[var(--color-surface)]"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-[var(--color-text)] truncate">
+                      {m.name}
+                    </p>
+                    <p className="text-xs font-mono text-[var(--color-text-subtle)] truncate">
+                      {m.code}
+                      {m.rfidUid ? ` · ${m.rfidUid}` : ''}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {m.isActive ? (
+                      <Badge variant="success" label="Aktif" />
+                    ) : (
+                      <Badge variant="neutral" label="Nonaktif" />
+                    )}
+                    <div className="relative shrink-0" data-member-card-menu>
+                      <button
+                        type="button"
+                        onClick={() => setOpenCardMenuId(menuOpen ? null : m.id)}
+                        aria-label={`Aksi untuk ${m.name}`}
+                        aria-expanded={menuOpen}
+                        title="Modifikasi"
+                        className={`w-8 h-8 inline-flex items-center justify-center rounded-[var(--radius-sm)] border transition-colors cursor-pointer ${
+                          menuOpen
+                            ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] border-[var(--color-accent)]'
+                            : 'bg-[var(--color-surface)] text-[var(--color-text-muted)] border-[var(--color-border)] hover:text-[var(--color-text)] hover:border-[var(--color-border-strong)]'
+                        }`}
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+
+                      {menuOpen && (
+                        <div
+                          className={`absolute right-0 z-30 w-44 p-1 bg-[var(--color-bg)] border border-[var(--color-border-strong)] rounded-[var(--radius-md)] shadow-lg space-y-0.5 ${
+                            openDownward ? 'top-full mt-1.5' : 'bottom-full mb-1.5'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenCardMenuId(null);
+                              openEditModal(m);
+                            }}
+                            className="w-full flex items-center gap-2 px-2.5 py-2 text-xs text-left rounded-[var(--radius-sm)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5 text-[var(--color-text-muted)] shrink-0" aria-hidden="true" />
+                            <span>Edit Data</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenCardMenuId(null);
+                              setPinTarget(m);
+                              setResetPinValue('');
+                              setPinError(null);
+                            }}
+                            className="w-full flex items-center gap-2 px-2.5 py-2 text-xs text-left rounded-[var(--radius-sm)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
+                          >
+                            <KeyRound className="w-3.5 h-3.5 text-[var(--color-text-muted)] shrink-0" aria-hidden="true" />
+                            <span>Ubah PIN</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenCardMenuId(null);
+                              void handleToggleStatus(m);
+                            }}
+                            className="w-full flex items-center gap-2 px-2.5 py-2 text-xs text-left rounded-[var(--radius-sm)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
+                          >
+                            <Power className="w-3.5 h-3.5 text-[var(--color-text-muted)] shrink-0" aria-hidden="true" />
+                            <span>{m.isActive ? 'Nonaktifkan' : 'Aktifkan'}</span>
+                          </button>
+                          <div className="my-1 border-t border-[var(--color-border)]" />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenCardMenuId(null);
+                              setDeleteTarget(m);
+                            }}
+                            className="w-full flex items-center gap-2 px-2.5 py-2 text-xs text-left rounded-[var(--radius-sm)] text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)] transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>Hapus</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {m.isActive ? (
-                    <Badge variant="success" label="Aktif" />
-                  ) : (
-                    <Badge variant="neutral" label="Nonaktif" />
-                  )}
-                  <Button variant="ghost" size="sm" onClick={() => openEditModal(m)}>
-                    Edit
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setPinTarget(m);
-                      setResetPinValue('');
-                      setPinError(null);
-                    }}
-                  >
-                    Atur PIN
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void handleToggleStatus(m)}
-                  >
-                    {m.isActive ? 'Nonaktifkan' : 'Aktifkan'}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-label={`Hapus ${m.name}`}
-                    onClick={() => setDeleteTarget(m)}
-                  >
-                    <Trash2 className="w-3.5 h-3.5 text-[var(--color-danger)]" aria-hidden="true" />
-                  </Button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
@@ -898,6 +1356,7 @@ export function MembersWireframe({
       {/* Add Member Modal */}
       <Modal
         open={addModalOpen}
+        mode="drawer"
         variant="info"
         onClose={() => setAddModalOpen(false)}
         title="Tambah Anggota"
@@ -947,6 +1406,7 @@ export function MembersWireframe({
       {/* Merged 2-Tab Edit Member Modal */}
       <Modal
         open={editTarget !== null}
+        mode="drawer"
         variant="info"
         onClose={() => setEditTarget(null)}
         title={`Edit Anggota · ${editTarget?.name || ''}`}
@@ -1114,6 +1574,7 @@ export function MembersWireframe({
       {/* Reset PIN Modal */}
       <Modal
         open={pinTarget !== null}
+        mode="drawer"
         variant="info"
         onClose={() => setPinTarget(null)}
         title={`Atur PIN · ${pinTarget?.name || ''}`}
@@ -1176,25 +1637,22 @@ export function LogsWireframe() {
   const { pushToast } = useToast();
   const { draftTheme, updateActiveDataView } = useTheme();
   const [statusFilter, setStatusFilter] = useState<'all' | 'on_time' | 'late'>('all');
+  const [methodFilter, setMethodFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
   const [dateFilter, setDateFilter] = useState('');
+
+  // Draft filter states inside floating filter container (applied only on clicking "Terapkan Filter")
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [draftDateFilter, setDraftDateFilter] = useState('');
+  const [draftStatusFilter, setDraftStatusFilter] = useState<'all' | 'on_time' | 'late'>('all');
+  const [draftMethodFilter, setDraftMethodFilter] = useState<string>('all');
+  const filterRef = useRef<HTMLDivElement | null>(null);
+
   const [page, setPage] = useState(1);
   const pageSize = 8;
   const [rows, setRows] = useState<AttendanceRow[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
-
-  // Manual attendance creation modal
-  const [manualOpen, setManualOpen] = useState(false);
-  const [memberOptions, setMemberOptions] = useState<MemberOption[]>([]);
-  const [manualMemberId, setManualMemberId] = useState('');
-  const [manualDate, setManualDate] = useState(() => getTodayIsoLocal());
-  const [manualCheckIn, setManualCheckIn] = useState('08:00');
-  const [manualCheckOut, setManualCheckOut] = useState('');
-  const [manualStatus, setManualStatus] = useState<'on_time' | 'late'>('on_time');
-  const [manualNote, setManualNote] = useState('');
-  const [manualError, setManualError] = useState<string | null>(null);
-  const [manualSubmitting, setManualSubmitting] = useState(false);
 
   // Row correction modal
   const [editRow, setEditRow] = useState<AttendanceRow | null>(null);
@@ -1210,6 +1668,17 @@ export function LogsWireframe() {
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
 
   const viewMode = draftTheme.dataViews.logs;
+
+  useEffect(() => {
+    if (!filterOpen) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (filterRef.current && !filterRef.current.contains(event.target as Node)) {
+        setFilterOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [filterOpen]);
 
   const loadLogs = useCallback(
     async (targetPage: number) => {
@@ -1249,61 +1718,19 @@ export function LogsWireframe() {
     return () => window.clearTimeout(timer);
   }, [loadLogs, page]);
 
-  const openManualCreate = async () => {
-    setManualError(null);
-    setManualDate(getTodayIsoLocal());
-    setManualCheckIn('08:00');
-    setManualCheckOut('');
-    setManualStatus('on_time');
-    setManualNote('');
-    setManualOpen(true);
-
-    try {
-      const res = await apiRequest<{ items: MemberOption[] }>('/members/options');
-      setMemberOptions(res.data.items);
-      if (!manualMemberId && res.data.items.length > 0) {
-        setManualMemberId(String(res.data.items[0].id));
-      }
-    } catch {
-      // Keep existing options if failed
+  const displayedRows = rows.filter((r) => {
+    if (methodFilter === 'all') return true;
+    const normalized = (r.source || 'pin').toLowerCase();
+    if (methodFilter === 'pin') {
+      return normalized === 'pin' || normalized === 'kiosk' || normalized === '';
     }
-  };
+    return normalized === methodFilter;
+  });
 
-  const handleCreateManual = async () => {
-    setManualError(null);
-    if (!manualMemberId || !manualDate || !manualCheckIn || manualNote.trim().length < 3) {
-      setManualError('Anggota, tanggal, jam masuk, dan alasan koreksi (min. 3 huruf) wajib diisi.');
-      return;
-    }
-
-    setManualSubmitting(true);
-    try {
-      await apiRequest('/attendances/manual', {
-        method: 'POST',
-        body: {
-          memberId: Number(manualMemberId),
-          date: manualDate,
-          checkInTime: manualCheckIn,
-          checkOutTime: manualCheckOut || undefined,
-          status: manualStatus,
-          note: manualNote.trim(),
-        },
-      });
-      pushToast({
-        type: 'success',
-        title: 'Absensi manual dicatat',
-      });
-      setManualOpen(false);
-      setPage(1);
-      await loadLogs(1);
-    } catch (err) {
-      const msg = err instanceof ApiError ? err.message : 'Gagal mencatat absensi manual.';
-      setManualError(msg);
-      pushToast({ type: 'error', title: 'Gagal menyimpan koreksi', message: msg });
-    } finally {
-      setManualSubmitting(false);
-    }
-  };
+  const activeFilterCount =
+    (dateFilter ? 1 : 0) +
+    (statusFilter !== 'all' ? 1 : 0) +
+    (methodFilter !== 'all' ? 1 : 0);
 
   const openRowCorrection = (row: AttendanceRow) => {
     setEditRow(row);
@@ -1376,110 +1803,185 @@ export function LogsWireframe() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-2xl font-bold tracking-tight">Riwayat Absensi</h1>
-
-        <Button variant="primary" size="sm" onClick={() => void openManualCreate()}>
-          <SlidersHorizontal className="w-4 h-4 shrink-0" aria-hidden="true" />
-          Tambah Koreksi Manual
-        </Button>
       </div>
 
       <Card>
-        <div className="flex flex-wrap items-end justify-between gap-4 mb-5">
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="w-52">
-              <Input
-                label="Cari Anggota"
+        <div className="mb-5 space-y-2 sm:space-y-0 sm:flex sm:items-center sm:justify-between sm:gap-4 text-left">
+          {/* Container 1: Cari Anggota + Input + Filter icon */}
+          <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2.5 flex-1 min-w-0">
+            <label
+              htmlFor="logs-search"
+              className="text-xs sm:text-sm font-medium text-[var(--color-text-muted)] sm:text-[var(--color-text)] whitespace-nowrap shrink-0"
+            >
+              Cari Anggota
+            </label>
+            <div className="flex items-center gap-2 flex-nowrap w-full sm:w-auto">
+              <input
+                id="logs-search"
+                type="text"
                 value={search}
                 onChange={(e) => {
                   setSearch(e.target.value);
                   setPage(1);
                 }}
                 placeholder="Nama / kode..."
+                className="h-9 sm:h-10 flex-1 min-w-0 sm:w-56 px-3 text-xs sm:text-sm bg-[var(--color-bg)] text-[var(--color-text)] border-[1.5px] border-[var(--color-border-strong)] rounded-[var(--radius-md)] placeholder:text-[var(--color-text-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] focus:border-[var(--color-accent)]"
               />
-            </div>
 
-            <div>
-              <label className="block text-xs font-medium text-[var(--color-text-muted)] mb-1.5">
-                Hari & Tanggal
-              </label>
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="date"
-                  value={dateFilter}
-                  onChange={(e) => {
-                    setDateFilter(e.target.value);
-                    setPage(1);
-                  }}
-                  className="h-10 px-3 text-xs bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-md)]"
-                />
-                {dateFilter && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setDateFilter('');
-                      setPage(1);
-                    }}
-                  >
-                    Reset
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1 p-1 bg-[var(--color-surface-muted)] rounded-[var(--radius-md)]">
-              {(
-                [
-                  ['all', 'Semua'],
-                  ['on_time', 'Tepat Waktu'],
-                  ['late', 'Terlambat'],
-                ] as const
-              ).map(([key, label]) => (
+              <div className="relative shrink-0" ref={filterRef}>
                 <button
-                  key={key}
                   type="button"
                   onClick={() => {
-                    setStatusFilter(key);
-                    setPage(1);
+                    if (!filterOpen) {
+                      setDraftDateFilter(dateFilter);
+                      setDraftStatusFilter(statusFilter);
+                      setDraftMethodFilter(methodFilter);
+                    }
+                    setFilterOpen((v) => !v);
                   }}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-[var(--radius-sm)] transition-colors whitespace-nowrap cursor-pointer ${
-                    statusFilter === key
-                      ? 'bg-[var(--color-bg)] text-[var(--color-text)] shadow-sm'
-                      : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                  aria-label="Filter riwayat absensi"
+                  aria-expanded={filterOpen}
+                  title="Filter"
+                  className={`relative h-9 w-9 sm:h-10 sm:w-10 inline-flex items-center justify-center rounded-[var(--radius-md)] border-[1.5px] transition-colors cursor-pointer ${
+                    filterOpen || activeFilterCount > 0
+                      ? 'border-[var(--color-accent)] bg-[var(--color-surface-muted)] text-[var(--color-text)]'
+                      : 'border-[var(--color-border-strong)] bg-[var(--color-bg)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
                   }`}
                 >
-                  {label}
+                  <Filter className="w-4 h-4" aria-hidden="true" />
+                  {activeFilterCount > 0 && (
+                    <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-[var(--color-accent)] ring-2 ring-[var(--color-bg)]" />
+                  )}
                 </button>
-              ))}
+
+                {filterOpen && (
+                  <div className="absolute right-0 sm:left-0 sm:right-auto top-full mt-2 z-30 w-64 sm:w-72 p-4 rounded-[var(--radius-lg)] bg-[var(--color-surface)] border-2 border-[var(--color-border-strong)] shadow-xl space-y-3.5 text-left">
+                    <div>
+                      <label className="block text-xs font-medium text-[var(--color-text-muted)] mb-1.5">
+                        Hari & Tanggal
+                      </label>
+                      <input
+                        type="date"
+                        value={draftDateFilter}
+                        onChange={(e) => setDraftDateFilter(e.target.value)}
+                        className="w-full h-9 px-3 text-xs bg-[var(--color-bg)] text-[var(--color-text)] border-[1.5px] border-[var(--color-border-strong)] rounded-[var(--radius-md)]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-[var(--color-text-muted)] mb-1.5">
+                        Status
+                      </label>
+                      <select
+                        value={draftStatusFilter}
+                        onChange={(e) =>
+                          setDraftStatusFilter(e.target.value as 'all' | 'on_time' | 'late')
+                        }
+                        className="w-full h-9 px-2.5 text-xs bg-[var(--color-bg)] text-[var(--color-text)] border-[1.5px] border-[var(--color-border-strong)] rounded-[var(--radius-md)]"
+                      >
+                        <option value="all">Semua</option>
+                        <option value="on_time">Tepat Waktu</option>
+                        <option value="late">Terlambat</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-[var(--color-text-muted)] mb-1.5">
+                        Metode
+                      </label>
+                      <select
+                        value={draftMethodFilter}
+                        onChange={(e) => setDraftMethodFilter(e.target.value)}
+                        className="w-full h-9 px-2.5 text-xs bg-[var(--color-bg)] text-[var(--color-text)] border-[1.5px] border-[var(--color-border-strong)] rounded-[var(--radius-md)]"
+                      >
+                        <option value="all">Semua Metode</option>
+                        <option value="pin">PIN</option>
+                        <option value="rfid">RFID</option>
+                        <option value="qr">QR Code</option>
+                        <option value="fingerprint">Fingerprint</option>
+                        <option value="manual">Manual</option>
+                      </select>
+                    </div>
+                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--color-border)]">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setDraftDateFilter('');
+                          setDraftStatusFilter('all');
+                          setDraftMethodFilter('all');
+                          setDateFilter('');
+                          setStatusFilter('all');
+                          setMethodFilter('all');
+                          setPage(1);
+                          setFilterOpen(false);
+                        }}
+                      >
+                        Reset
+                      </Button>
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setDateFilter(draftDateFilter);
+                          setStatusFilter(draftStatusFilter);
+                          setMethodFilter(draftMethodFilter);
+                          setPage(1);
+                          setFilterOpen(false);
+                        }}
+                      >
+                        Terapkan Filter
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="sm:hidden shrink-0">
+                <ViewModeSwitch
+                  value={viewMode}
+                  onChange={(m) => updateActiveDataView('logs', m)}
+                />
+              </div>
             </div>
           </div>
 
-          <ViewModeSwitch
-            value={viewMode}
-            onChange={(m) => updateActiveDataView('logs', m)}
-          />
+          {/* Container 2: Switch View (Desktop) */}
+          <div className="hidden sm:block shrink-0">
+            <ViewModeSwitch
+              value={viewMode}
+              onChange={(m) => updateActiveDataView('logs', m)}
+            />
+          </div>
         </div>
 
         {viewMode === 'table' && (
           <Table
-            rows={rows}
+            rows={displayedRows}
             rowKey={(r) => r.id}
             emptyText={loading ? 'Memuat riwayat absensi...' : 'Belum ada riwayat absensi.'}
             columns={[
               {
                 key: 'name',
                 header: 'Nama',
-                render: (r) => (
-                  <div>
-                    <p className="font-medium">{r.memberName}</p>
-                    <p className="text-xs text-[var(--color-text-subtle)]">
-                      {r.memberCode} · {formatAttendanceSource(r.source)}
-                      {r.note ? ` · ${r.note}` : ''}
-                    </p>
-                  </div>
-                ),
+                render: (r) => <span className="font-medium">{r.memberName}</span>,
               },
               { key: 'date', header: 'Hari & Tanggal', render: (r) => r.dayDateLabel },
+              {
+                key: 'method',
+                header: 'Metode',
+                render: (r) => (
+                  <span className="text-xs font-medium text-[var(--color-text-muted)]">
+                    {formatAttendanceSource(r.source)}
+                  </span>
+                ),
+              },
+              {
+                key: 'code',
+                header: 'ID',
+                render: (r) => (
+                  <span className="font-mono text-xs text-[var(--color-text-muted)]">
+                    {r.memberCode}
+                  </span>
+                ),
+              },
               { key: 'in', header: 'Masuk', align: 'right', render: (r) => r.checkInTime },
               { key: 'out', header: 'Pulang', align: 'right', render: (r) => r.checkOutTime },
               {
@@ -1519,17 +2021,23 @@ export function LogsWireframe() {
 
         {viewMode === 'cards' && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-left">
-            {rows.map((r) => (
+            {displayedRows.map((r) => (
               <div
                 key={r.id}
                 className="p-4 border border-[var(--color-border)] rounded-[var(--radius-md)] bg-[var(--color-bg)] space-y-3"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="text-sm font-semibold">{r.memberName}</p>
-                    <p className="text-xs text-[var(--color-text-subtle)]">
-                      {r.memberCode} · {r.dayDateLabel} · {r.source === 'manual' ? 'Manual' : 'Kiosk'}
-                    </p>
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-sm font-semibold truncate">{r.memberName}</p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-[var(--color-surface-muted)] border border-[var(--color-border)] font-mono text-[10px] font-medium text-[var(--color-text)]">
+                        {r.memberCode}
+                      </span>
+                      <AttendanceMethodIcon source={r.source} />
+                      <span className="text-[11px] text-[var(--color-text-subtle)]">
+                        {r.dayDateLabel}
+                      </span>
+                    </div>
                   </div>
                   {r.status === 'on_time' ? (
                     <Badge variant="success" label="Tepat waktu" />
@@ -1552,6 +2060,7 @@ export function LogsWireframe() {
                 </div>
                 <div className="flex items-center justify-end gap-1 pt-2 border-t border-[var(--color-border)]">
                   <Button variant="ghost" size="sm" onClick={() => openRowCorrection(r)}>
+                    <Pencil className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     Koreksi
                   </Button>
                   <Button
@@ -1570,38 +2079,59 @@ export function LogsWireframe() {
 
         {viewMode === 'list' && (
           <div className="divide-y divide-[var(--color-border)] border border-[var(--color-border)] rounded-[var(--radius-md)] bg-[var(--color-bg)] text-left">
-            {rows.map((r) => (
+            {displayedRows.map((r) => (
               <div
                 key={r.id}
-                className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-[var(--color-surface)]"
+                className="px-3.5 sm:px-4 py-3 space-y-1.5 hover:bg-[var(--color-surface)] transition-colors"
               >
-                <div className="space-y-0.5">
-                  <p className="text-sm font-medium">{r.memberName}</p>
-                  <p className="text-xs font-mono tabular-nums text-[var(--color-text-subtle)]">
-                    {r.dayDateLabel} · Masuk {r.checkInTime} · Pulang {r.checkOutTime} ·{' '}
-                    {r.source === 'manual' ? 'Manual' : 'Kiosk'}
-                  </p>
-                  {r.note && (
-                    <p className="text-xs text-[var(--color-text-muted)]">{r.note}</p>
-                  )}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <p className="text-sm font-semibold text-[var(--color-text)] truncate">
+                      {r.memberName}
+                    </p>
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-[var(--color-surface-muted)] border border-[var(--color-border)] font-mono text-[10px] font-medium text-[var(--color-text)] shrink-0">
+                      {r.memberCode}
+                    </span>
+                    <AttendanceMethodIcon source={r.source} />
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {r.status === 'on_time' ? (
+                      <Badge variant="success" label="Tepat waktu" />
+                    ) : (
+                      <Badge variant="warning" label="Terlambat" />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openRowCorrection(r)}
+                      aria-label={`Koreksi ${r.memberName}`}
+                      title="Koreksi"
+                      className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-[var(--radius-sm)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span className="hidden sm:inline">Koreksi</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Hapus riwayat ${r.memberName}`}
+                      title="Hapus"
+                      onClick={() => setDeleteRow(r)}
+                      className="inline-flex items-center justify-center p-1.5 rounded-[var(--radius-sm)] text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)] transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  {r.status === 'on_time' ? (
-                    <Badge variant="success" label="Tepat waktu" />
-                  ) : (
-                    <Badge variant="warning" label="Terlambat" />
-                  )}
-                  <Button variant="ghost" size="sm" onClick={() => openRowCorrection(r)}>
-                    Koreksi
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-label={`Hapus riwayat ${r.memberName}`}
-                    onClick={() => setDeleteRow(r)}
-                  >
-                    <Trash2 className="w-3.5 h-3.5 text-[var(--color-danger)]" aria-hidden="true" />
-                  </Button>
+
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--color-text-subtle)]">
+                  <span>{r.dayDateLabel}</span>
+                  <span className="inline-flex items-center gap-1 font-mono tabular-nums text-[var(--color-text-muted)]">
+                    <LogIn className="w-3 h-3 text-[var(--color-success)] shrink-0" aria-hidden="true" />
+                    {r.checkInTime}
+                  </span>
+                  <span className="inline-flex items-center gap-1 font-mono tabular-nums text-[var(--color-text-muted)]">
+                    <LogOut className="w-3 h-3 text-[var(--color-text-subtle)] shrink-0" aria-hidden="true" />
+                    {r.checkOutTime}
+                  </span>
                 </div>
               </div>
             ))}
@@ -1611,92 +2141,15 @@ export function LogsWireframe() {
         <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} />
       </Card>
 
-      {/* Create Manual Attendance Modal */}
-      <Modal
-        open={manualOpen}
-        variant="info"
-        onClose={() => setManualOpen(false)}
-        title="Tambah Absensi Manual"
-        footer={
-          <>
-            <Button variant="ghost" size="sm" onClick={() => setManualOpen(false)}>
-              Batal
-            </Button>
-            <Button size="sm" loading={manualSubmitting} onClick={() => void handleCreateManual()}>
-              Simpan Absensi
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-3 text-left">
-          <div>
-            <label className="block text-xs font-medium text-[var(--color-text-muted)] mb-1.5">
-              Anggota
-            </label>
-            <select
-              value={manualMemberId}
-              onChange={(e) => setManualMemberId(e.target.value)}
-              className="w-full h-10 px-3 text-sm bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-md)]"
-            >
-              {memberOptions.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.name} ({opt.code}){opt.isActive ? '' : ' — Nonaktif'}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input
-              label="Tanggal"
-              type="date"
-              value={manualDate}
-              onChange={(e) => setManualDate(e.target.value)}
-            />
-            <div>
-              <label className="block text-xs font-medium text-[var(--color-text-muted)] mb-1.5">
-                Status
-              </label>
-              <select
-                value={manualStatus}
-                onChange={(e) => setManualStatus(e.target.value as 'on_time' | 'late')}
-                className="w-full h-10 px-3 text-sm bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-md)]"
-              >
-                <option value="on_time">Tepat Waktu</option>
-                <option value="late">Terlambat</option>
-              </select>
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Jam Masuk"
-              type="time"
-              value={manualCheckIn}
-              onChange={(e) => setManualCheckIn(e.target.value)}
-            />
-            <Input
-              label="Jam Pulang (Opsional)"
-              type="time"
-              value={manualCheckOut}
-              onChange={(e) => setManualCheckOut(e.target.value)}
-            />
-          </div>
-          <Input
-            label="Catatan Koreksi"
-            value={manualNote}
-            onChange={(e) => setManualNote(e.target.value)}
-            placeholder="Contoh: Lupa tap PIN pagi, dikonfirmasi atasan"
-            error={manualError || undefined}
-          />
-        </div>
-      </Modal>
-
       {/* Edit Attendance Correction Modal */}
       <Modal
         open={editRow !== null}
+        mode="drawer"
         variant="info"
         onClose={() => setEditRow(null)}
         title={`Koreksi Absensi · ${editRow?.memberName || ''}`}
-        description={editRow ? `${editRow.memberCode} · ${editRow.dayDateLabel}` : undefined}
+        subtitleLeft={editRow?.memberCode}
+        subtitleRight={editRow?.dayDateLabel}
         footer={
           <>
             <Button variant="ghost" size="sm" onClick={() => setEditRow(null)}>
@@ -1712,12 +2165,14 @@ export function LogsWireframe() {
           <div className="grid grid-cols-2 gap-3">
             <Input
               label="Jam Masuk"
+              labelClassName="block text-xs font-medium text-[var(--color-text-muted)]"
               type="time"
               value={corrCheckIn}
               onChange={(e) => setCorrCheckIn(e.target.value)}
             />
             <Input
               label="Jam Pulang"
+              labelClassName="block text-xs font-medium text-[var(--color-text-muted)]"
               type="time"
               value={corrCheckOut}
               onChange={(e) => setCorrCheckOut(e.target.value)}
@@ -1730,7 +2185,7 @@ export function LogsWireframe() {
             <select
               value={corrStatus}
               onChange={(e) => setCorrStatus(e.target.value as 'on_time' | 'late')}
-              className="w-full h-10 px-3 text-sm bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-md)]"
+              className="w-full h-10 px-3 text-sm bg-[var(--color-bg)] border-[1.5px] border-[var(--color-border-strong)] rounded-[var(--radius-md)]"
             >
               <option value="on_time">Tepat Waktu</option>
               <option value="late">Terlambat</option>
@@ -1738,9 +2193,10 @@ export function LogsWireframe() {
           </div>
           <Input
             label="Alasan Koreksi"
+            labelClassName="block text-xs font-medium text-[var(--color-text-muted)]"
             value={corrNote}
             onChange={(e) => setCorrNote(e.target.value)}
-            placeholder="Contoh: Lupa absen pulang"
+            placeholder="Masukkan alasan koreksi"
             error={corrError || undefined}
           />
         </div>
@@ -1752,6 +2208,8 @@ export function LogsWireframe() {
         variant="warning"
         onClose={() => setDeleteRow(null)}
         title="Hapus Catatan Absensi"
+        subtitleLeft={deleteRow?.memberCode}
+        subtitleRight={deleteRow?.dayDateLabel}
         footer={
           <>
             <Button variant="ghost" size="sm" onClick={() => setDeleteRow(null)}>
@@ -1787,8 +2245,21 @@ export function ReportsWireframe() {
   const [loading, setLoading] = useState(true);
 
   const [exportingFormat, setExportingFormat] = useState<'csv' | 'xlsx' | null>(null);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
 
   const viewMode = draftTheme.dataViews.reports;
+
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(event.target as Node)) {
+        setExportMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [exportMenuOpen]);
 
   const loadReport = useCallback(async () => {
     setLoading(true);
@@ -1814,6 +2285,7 @@ export function ReportsWireframe() {
   }, [loadReport]);
 
   const handleDownloadExport = async (format: 'csv' | 'xlsx') => {
+    setExportMenuOpen(false);
     setExportingFormat(format);
     try {
       const params = new URLSearchParams({ format, period });
@@ -1842,6 +2314,7 @@ export function ReportsWireframe() {
   };
 
   const handlePrintPdf = () => {
+    setExportMenuOpen(false);
     window.print();
   };
 
@@ -1850,82 +2323,82 @@ export function ReportsWireframe() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Rekap & Ekspor</h1>
-          {report && (
-            <p className="text-xs text-[var(--color-text-muted)] mt-0.5">{report.periodLabel}</p>
-          )}
-        </div>
+        <h1 className="text-2xl font-bold tracking-tight">Rekap & Ekspor</h1>
 
-        <div className="no-print flex flex-wrap items-center gap-2">
+        <div className="no-print relative" ref={exportMenuRef}>
           <Button
-            variant="outline"
+            variant="primary"
             size="sm"
-            loading={exportingFormat === 'csv'}
-            onClick={() => void handleDownloadExport('csv')}
+            loading={exportingFormat !== null}
+            onClick={() => setExportMenuOpen((v) => !v)}
+            aria-expanded={exportMenuOpen}
+            aria-haspopup="menu"
           >
             <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
-            CSV
+            <span>Ekspor</span>
+            <ChevronDown
+              className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
+                exportMenuOpen ? 'rotate-180' : ''
+              }`}
+              aria-hidden="true"
+            />
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            loading={exportingFormat === 'xlsx'}
-            onClick={() => void handleDownloadExport('xlsx')}
-          >
-            <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
-            XLSX
-          </Button>
-          <Button variant="primary" size="sm" onClick={handlePrintPdf}>
-            <Printer className="w-4 h-4 shrink-0" aria-hidden="true" />
-            Cetak / PDF
-          </Button>
+
+          {exportMenuOpen && (
+            <div
+              role="menu"
+              className="absolute right-0 top-full mt-2 z-30 w-48 py-1.5 rounded-[var(--radius-md)] bg-[var(--color-bg)] border-[1.5px] border-[var(--color-border-strong)] shadow-xl text-left"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={handlePrintPdf}
+                className="w-full px-3.5 py-2 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] flex items-center gap-2.5 transition-colors cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5 text-[var(--color-text-muted)] shrink-0" aria-hidden="true" />
+                <span>Download PDF</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => void handleDownloadExport('xlsx')}
+                className="w-full px-3.5 py-2 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] flex items-center gap-2.5 transition-colors cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-[var(--color-text-muted)] shrink-0" aria-hidden="true" />
+                <span>Download Excel</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => void handleDownloadExport('csv')}
+                className="w-full px-3.5 py-2 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] flex items-center gap-2.5 transition-colors cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-[var(--color-text-muted)] shrink-0" aria-hidden="true" />
+                <span>Download CSV</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
       {report && (
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-          <Card>
-            <p className="text-xs font-medium text-[var(--color-text-muted)]">Anggota Aktif</p>
-            <p className="mt-2 text-2xl font-bold font-mono tabular-nums">
-              {report.totals.activeMembers}
-            </p>
-          </Card>
-          <Card>
-            <p className="text-xs font-medium text-[var(--color-text-muted)]">Total Hadir</p>
-            <p className="mt-2 text-2xl font-bold font-mono tabular-nums text-[var(--color-success)]">
-              {report.totals.totalPresent}
-            </p>
-          </Card>
-          <Card>
-            <p className="text-xs font-medium text-[var(--color-text-muted)]">Tepat Waktu</p>
-            <p className="mt-2 text-2xl font-bold font-mono tabular-nums">
-              {report.totals.totalOnTime}
-            </p>
-          </Card>
-          <Card>
-            <p className="text-xs font-medium text-[var(--color-text-muted)]">Terlambat</p>
-            <p className="mt-2 text-2xl font-bold font-mono tabular-nums text-[var(--color-warning)]">
-              {report.totals.totalLate}
-            </p>
-          </Card>
-          <Card>
-            <p className="text-xs font-medium text-[var(--color-text-muted)]">Durasi Kerja</p>
-            <p className="mt-2 text-2xl font-bold font-mono tabular-nums">
-              {formatWorkDuration(report.totals.totalWorkMinutes)}
-            </p>
-          </Card>
-        </div>
+        <StatsCarousel
+          items={[
+            { label: 'Anggota Aktif', value: report.totals.activeMembers, showUserIcon: true },
+            { label: 'Total Hadir', value: report.totals.totalPresent, showUserIcon: true },
+            { label: 'Terlambat', value: report.totals.totalLate, showUserIcon: true },
+          ]}
+        />
       )}
 
       <Card>
-        <div className="no-print flex flex-wrap items-center justify-between gap-4 mb-5">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-1 p-1 bg-[var(--color-surface-muted)] rounded-[var(--radius-md)]">
+        <div className="no-print flex flex-wrap items-center justify-between gap-2.5 sm:gap-4 mb-5">
+          <div className="flex items-center gap-2 flex-nowrap min-w-0 flex-1 sm:flex-none">
+            <div className="flex items-center gap-0.5 p-1 bg-[var(--color-surface-muted)] rounded-[var(--radius-md)] shrink-0">
               <button
                 type="button"
                 onClick={() => setPeriod('daily')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-[var(--radius-sm)] cursor-pointer ${
+                className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-[var(--radius-sm)] cursor-pointer whitespace-nowrap ${
                   period === 'daily'
                     ? 'bg-[var(--color-bg)] text-[var(--color-text)] shadow-sm'
                     : 'text-[var(--color-text-muted)]'
@@ -1936,7 +2409,7 @@ export function ReportsWireframe() {
               <button
                 type="button"
                 onClick={() => setPeriod('monthly')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-[var(--radius-sm)] cursor-pointer ${
+                className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-[var(--radius-sm)] cursor-pointer whitespace-nowrap ${
                   period === 'monthly'
                     ? 'bg-[var(--color-bg)] text-[var(--color-text)] shadow-sm'
                     : 'text-[var(--color-text-muted)]'
@@ -1952,7 +2425,7 @@ export function ReportsWireframe() {
                 value={dateFilter}
                 onChange={(e) => setDateFilter(e.target.value)}
                 aria-label="Filter tanggal rekap"
-                className="h-9 px-3 text-xs bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-md)]"
+                className="h-9 min-w-0 flex-1 sm:flex-none px-2.5 text-xs bg-[var(--color-bg)] border border-[var(--color-border-strong)] rounded-[var(--radius-md)]"
               />
             ) : (
               <input
@@ -1960,7 +2433,7 @@ export function ReportsWireframe() {
                 value={monthFilter}
                 onChange={(e) => setMonthFilter(e.target.value)}
                 aria-label="Filter bulan rekap"
-                className="h-9 px-3 text-xs bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-md)]"
+                className="h-9 min-w-0 flex-1 sm:flex-none px-2.5 text-xs bg-[var(--color-bg)] border border-[var(--color-border-strong)] rounded-[var(--radius-md)]"
               />
             )}
           </div>
@@ -2109,30 +2582,50 @@ export function ReportsWireframe() {
   );
 }
 
-export function SettingsWireframe({
-  onPreviewError,
-  onTriggerCrash,
-  onSettingsUpdated,
-}: {
-  onPreviewError: (code: ErrorCodeType) => void;
-  onTriggerCrash: () => void;
-  onSettingsUpdated?: (settings: OperationalSettings) => void;
-}) {
+function resizeLogoImageToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Gagal membaca berkas gambar.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Berkas bukan gambar yang valid.'));
+      img.onload = () => {
+        const maxSide = 256;
+        const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas tidak tersedia.'));
+          return;
+        }
+        ctx.clearRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/png'));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export function SettingsWireframe() {
   const { pushToast } = useToast();
-  const [modalState, setModalState] = useState<ModalVariant | null>(null);
+  const { setOrgBranding } = useTheme();
+  const [activeTab, setActiveTab] = useState<'general' | 'audit'>('general');
 
   const [orgName, setOrgName] = useState('Open Attendance');
-  const [workStartTime, setWorkStartTime] = useState('08:00');
-  const [workEndTime, setWorkEndTime] = useState('17:00');
-  const [lateTolerance, setLateTolerance] = useState('15');
-  const [cutoffTime, setCutoffTime] = useState('12:00');
-  const [allowMultipleShifts, setAllowMultipleShifts] = useState(false);
-  const [enforceTimeWindow, setEnforceTimeWindow] = useState(false);
+  const [orgLogo, setOrgLogo] = useState('');
   const [loadingSettings, setLoadingSettings] = useState(true);
   const [savingSettings, setSavingSettings] = useState(false);
 
   const [auditLogs, setAuditLogs] = useState<AuditLogRow[]>([]);
   const [loadingAudit, setLoadingAudit] = useState(true);
+
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadSettingsAndAudit = useCallback(async () => {
     setLoadingSettings(true);
@@ -2144,12 +2637,7 @@ export function SettingsWireframe({
       ]);
       const s = settingsRes.data.settings;
       setOrgName(s.organizationName);
-      setWorkStartTime(s.workStartTime);
-      setWorkEndTime(s.workEndTime);
-      setLateTolerance(String(s.lateToleranceMinutes));
-      setCutoffTime(s.checkInCutoffTime);
-      setAllowMultipleShifts(s.allowMultipleShifts);
-      setEnforceTimeWindow(s.enforceTimeWindow);
+      setOrgLogo(s.organizationLogo || '');
       setAuditLogs(auditRes.data.logs);
     } catch (err) {
       pushToast({
@@ -2167,27 +2655,66 @@ export function SettingsWireframe({
     void loadSettingsAndAudit();
   }, [loadSettingsAndAudit]);
 
+  const handleLogoFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    if (!/^image\/(png|jpeg|jpg|webp|gif)$/.test(file.type)) {
+      pushToast({
+        type: 'warning',
+        title: 'Format gambar tidak didukung',
+        message: 'Pilih berkas PNG, JPG, WebP, atau GIF.',
+      });
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      pushToast({
+        type: 'warning',
+        title: 'Ukuran gambar terlalu besar',
+        message: 'Maksimal ukuran berkas 5 MB.',
+      });
+      return;
+    }
+
+    try {
+      const dataUrl = await resizeLogoImageToDataUrl(file);
+      setOrgLogo(dataUrl);
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Gagal memproses gambar',
+        message: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
+
   const handleSaveSettings = async () => {
+    if (orgName.trim().length < 2) {
+      pushToast({
+        type: 'warning',
+        title: 'Nama organisasi minimal 2 karakter',
+      });
+      return;
+    }
+
     setSavingSettings(true);
     try {
       const res = await apiRequest<{ settings: OperationalSettings }>('/settings', {
         method: 'PUT',
         body: {
           organizationName: orgName.trim(),
-          workStartTime,
-          workEndTime,
-          lateToleranceMinutes: Math.max(0, Math.min(240, Number(lateTolerance) || 0)),
-          allowMultipleShifts,
-          enforceTimeWindow,
-          checkInCutoffTime: cutoffTime,
+          organizationLogo: orgLogo,
         },
       });
+      const updated = res.data.settings;
+      setOrgBranding(updated.organizationName, updated.organizationLogo || '');
       pushToast({
         type: 'success',
         title: 'Pengaturan disimpan',
-        message: 'Jam kerja dan aturan Kiosk langsung diperbarui.',
+        message: 'Nama dan icon organisasi berhasil diperbarui.',
       });
-      onSettingsUpdated?.(res.data.settings);
       const auditRes = await apiRequest<{ logs: AuditLogRow[] }>('/system/audit-logs');
       setAuditLogs(auditRes.data.logs);
     } catch (err) {
@@ -2203,181 +2730,177 @@ export function SettingsWireframe({
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold tracking-tight">Pengaturan</h1>
+      {/* Header: Title Left, Tab Switch Right */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="text-2xl font-bold tracking-tight">Pengaturan</h1>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <Card title="Jam Kerja & Shift">
-          <div className="space-y-4 text-left">
-            <Input
-              label="Nama Organisasi"
-              value={orgName}
-              onChange={(e) => setOrgName(e.target.value)}
-              disabled={loadingSettings}
-            />
-            <div className="grid grid-cols-2 gap-4">
-              <Input
-                label="Jam Masuk"
-                type="time"
-                value={workStartTime}
-                onChange={(e) => setWorkStartTime(e.target.value)}
-                disabled={loadingSettings}
-              />
-              <Input
-                label="Jam Pulang"
-                type="time"
-                value={workEndTime}
-                onChange={(e) => setWorkEndTime(e.target.value)}
-                disabled={loadingSettings}
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <Input
-                label="Toleransi Terlambat (menit)"
-                type="number"
-                min={0}
-                max={240}
-                value={lateTolerance}
-                onChange={(e) => setLateTolerance(e.target.value)}
-                disabled={loadingSettings}
-              />
-              <Input
-                label="Batas Jam Masuk"
-                type="time"
-                value={cutoffTime}
-                onChange={(e) => setCutoffTime(e.target.value)}
-                disabled={loadingSettings}
-              />
-            </div>
-            <div className="space-y-2.5 pt-2 text-sm">
-              <label className="flex items-center justify-between gap-3 cursor-pointer">
-                <span>Izinkan shift ganda</span>
-                <input
-                  type="checkbox"
-                  checked={allowMultipleShifts}
-                  onChange={(e) => setAllowMultipleShifts(e.target.checked)}
-                  className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
-                />
-              </label>
-              <label className="flex items-center justify-between gap-3 cursor-pointer">
-                <span>Batasi jam absen masuk</span>
-                <input
-                  type="checkbox"
-                  checked={enforceTimeWindow}
-                  onChange={(e) => setEnforceTimeWindow(e.target.checked)}
-                  className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer"
-                />
-              </label>
-            </div>
-            <Button
-              loading={savingSettings}
-              disabled={loadingSettings}
-              onClick={() => void handleSaveSettings()}
+        <div
+          role="tablist"
+          aria-label="Tab Pengaturan"
+          className="inline-flex items-center gap-1 p-1 bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-md)]"
+        >
+          {(
+            [
+              ['general', 'Umum'],
+              ['audit', 'Log Aktivitas Admin'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === id}
+              onClick={() => setActiveTab(id)}
+              className={`px-3.5 py-1.5 text-xs font-medium rounded-[var(--radius-sm)] transition-colors whitespace-nowrap cursor-pointer ${
+                activeTab === id
+                  ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] font-semibold'
+                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+              }`}
             >
-              <Save className="w-4 h-4 shrink-0" aria-hidden="true" />
-              Simpan Pengaturan
-            </Button>
-          </div>
-        </Card>
-
-        <Card title="Uji Modal & Halaman Error">
-          <div className="space-y-5 text-left">
-            <div>
-              <p className="text-xs font-medium text-[var(--color-text-muted)] mb-2.5">
-                State Modal
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {(['success', 'error', 'warning', 'info'] as const).map((v) => (
-                  <Button key={v} variant="outline" size="sm" onClick={() => setModalState(v)}>
-                    {v}
-                  </Button>
-                ))}
-              </div>
-            </div>
-
-            <div className="pt-4 border-t border-[var(--color-border)]">
-              <p className="text-xs font-medium text-[var(--color-text-muted)] mb-2.5">
-                Halaman Error
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <Button variant="outline" size="sm" onClick={() => onPreviewError(403)}>
-                  403
-                </Button>
-                <Button variant="outline" size="sm" onClick={() => onPreviewError(404)}>
-                  404
-                </Button>
-                <Button variant="outline" size="sm" onClick={() => onPreviewError(429)}>
-                  429
-                </Button>
-                <Button variant="outline" size="sm" onClick={() => onPreviewError(503)}>
-                  503
-                </Button>
-                <Button variant="danger" size="sm" onClick={onTriggerCrash}>
-                  Crash UI
-                </Button>
-              </div>
-            </div>
-          </div>
-        </Card>
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
-      <Card
-        title="Log Aktivitas Admin"
-        action={
-          <Button variant="outline" size="sm" onClick={() => void loadSettingsAndAudit()}>
-            <History className="w-4 h-4 shrink-0" aria-hidden="true" />
-            Segarkan
-          </Button>
-        }
-      >
-        <Table
-          rows={auditLogs}
-          rowKey={(r) => r.id}
-          emptyText={loadingAudit ? 'Memuat log aktivitas...' : 'Belum ada catatan aktivitas.'}
-          columns={[
-            {
-              key: 'action',
-              header: 'Aktivitas',
-              render: (r) => <span className="font-mono text-xs font-semibold">{r.action}</span>,
-            },
-            {
-              key: 'target',
-              header: 'Detail',
-              render: (r) => <span className="text-xs text-[var(--color-text-muted)]">{r.target}</span>,
-            },
-            {
-              key: 'time',
-              header: 'Waktu',
-              align: 'right',
-              render: (r) => (
-                <span className="font-mono text-xs tabular-nums">
-                  {new Date(r.created_at).toLocaleString('id-ID', {
-                    day: '2-digit',
-                    month: 'short',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </span>
-              ),
-            },
-          ]}
-        />
-      </Card>
+      {/* Single Card Container */}
+      <Card>
+        {activeTab === 'general' ? (
+          <div className="space-y-6 text-left">
+            <div className="space-y-5 max-w-xl">
+              <Input
+                label="Nama Organisasi"
+                value={orgName}
+                onChange={(e) => setOrgName(e.target.value)}
+                placeholder="Nama organisasi atau instansi"
+                disabled={loadingSettings}
+              />
 
-      <Modal
-        open={modalState !== null}
-        variant={modalState || 'default'}
-        onClose={() => setModalState(null)}
-        title={`State Modal: ${modalState || 'default'}`}
-        footer={
-          <Button size="sm" onClick={() => setModalState(null)}>
-            Tutup
-          </Button>
-        }
-      >
-        <p className="text-sm text-[var(--color-text-muted)]">
-          Contoh tampilan dialog untuk status {modalState || 'default'}.
-        </p>
-      </Modal>
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-[var(--color-text-muted)]">
+                  Icon / Logo Organisasi
+                </label>
+                <div className="flex flex-wrap items-center gap-4">
+                  <div className="w-16 h-16 overflow-hidden flex items-center justify-center rounded-[var(--radius-lg)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] font-mono text-lg font-bold text-[var(--color-text)] shrink-0">
+                    {orgLogo ? (
+                      <img
+                        src={orgLogo}
+                        alt="Pratinjau icon organisasi"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      'OA'
+                    )}
+                  </div>
+
+                  <div className="space-y-2">
+                    <input
+                      ref={logoInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      onChange={(e) => void handleLogoFileChange(e)}
+                      className="hidden"
+                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={loadingSettings}
+                        onClick={() => logoInputRef.current?.click()}
+                      >
+                        <Upload className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        Pilih Gambar
+                      </Button>
+                      {orgLogo && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={loadingSettings}
+                          onClick={() => setOrgLogo('')}
+                        >
+                          <Trash2 className="w-3.5 h-3.5 text-[var(--color-danger)] shrink-0" aria-hidden="true" />
+                          Reset
+                        </Button>
+                      )}
+                    </div>
+                    <p className="text-xs text-[var(--color-text-subtle)]">
+                      Format PNG, JPG, WebP, atau GIF. Icon ditampilkan pada splash screen dan identitas aplikasi.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-5 border-t border-[var(--color-border)]">
+              <Button
+                size="sm"
+                loading={savingSettings}
+                disabled={loadingSettings}
+                onClick={() => void handleSaveSettings()}
+              >
+                <Save className="w-4 h-4 shrink-0" aria-hidden="true" />
+                Simpan Pengaturan
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4 text-left">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-sm font-semibold text-[var(--color-text)]">
+                Riwayat Perubahan Admin
+              </h2>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void loadSettingsAndAudit()}
+                aria-label="Segarkan log aktivitas"
+                title="Segarkan"
+              >
+                <RefreshCw
+                  className={`w-4 h-4 shrink-0 ${loadingAudit ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span className="hidden sm:inline">Segarkan</span>
+              </Button>
+            </div>
+
+            <Table
+              rows={auditLogs}
+              rowKey={(r) => r.id}
+              emptyText={loadingAudit ? 'Memuat log aktivitas...' : 'Belum ada catatan aktivitas.'}
+              columns={[
+                {
+                  key: 'action',
+                  header: 'Aktivitas',
+                  render: (r) => <span className="font-mono text-xs font-semibold">{r.action}</span>,
+                },
+                {
+                  key: 'target',
+                  header: 'Detail',
+                  render: (r) => <span className="text-xs text-[var(--color-text-muted)]">{r.target}</span>,
+                },
+                {
+                  key: 'time',
+                  header: 'Waktu',
+                  align: 'right',
+                  render: (r) => (
+                    <span className="font-mono text-xs tabular-nums">
+                      {new Date(r.created_at).toLocaleString('id-ID', {
+                        day: '2-digit',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  ),
+                },
+              ]}
+            />
+          </div>
+        )}
+      </Card>
     </div>
   );
 }
@@ -2393,15 +2916,12 @@ interface KioskAttendResponse {
 }
 
 export function KioskWireframe({
-  onBackToAdmin,
   scheduleConfig,
   initialSimulateClosed = false,
 }: {
-  onBackToAdmin?: () => void;
   scheduleConfig?: ScheduleSopConfig;
   initialSimulateClosed?: boolean;
 }) {
-  const { draftTheme } = useTheme();
   const { pushToast } = useToast();
   const [kioskMode, setKioskMode] = useState<'pin' | 'rfid' | 'qr'>('rfid');
   const [pin, setPin] = useState('');
@@ -2602,38 +3122,31 @@ export function KioskWireframe({
   };
 
   return (
-    <div className="min-h-[75vh] flex flex-col justify-between">
-      <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-[var(--color-border)]">
-        <div className="flex items-center gap-3">
-          {draftTheme.showOrgLogo && (
-            <div className="w-10 h-10 flex items-center justify-center border border-[var(--color-border-strong)] rounded-[var(--radius-md)] bg-[var(--color-bg)] font-mono text-xs font-bold">
-              OA
+    <div className="relative min-h-[calc(100vh-8rem)] flex flex-col justify-center">
+      {/* Mobile Disabled Notice */}
+      <div className="md:hidden my-auto py-8 flex items-center justify-center">
+        <Card className="w-full max-w-sm text-center" layoutPreset="centered">
+          <div className="flex flex-col items-center gap-3 py-4">
+            <div className="w-12 h-12 rounded-[var(--radius-lg)] bg-[var(--color-surface-muted)] border border-[var(--color-border)] flex items-center justify-center text-[var(--color-text-muted)]">
+              <Monitor className="w-6 h-6" aria-hidden="true" />
             </div>
-          )}
-          <h1 className="text-lg font-bold tracking-tight">{draftTheme.orgTitle}</h1>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {onBackToAdmin && (
-            <>
-              <Button
-                variant={simulateClosed ? 'primary' : 'outline'}
-                size="sm"
-                onClick={() => setSimulateClosed((prev) => !prev)}
-              >
-                <CalendarOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                {simulateClosed ? 'Mode Normal' : 'Uji Mode Libur'}
-              </Button>
-              <Button variant="outline" size="sm" onClick={onBackToAdmin}>
-                Kembali ke Panel
-              </Button>
-            </>
-          )}
-        </div>
+            <div className="space-y-1">
+              <h2 className="text-base font-bold text-[var(--color-text)]">
+                Layar Kiosk Nonaktif di Mobile
+              </h2>
+              <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
+                Layar Kiosk hanya tersedia pada perangkat tablet atau desktop agar tampilan RFID, PIN, dan QR dapat digunakan secara optimal.
+              </p>
+            </div>
+            <Badge variant="neutral" label="Khusus Desktop / Tablet" />
+          </div>
+        </Card>
       </div>
 
-      <div className="my-auto py-8 flex flex-col items-center justify-center gap-6">
-        <LiveClock />
+      {/* Desktop / Tablet Kiosk View */}
+      <div className="hidden md:flex flex-col justify-center flex-1 relative pb-14">
+        <div className="my-auto py-6 flex flex-col items-center justify-center gap-6">
+          <LiveClock />
 
         {!isClosed && (
           <div
@@ -2719,7 +3232,7 @@ export function KioskWireframe({
               <form onSubmit={(e) => void handleRfidSubmit(e)} className="space-y-4">
                 <div className="flex flex-col items-center gap-2">
                   <CreditCard className="w-8 h-8 text-[var(--color-accent)]" aria-hidden="true" />
-                  <h2 className="text-base font-bold">Tempelkan Kartu RFID</h2>
+                  <h2 className="text-base font-bold">Silahkan Tempel Kartu pada Card Reader</h2>
                   <p className="text-xs text-[var(--color-text-muted)]">
                     Reader otomatis membaca UID kartu dan langsung mengirim absensi.
                   </p>
@@ -2857,9 +3370,22 @@ export function KioskWireframe({
         )}
       </div>
 
+        <div className="absolute bottom-0 right-0 z-20">
+          <Button
+            variant={simulateClosed ? 'primary' : 'outline'}
+            size="sm"
+            onClick={() => setSimulateClosed((prev) => !prev)}
+          >
+            <CalendarOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            {simulateClosed ? 'Mode Normal' : 'Uji Mode Libur'}
+          </Button>
+        </div>
+      </div>
+
       {/* Report Broken RFID Card Modal */}
       <Modal
         open={showRfidReport}
+        mode="drawer"
         variant="warning"
         onClose={() => setShowRfidReport(false)}
         title="Laporkan Kartu RFID Bermasalah"

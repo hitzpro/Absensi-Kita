@@ -4,7 +4,6 @@ import {
   Check,
   ChevronDown,
   Eye,
-  Monitor,
   Moon,
   RotateCcw,
   Save,
@@ -23,19 +22,17 @@ import { useTheme } from '../theme/ThemeContext';
 import {
   DEFAULT_THEME_CONFIG,
   THEME_PRESETS,
-  type ButtonRadiusPreset,
-  type CapsulePositionPreset,
-  type CardLayoutPreset,
-  type CardSurfacePreset,
-  type DataViewMode,
-  type NavModePreset,
-  type PinPadStylePreset,
-  type TableStylePreset,
   type ThemeConfig,
 } from '../theme/themeConfig';
 
-type EditorTab = 'presets' | 'layout' | 'typography' | 'content';
-type PreviewStage = 'admin' | 'kiosk' | 'typography';
+type EditorTab = 'appearance' | 'typography' | 'content';
+type PreviewStage = 'admin' | 'kiosk';
+
+const EDITOR_PRESET_KEYS = [
+  'wireframe-mono',
+  'slate-corporate',
+  'high-contrast',
+] as const;
 
 const DISPLAY_FONTS: ThemeConfig['displayFont'][] = [
   'Plus Jakarta Sans',
@@ -64,7 +61,7 @@ export function FullScreenThemeEditor() {
     saveEditorVersion,
   } = useTheme();
 
-  const [editorTab, setEditorTab] = useState<EditorTab>('presets');
+  const [editorTab, setEditorTab] = useState<EditorTab>('appearance');
   const [previewStage, setPreviewStage] = useState<PreviewStage>('admin');
   const [samplePin, setSamplePin] = useState('12');
 
@@ -87,7 +84,7 @@ export function FullScreenThemeEditor() {
 
   const cfg = editorSession.draft.config;
 
-  const applyPreset = (presetKey: keyof typeof THEME_PRESETS) => {
+  const applyPreset = (presetKey: (typeof EDITOR_PRESET_KEYS)[number]) => {
     const preset = THEME_PRESETS[presetKey];
     updateEditorConfig((prev) => ({
       ...prev,
@@ -136,10 +133,15 @@ export function FullScreenThemeEditor() {
       {/* Dedicated Full-Screen Editor Navbar */}
       <header className="sticky top-0 z-40 h-14 bg-[var(--color-bg)] border-b border-[var(--color-border)] px-4 sm:px-6 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
-          <Button variant="outline" size="sm" onClick={handleBackClick}>
+          <button
+            type="button"
+            onClick={handleBackClick}
+            aria-label="Kembali"
+            title="Kembali"
+            className="w-9 h-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-[var(--color-bg)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer shrink-0"
+          >
             <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-            Kembali
-          </Button>
+          </button>
 
           <div className="hidden sm:flex items-center gap-2 min-w-0 pl-2 border-l border-[var(--color-border)]">
             <input
@@ -147,7 +149,7 @@ export function FullScreenThemeEditor() {
               value={editorSession.draft.name}
               onChange={(e) => updateEditorName(e.target.value)}
               aria-label="Nama versi tampilan"
-              className="h-8 px-2.5 text-sm font-semibold bg-[var(--color-surface)] border border-[var(--color-border)] rounded-[var(--radius-sm)] text-[var(--color-text)] w-48 focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
+              className="h-8 px-2.5 text-sm font-semibold bg-[var(--color-surface)] border border-[var(--color-border)] rounded-[var(--radius-sm)] text-[var(--color-text)] w-52 focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
             />
             {isEditorDirty && (
               <span className="text-xs text-[var(--color-warning)] font-medium whitespace-nowrap">
@@ -215,11 +217,11 @@ export function FullScreenThemeEditor() {
             />
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-2 gap-1 p-1 bg-[var(--color-surface-muted)] rounded-[var(--radius-md)]">
+          {/* 3 Clean Editor Tabs */}
+          <div className="grid grid-cols-3 gap-1 p-1 bg-[var(--color-surface-muted)] rounded-[var(--radius-md)]">
             {(
               [
-                ['presets', 'Preset & Mode'],
-                ['layout', 'Navigasi & Layout'],
+                ['appearance', 'Tampilan & Navigasi'],
                 ['typography', 'Font & Warna'],
                 ['content', 'Konten & Jam'],
               ] as const
@@ -228,9 +230,9 @@ export function FullScreenThemeEditor() {
                 key={key}
                 type="button"
                 onClick={() => setEditorTab(key)}
-                className={`px-3 py-2 text-xs font-medium rounded-[var(--radius-sm)] transition-colors cursor-pointer whitespace-nowrap ${
+                className={`px-2.5 py-2 text-xs font-medium rounded-[var(--radius-sm)] transition-colors cursor-pointer truncate ${
                   editorTab === key
-                    ? 'bg-[var(--color-bg)] text-[var(--color-text)] shadow-sm'
+                    ? 'bg-[var(--color-bg)] text-[var(--color-text)] font-semibold shadow-sm'
                     : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
                 }`}
               >
@@ -239,9 +241,10 @@ export function FullScreenThemeEditor() {
             ))}
           </div>
 
-          {editorTab === 'presets' && (
+          {/* TAB 1: TAMPILAN & NAVIGASI */}
+          {editorTab === 'appearance' && (
             <Card
-              title="Preset & Mode Gelap"
+              title="Tampilan & Navigasi"
               layoutPreset="classic"
               action={
                 <Button
@@ -254,7 +257,8 @@ export function FullScreenThemeEditor() {
                 </Button>
               }
             >
-              <div className="space-y-4">
+              <div className="space-y-5 text-left">
+                {/* Dark Mode Switch */}
                 <div className="flex items-center justify-between gap-4 p-3 border border-[var(--color-border)] rounded-[var(--radius-md)] bg-[var(--color-surface)]">
                   <div className="flex items-center gap-2.5">
                     {cfg.darkMode ? (
@@ -285,242 +289,83 @@ export function FullScreenThemeEditor() {
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 gap-2">
-                  {(Object.keys(THEME_PRESETS) as Array<keyof typeof THEME_PRESETS>).map((key) => {
-                    const preset = THEME_PRESETS[key];
-                    const active = cfg.presetId === key;
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => applyPreset(key)}
-                        className={`text-left px-3.5 py-2.5 border rounded-[var(--radius-md)] transition-colors cursor-pointer flex items-center justify-between gap-2 ${
-                          active
-                            ? 'border-[var(--color-border-strong)] bg-[var(--color-surface-muted)]'
-                            : 'border-[var(--color-border)] bg-[var(--color-bg)] hover:bg-[var(--color-surface)]'
-                        }`}
-                      >
-                        <span className="text-sm font-medium">{preset.name}</span>
-                        {active && <Badge variant="success" label="Dipilih" />}
-                      </button>
-                    );
-                  })}
+                {/* 3 Theme Presets */}
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-[var(--color-text-muted)]">
+                    Preset Tema
+                  </label>
+                  <div className="grid grid-cols-1 gap-2">
+                    {EDITOR_PRESET_KEYS.map((key) => {
+                      const preset = THEME_PRESETS[key];
+                      const active = cfg.presetId === key;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => applyPreset(key)}
+                          className={`text-left px-3.5 py-2.5 border rounded-[var(--radius-md)] transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                            active
+                              ? 'border-[var(--color-border-strong)] bg-[var(--color-surface-muted)]'
+                              : 'border-[var(--color-border)] bg-[var(--color-bg)] hover:bg-[var(--color-surface)]'
+                          }`}
+                        >
+                          <span className="text-sm font-medium">{preset.name}</span>
+                          {active && <Badge variant="success" label="Dipilih" />}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            </Card>
-          )}
 
-          {editorTab === 'layout' && (
-            <Card title="Navigasi & Tata Letak" layoutPreset="classic">
-              <div className="space-y-5 text-sm">
-                <div>
-                  <label className="block text-xs font-semibold text-[var(--color-text-muted)] mb-2">
+                {/* Navigation Mode: Sidebar vs Bottom Nav */}
+                <div className="pt-4 border-t border-[var(--color-border)] space-y-2">
+                  <label className="block text-xs font-semibold text-[var(--color-text-muted)]">
                     Mode Navigasi
                   </label>
                   <div className="grid grid-cols-2 gap-2">
-                    {(
-                      [
-                        ['sidebar', 'Sidebar Fixed'],
-                        ['capsule', 'Capsule (Ikon)'],
-                      ] as Array<[NavModePreset, string]>
-                    ).map(([val, label]) => (
-                      <button
-                        key={val}
-                        type="button"
-                        onClick={() => updateEditorConfig((p) => ({ ...p, navMode: val }))}
-                        className={`px-3 py-2 text-xs font-medium border rounded-[var(--radius-sm)] cursor-pointer ${
-                          cfg.navMode === val
-                            ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] border-[var(--color-accent)]'
-                            : 'bg-[var(--color-bg)] border-[var(--color-border)]'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {cfg.navMode === 'capsule' && (
-                    <div className="mt-2 grid grid-cols-2 gap-2">
-                      {(
-                        [
-                          ['top', 'Posisi Atas'],
-                          ['bottom', 'Posisi Bawah'],
-                        ] as Array<[CapsulePositionPreset, string]>
-                      ).map(([pos, label]) => (
-                        <button
-                          key={pos}
-                          type="button"
-                          onClick={() =>
-                            updateEditorConfig((p) => ({ ...p, capsulePosition: pos }))
-                          }
-                          className={`px-3 py-1.5 text-xs border rounded-[var(--radius-sm)] cursor-pointer ${
-                            cfg.capsulePosition === pos
-                              ? 'bg-[var(--color-surface-muted)] border-[var(--color-border-strong)] font-semibold'
-                              : 'bg-[var(--color-bg)] border-[var(--color-border)] text-[var(--color-text-muted)]'
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[var(--color-text-muted)] mb-2">
-                    Layout Card
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(
-                      [
-                        ['classic', 'Rata Kiri'],
-                        ['centered', 'Centered'],
-                        ['split', 'Split Kiri–Kanan'],
-                        ['gradient', 'Gradient Header'],
-                      ] as Array<[CardLayoutPreset, string]>
-                    ).map(([val, label]) => (
-                      <button
-                        key={val}
-                        type="button"
-                        onClick={() => updateEditorConfig((p) => ({ ...p, cardLayout: val }))}
-                        className={`px-3 py-2 text-xs font-medium border rounded-[var(--radius-sm)] cursor-pointer ${
-                          cfg.cardLayout === val
-                            ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] border-[var(--color-accent)]'
-                            : 'bg-[var(--color-bg)] border-[var(--color-border)]'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-[var(--color-text-muted)] mb-1.5">
-                      Bingkai Card
-                    </label>
-                    <select
-                      value={cfg.cardSurface}
-                      onChange={(e) =>
+                    <button
+                      type="button"
+                      onClick={() =>
                         updateEditorConfig((p) => ({
                           ...p,
-                          cardSurface: e.target.value as CardSurfacePreset,
+                          navMode: 'sidebar',
                         }))
                       }
-                      className="w-full h-9 px-2.5 text-xs bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-sm)]"
+                      className={`px-3 py-2.5 text-xs font-medium border rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
+                        cfg.navMode === 'sidebar'
+                          ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] border-[var(--color-accent)]'
+                          : 'bg-[var(--color-bg)] text-[var(--color-text)] border-[var(--color-border)] hover:bg-[var(--color-surface)]'
+                      }`}
                     >
-                      <option value="bordered">Outline</option>
-                      <option value="elevated">Bayangan</option>
-                      <option value="flat">Datar</option>
-                      <option value="dashed">Dashed</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-[var(--color-text-muted)] mb-1.5">
-                      Gaya Tabel
-                    </label>
-                    <select
-                      value={cfg.tableStyle}
-                      onChange={(e) =>
+                      Sidebar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
                         updateEditorConfig((p) => ({
                           ...p,
-                          tableStyle: e.target.value as TableStylePreset,
+                          navMode: 'capsule',
+                          capsulePosition: 'bottom',
                         }))
                       }
-                      className="w-full h-9 px-2.5 text-xs bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-sm)]"
+                      className={`px-3 py-2.5 text-xs font-medium border rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
+                        cfg.navMode === 'capsule'
+                          ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] border-[var(--color-accent)]'
+                          : 'bg-[var(--color-bg)] text-[var(--color-text)] border-[var(--color-border)] hover:bg-[var(--color-surface)]'
+                      }`}
                     >
-                      <option value="minimal">Minimalis</option>
-                      <option value="bordered">Kotak Penuh</option>
-                      <option value="striped">Belang</option>
-                      <option value="compact">Padat</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="pt-2 border-t border-[var(--color-border)] space-y-2">
-                  <p className="text-xs font-semibold text-[var(--color-text-muted)]">
-                    Tampilan Halaman Data
-                  </p>
-                  {(
-                    [
-                      ['members', 'Anggota'],
-                      ['logs', 'Riwayat'],
-                      ['reports', 'Rekap'],
-                    ] as const
-                  ).map(([pageKey, label]) => (
-                    <div key={pageKey} className="flex items-center justify-between gap-3">
-                      <span className="text-xs">{label}</span>
-                      <select
-                        value={cfg.dataViews[pageKey]}
-                        onChange={(e) =>
-                          updateEditorConfig((p) => ({
-                            ...p,
-                            dataViews: {
-                              ...p.dataViews,
-                              [pageKey]: e.target.value as DataViewMode,
-                            },
-                          }))
-                        }
-                        className="h-8 px-2 text-xs bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-sm)]"
-                      >
-                        <option value="table">Tabel</option>
-                        <option value="cards">Card Grid</option>
-                        <option value="list">List</option>
-                      </select>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[var(--color-border)]">
-                  <div>
-                    <label className="block text-xs font-semibold text-[var(--color-text-muted)] mb-1.5">
-                      Sudut Tombol
-                    </label>
-                    <select
-                      value={cfg.buttonRadius}
-                      onChange={(e) =>
-                        updateEditorConfig((p) => ({
-                          ...p,
-                          buttonRadius: e.target.value as ButtonRadiusPreset,
-                        }))
-                      }
-                      className="w-full h-9 px-2.5 text-xs bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-sm)]"
-                    >
-                      <option value="sharp">Tajam</option>
-                      <option value="rounded">Standar</option>
-                      <option value="soft">Membulat</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-[var(--color-text-muted)] mb-1.5">
-                      PIN Pad Kiosk
-                    </label>
-                    <select
-                      value={cfg.pinPadStyle}
-                      onChange={(e) =>
-                        updateEditorConfig((p) => ({
-                          ...p,
-                          pinPadStyle: e.target.value as PinPadStylePreset,
-                        }))
-                      }
-                      className="w-full h-9 px-2.5 text-xs bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-sm)]"
-                    >
-                      <option value="outline">Outline</option>
-                      <option value="filled">Filled</option>
-                      <option value="minimal">Minimal</option>
-                    </select>
+                      Bottom Nav
+                    </button>
                   </div>
                 </div>
               </div>
             </Card>
           )}
 
+          {/* TAB 2: FONT & WARNA */}
           {editorTab === 'typography' && (
             <Card title="Font & Warna" layoutPreset="classic">
-              <div className="space-y-4">
+              <div className="space-y-4 text-left">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-[var(--color-text-muted)] mb-1.5">
@@ -616,71 +461,50 @@ export function FullScreenThemeEditor() {
             </Card>
           )}
 
+          {/* TAB 3: KONTEN & JAM */}
           {editorTab === 'content' && (
             <Card title="Konten & Jam" layoutPreset="classic">
-              <div className="space-y-4">
-                <Input
-                  label="Nama Organisasi"
-                  value={cfg.orgTitle}
-                  onChange={(e) =>
-                    updateEditorConfig((p) => ({ ...p, orgTitle: e.target.value }))
-                  }
-                  maxLength={60}
-                />
-                <Input
-                  label="Subjudul Sidebar"
-                  value={cfg.orgSubtitle}
-                  onChange={(e) =>
-                    updateEditorConfig((p) => ({ ...p, orgSubtitle: e.target.value }))
-                  }
-                  maxLength={60}
-                />
-
-                <div className="pt-3 border-t border-[var(--color-border)] space-y-2.5">
-                  {(
-                    [
-                      ['showClock', 'Tampilkan Jam'],
-                      ['showClockSeconds', 'Tampilkan Detik'],
-                      ['showOrgLogo', 'Tampilkan Logo'],
-                      ['showDashboardKpi', 'Tampilkan KPI Dashboard'],
-                      ['showStatusBadges', 'Tampilkan Badge Status'],
-                    ] as const
-                  ).map(([field, label]) => (
-                    <label key={field} className="flex items-center justify-between gap-3 cursor-pointer">
-                      <span className="text-xs">{label}</span>
-                      <input
-                        type="checkbox"
-                        checked={cfg[field]}
-                        onChange={(e) =>
-                          updateEditorConfig((p) => ({ ...p, [field]: e.target.checked }))
+              <div className="space-y-5 text-left">
+                {/* Clock Format Only (24h / 12h) */}
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-xs font-semibold text-[var(--color-text-muted)]">
+                    Format Jam
+                  </span>
+                  <div className="inline-flex items-center gap-1 p-1 bg-[var(--color-surface-muted)] rounded-[var(--radius-md)]">
+                    {(
+                      [
+                        ['24h', '24 Jam'],
+                        ['12h', '12 Jam'],
+                      ] as const
+                    ).map(([fmt, label]) => (
+                      <button
+                        key={fmt}
+                        type="button"
+                        onClick={() =>
+                          updateEditorConfig((p) => ({
+                            ...p,
+                            clockFormat: fmt,
+                          }))
                         }
-                        className="w-4 h-4 accent-[var(--color-accent)]"
-                      />
-                    </label>
-                  ))}
-
-                  <div className="flex items-center justify-between gap-3 pt-1">
-                    <span className="text-xs">Format Jam</span>
-                    <select
-                      value={cfg.clockFormat}
-                      onChange={(e) =>
-                        updateEditorConfig((p) => ({
-                          ...p,
-                          clockFormat: e.target.value as '24h' | '12h',
-                        }))
-                      }
-                      className="h-8 px-2 text-xs bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-sm)]"
-                    >
-                      <option value="24h">24 Jam</option>
-                      <option value="12h">12 Jam</option>
-                    </select>
+                        className={`px-3 py-1.5 text-xs font-medium rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
+                          cfg.clockFormat === fmt
+                            ? 'bg-[var(--color-bg)] text-[var(--color-text)] font-semibold shadow-sm'
+                            : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-[var(--color-border)] space-y-2">
-                  <p className="text-xs font-semibold text-[var(--color-text-muted)]">Menu</p>
+                {/* Admin Menu Management */}
+                <div className="pt-4 border-t border-[var(--color-border)] space-y-2.5">
+                  <p className="text-xs font-semibold text-[var(--color-text-muted)]">
+                    Menu Panel Admin
+                  </p>
                   {cfg.sidebarItems.map((item, idx) => (
-                    <div key={item.id} className="flex items-center gap-2">
+                    <div key={item.id} className="flex items-center gap-2.5">
                       <input
                         type="checkbox"
                         checked={item.visible}
@@ -693,7 +517,7 @@ export function FullScreenThemeEditor() {
                             ),
                           }))
                         }
-                        className="w-4 h-4 accent-[var(--color-accent)]"
+                        className="w-4 h-4 accent-[var(--color-accent)] cursor-pointer disabled:opacity-50"
                       />
                       <input
                         type="text"
@@ -716,7 +540,7 @@ export function FullScreenThemeEditor() {
           )}
         </div>
 
-        {/* Live Preview Column */}
+        {/* Live Preview Column (Panel Admin & Kiosk only, without orgTitle) */}
         <div className="xl:col-span-7 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
@@ -729,7 +553,6 @@ export function FullScreenThemeEditor() {
                 [
                   ['admin', 'Panel Admin'],
                   ['kiosk', 'Kiosk'],
-                  ['typography', 'Tipografi'],
                 ] as const
               ).map(([key, label]) => (
                 <button
@@ -749,24 +572,26 @@ export function FullScreenThemeEditor() {
           </div>
 
           {previewStage === 'admin' && (
-            <Card title={cfg.orgTitle} action={<LiveClock compact />}>
+            <Card>
               <div className="space-y-5">
-                {cfg.showDashboardKpi && (
-                  <div className="grid grid-cols-3 gap-3 text-left">
-                    <div className="p-3 border border-[var(--color-border)] rounded-[var(--radius-md)] bg-[var(--color-surface)]">
-                      <p className="text-xs text-[var(--color-text-muted)]">Hadir</p>
-                      <p className="mt-1 text-xl font-bold font-mono tabular-nums">42</p>
-                    </div>
-                    <div className="p-3 border border-[var(--color-border)] rounded-[var(--radius-md)] bg-[var(--color-surface)]">
-                      <p className="text-xs text-[var(--color-text-muted)]">Belum Hadir</p>
-                      <p className="mt-1 text-xl font-bold font-mono tabular-nums">8</p>
-                    </div>
-                    <div className="p-3 border border-[var(--color-border)] rounded-[var(--radius-md)] bg-[var(--color-surface)]">
-                      <p className="text-xs text-[var(--color-text-muted)]">Terlambat</p>
-                      <p className="mt-1 text-xl font-bold font-mono tabular-nums">3</p>
-                    </div>
+                <div className="flex items-center justify-end pb-3 border-b border-[var(--color-border)]">
+                  <LiveClock compact />
+                </div>
+
+                <div className="grid grid-cols-3 gap-3 text-left">
+                  <div className="p-3 border border-[var(--color-border)] rounded-[var(--radius-md)] bg-[var(--color-surface)]">
+                    <p className="text-xs text-[var(--color-text-muted)]">Hadir</p>
+                    <p className="mt-1 text-xl font-bold font-mono tabular-nums">42</p>
                   </div>
-                )}
+                  <div className="p-3 border border-[var(--color-border)] rounded-[var(--radius-md)] bg-[var(--color-surface)]">
+                    <p className="text-xs text-[var(--color-text-muted)]">Belum Hadir</p>
+                    <p className="mt-1 text-xl font-bold font-mono tabular-nums">8</p>
+                  </div>
+                  <div className="p-3 border border-[var(--color-border)] rounded-[var(--radius-md)] bg-[var(--color-surface)]">
+                    <p className="text-xs text-[var(--color-text-muted)]">Terlambat</p>
+                    <p className="mt-1 text-xl font-bold font-mono tabular-nums">3</p>
+                  </div>
+                </div>
 
                 <Table
                   rows={[
@@ -801,10 +626,7 @@ export function FullScreenThemeEditor() {
           )}
 
           {previewStage === 'kiosk' && (
-            <Card
-              title={cfg.orgTitle}
-              action={<Monitor className="w-4 h-4 text-[var(--color-text-muted)]" aria-hidden="true" />}
-            >
+            <Card>
               <div className="py-4 space-y-6">
                 <LiveClock />
                 <PinPad
@@ -812,19 +634,6 @@ export function FullScreenThemeEditor() {
                   onChange={setSamplePin}
                   onSubmit={() => setSamplePin('')}
                 />
-              </div>
-            </Card>
-          )}
-
-          {previewStage === 'typography' && (
-            <Card title="Contoh Tipografi">
-              <div className="space-y-4">
-                <h1 className="text-3xl font-bold">Judul Halaman Utama</h1>
-                <h3 className="text-xl font-semibold">Judul Kartu & Bagian</h3>
-                <h5 className="text-sm font-medium">Subjudul & Label</h5>
-                <p className="pt-2 text-sm text-[var(--color-text-muted)] leading-relaxed">
-                  Contoh teks isi dengan huruf {cfg.bodyFont}.
-                </p>
               </div>
             </Card>
           )}

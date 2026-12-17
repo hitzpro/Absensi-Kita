@@ -33,7 +33,7 @@ async function bootstrap(): Promise<void> {
   app.use(securityHeadersMiddleware);
   app.use(corsGuardMiddleware);
   app.use(requestTelemetryMiddleware);
-  app.use(express.json({ limit: '64kb' }));
+  app.use(express.json({ limit: '512kb' }));
 
   // Versioned REST API
   app.use('/api/v1', v1Router);
@@ -48,11 +48,13 @@ async function bootstrap(): Promise<void> {
       server: hmrDisabled
         ? {
             middlewareMode: true,
+            allowedHosts: true,
             hmr: false,
             ws: false,
           }
         : {
             middlewareMode: true,
+            allowedHosts: true,
             ws: { server: httpServer },
           },
       appType: 'spa',

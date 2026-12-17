@@ -32,6 +32,10 @@ interface ThemeContextValue {
   activeTheme: ThemeConfig;
   /** Currently rendered theme (live editor draft when editor is open, otherwise activeTheme) */
   draftTheme: ThemeConfig;
+  /** Organization branding from Settings (used for splash screen & icon) */
+  orgName: string;
+  orgLogo: string;
+  setOrgBranding: (name: string, logo: string) => void;
   /** Full-screen editor state */
   editorSession: EditorSession | null;
   isEditorDirty: boolean;
@@ -52,11 +56,24 @@ interface ThemeContextValue {
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
+const SAFE_CLIENT_LOGO_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+
+function sanitizeLogoUrl(raw: unknown): string {
+  return typeof raw === 'string' && SAFE_CLIENT_LOGO_RE.test(raw) ? raw : '';
+}
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [bundle, setBundle] = useState<ThemeBundle>(DEFAULT_THEME_BUNDLE);
+  const [orgName, setOrgName] = useState<string>('Open Attendance');
+  const [orgLogo, setOrgLogo] = useState<string>('');
   const [editorSession, setEditorSession] = useState<EditorSession | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const debounceRef = useRef<number | null>(null);
+
+  const setOrgBranding = useCallback((name: string, logo: string) => {
+    setOrgName(name.trim() || 'Open Attendance');
+    setOrgLogo(sanitizeLogoUrl(logo));
+  }, []);
 
   const activeVersion = useMemo(
     () => bundle.versions.find((v) => v.id === bundle.activeVersionId) || bundle.versions[0],
@@ -117,7 +134,11 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         bundle: ThemeBundle | null;
         legacyTheme: Partial<ThemeConfig> | null;
         organizationName: string;
+        organizationLogo?: string;
       }>('/theme');
+
+      setOrgName(res.data.organizationName || 'Open Attendance');
+      setOrgLogo(sanitizeLogoUrl(res.data.organizationLogo));
 
       if (res.data.bundle && Array.isArray(res.data.bundle.versions) && res.data.bundle.versions.length > 0) {
         const normalized: ThemeBundle = {
@@ -333,6 +354,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         activeVersionId: bundle.activeVersionId,
         activeTheme,
         draftTheme,
+        orgName,
+        orgLogo,
+        setOrgBranding,
         editorSession,
         isEditorDirty,
         isSaving,

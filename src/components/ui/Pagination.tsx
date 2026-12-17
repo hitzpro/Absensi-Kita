@@ -24,12 +24,12 @@ export function Pagination({ page, pageSize, total, onPageChange }: PaginationPr
   }
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[var(--color-border)] text-xs">
-      <span className="text-[var(--color-text-muted)] font-mono tabular-nums">
+    <div className="flex flex-col items-center justify-center sm:flex-row sm:justify-between gap-3 pt-4 border-t border-[var(--color-border)] text-xs">
+      <span className="text-[var(--color-text-muted)] font-mono tabular-nums text-center">
         {startIdx}–{endIdx} dari {total}
       </span>
 
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center justify-center gap-1.5">
         <Button
           variant="outline"
           size="sm"

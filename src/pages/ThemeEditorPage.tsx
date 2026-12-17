@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Check, Copy, Pencil, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Check, Copy, Monitor, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -7,13 +7,6 @@ import { Modal } from '../components/ui/Modal';
 import { useToast } from '../components/ui/Toast';
 import { useTheme } from '../theme/ThemeContext';
 import type { SavedThemeVersion } from '../theme/themeConfig';
-
-const CARD_LAYOUT_LABELS: Record<SavedThemeVersion['config']['cardLayout'], string> = {
-  classic: 'Rata Kiri',
-  centered: 'Centered',
-  split: 'Split',
-  gradient: 'Gradient',
-};
 
 export function ThemeEditorPage() {
   const { pushToast } = useToast();
@@ -29,6 +22,17 @@ export function ThemeEditorPage() {
   } = useTheme();
 
   const [deleteTarget, setDeleteTarget] = useState<SavedThemeVersion | null>(null);
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsMobile(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   const handleActivate = async (ver: SavedThemeVersion) => {
     try {
@@ -64,11 +68,25 @@ export function ThemeEditorPage() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-2xl font-bold tracking-tight">Editor Tampilan</h1>
 
-        <Button onClick={openEditorForNew}>
+        <Button
+          size="sm"
+          disabled={isMobile}
+          title={isMobile ? 'Pembuatan tema baru hanya tersedia di desktop' : undefined}
+          onClick={() => {
+            if (!isMobile) openEditorForNew();
+          }}
+        >
           <Plus className="w-4 h-4" aria-hidden="true" />
           Buat Baru
         </Button>
       </div>
+
+      {isMobile && (
+        <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] text-xs text-[var(--color-text-muted)] text-left">
+          <Monitor className="w-4 h-4 shrink-0 text-[var(--color-text-subtle)]" aria-hidden="true" />
+          <span>Mode editor tersedia di layar desktop. Di perangkat mobile Anda tetap dapat memilih tema tersimpan.</span>
+        </div>
+      )}
 
       <Card title={`Daftar Versi Tersimpan (${versions.length})`}>
         <div className="divide-y divide-[var(--color-border)] border border-[var(--color-border)] rounded-[var(--radius-md)] bg-[var(--color-bg)]">
@@ -86,7 +104,7 @@ export function ThemeEditorPage() {
                 key={ver.id}
                 className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-[var(--color-surface)] transition-colors"
               >
-                <div className="min-w-0 space-y-1">
+                <div className="min-w-0 space-y-1 text-left">
                   <div className="flex flex-wrap items-center gap-2.5">
                     <span className="text-sm font-semibold text-[var(--color-text)]">
                       {ver.name}
@@ -94,21 +112,9 @@ export function ThemeEditorPage() {
                     {isActive && <Badge variant="success" label="Aktif" />}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--color-text-subtle)]">
-                    <span className="font-mono tabular-nums">{timeFormatted}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{ver.config.darkMode ? 'Gelap' : 'Terang'}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      {ver.config.navMode === 'sidebar'
-                        ? 'Sidebar'
-                        : `Capsule (${ver.config.capsulePosition === 'top' ? 'Atas' : 'Bawah'})`}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>Card {CARD_LAYOUT_LABELS[ver.config.cardLayout]}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{ver.config.displayFont}</span>
-                  </div>
+                  <p className="text-xs text-[var(--color-text-subtle)] tabular-nums">
+                    Terakhir diupdate {timeFormatted}
+                  </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -123,33 +129,37 @@ export function ThemeEditorPage() {
                       Pakai
                     </Button>
                   )}
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => openEditorForVersion(ver.id)}
-                  >
-                    <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                    Edit
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={isSaving}
-                    onClick={() => void handleDuplicate(ver)}
-                  >
-                    <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                    Duplikat
-                  </Button>
-                  {!isActive && versions.length > 1 && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setDeleteTarget(ver)}
-                      aria-label={`Hapus ${ver.name}`}
-                    >
-                      <Trash2 className="w-3.5 h-3.5 text-[var(--color-danger)]" aria-hidden="true" />
-                      Hapus
-                    </Button>
+                  {!isMobile && (
+                    <>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openEditorForVersion(ver.id)}
+                      >
+                        <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                        Edit
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={isSaving}
+                        onClick={() => void handleDuplicate(ver)}
+                      >
+                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                        Duplikat
+                      </Button>
+                      {!isActive && versions.length > 1 && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setDeleteTarget(ver)}
+                          aria-label={`Hapus ${ver.name}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5 text-[var(--color-danger)]" aria-hidden="true" />
+                          Hapus
+                        </Button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>

@@ -2,15 +2,18 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   CalendarClock,
   CalendarRange,
+  ChevronDown,
   FileBarChart2,
   FileCheck2,
   LayoutDashboard,
   LogOut,
+  Menu,
   Monitor,
   Palette,
   Settings,
   UserCheck,
   Users,
+  X,
 } from 'lucide-react';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { LiveClock } from './components/ui/LiveClock';
@@ -33,7 +36,7 @@ import {
   ReportsWireframe,
   SettingsWireframe,
 } from './pages/AdminWireframes';
-import { ErrorPage, type ErrorCodeType } from './pages/ErrorPages';
+import { ErrorPage } from './pages/ErrorPages';
 import { FullScreenThemeEditor } from './pages/FullScreenThemeEditor';
 import { LoginPage, type AdminUser } from './pages/LoginPage';
 import { AdminRequestsPage } from './pages/AdminRequestsPage';
@@ -68,7 +71,6 @@ const MENU_GROUPS: Array<{ title: string; ids: AdminPageId[] }> = [
 function CapsuleDock({
   itemById,
   activePage,
-  previewErrorCode,
   pendingRequestsCount,
   onSelect,
   onLogout,
@@ -76,7 +78,6 @@ function CapsuleDock({
 }: {
   itemById: Map<AdminPageId, SidebarItemConfig>;
   activePage: AdminPageId;
-  previewErrorCode: ErrorCodeType | null;
   pendingRequestsCount: number;
   onSelect: (id: AdminPageId) => void;
   onLogout: () => void;
@@ -103,7 +104,7 @@ function CapsuleDock({
             )}
             {groupItems.map((item) => {
               const Icon = NAV_ICONS[item.id] || LayoutDashboard;
-              const active = activePage === item.id && !previewErrorCode;
+              const active = activePage === item.id;
               const showDot = item.id === 'requests' && pendingRequestsCount > 0;
               return (
                 <button
@@ -154,7 +155,6 @@ function AppShell() {
   const [authChecked, setAuthChecked] = useState(false);
   const [needsSetup, setNeedsSetup] = useState(true);
   const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
-  const [publicKioskPreview, setPublicKioskPreview] = useState(false);
 
   const [userPortalConfig, setUserPortalConfig] = useState<UserPortalConfig>(
     DEFAULT_USER_PORTAL_CONFIG
@@ -170,9 +170,11 @@ function AppShell() {
   const [scheduleSopSaving, setScheduleSopSaving] = useState(false);
 
   const [activePage, setActivePage] = useState<AdminPageId>('dashboard');
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(MENU_GROUPS.map((g) => [g.title, true]))
+  );
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
-  const [previewErrorCode, setPreviewErrorCode] = useState<ErrorCodeType | null>(null);
-  const [triggerCrash, setTriggerCrash] = useState(false);
   const [pendingScanShortcut, setPendingScanShortcut] = useState<boolean>(
     () => new URLSearchParams(window.location.search).get('action') === 'scan'
   );
@@ -300,17 +302,11 @@ function AppShell() {
   }, [pushToast]);
 
   const navigateHome = () => {
-    setPreviewErrorCode(null);
-    setTriggerCrash(false);
     if (window.location.pathname !== '/') {
       window.history.pushState({}, '', '/');
       setPathname('/');
     }
   };
-
-  if (triggerCrash) {
-    throw new Error('Simulasi crash runtime UI ditangkap oleh ErrorBoundary.');
-  }
 
   const isPortalRoute = pathname === '/portal' || pathname === '/portal/';
   const isKnownRoute = pathname === '/' || pathname === '' || isPortalRoute;
@@ -319,11 +315,7 @@ function AppShell() {
   }
 
   if (!authChecked) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--color-surface)] text-sm text-[var(--color-text-muted)]">
-        Memuat...
-      </div>
-    );
+    return <div className="min-h-screen bg-[var(--color-surface)]" />;
   }
 
   if (userPortalView !== null) {
@@ -350,19 +342,6 @@ function AppShell() {
           setUserPortalView(null);
         }}
       />
-    );
-  }
-
-  if (!adminUser && publicKioskPreview) {
-    return (
-      <div className="min-h-screen bg-[var(--color-surface)] text-[var(--color-text)] p-6">
-        <div className="max-w-4xl mx-auto">
-          <KioskWireframe
-            scheduleConfig={scheduleSopConfig}
-            onBackToAdmin={() => setPublicKioskPreview(false)}
-          />
-        </div>
-      </div>
     );
   }
 
@@ -394,7 +373,6 @@ function AppShell() {
           }
           setUserPortalView('user-session');
         }}
-        onOpenKioskPreview={() => setPublicKioskPreview(true)}
       />
     );
   }
@@ -414,8 +392,8 @@ function AppShell() {
     draftTheme.navMode === 'capsule' && draftTheme.capsulePosition === 'bottom';
 
   const selectPage = (page: AdminPageId) => {
-    setPreviewErrorCode(null);
     setActivePage(page);
+    setMobileSidebarOpen(false);
   };
 
   return (
@@ -423,24 +401,8 @@ function AppShell() {
       {/* FIXED LEFT SIDEBAR */}
       {isSidebarMode && (
         <aside className="hidden md:flex md:fixed md:inset-y-0 md:left-0 md:w-64 z-30 flex-col justify-between bg-[var(--color-bg)] border-r border-[var(--color-border)] p-4 overflow-y-auto">
-          <div className="space-y-5">
-            <div className="flex items-center gap-3 px-2 py-1">
-              {draftTheme.showOrgLogo && (
-                <div className="w-8 h-8 flex items-center justify-center border border-[var(--color-border-strong)] rounded-[var(--radius-sm)] bg-[var(--color-surface)] font-mono text-xs font-bold shrink-0">
-                  OA
-                </div>
-              )}
-              <div className="min-w-0">
-                <p className="text-sm font-bold tracking-tight truncate">{draftTheme.orgTitle}</p>
-                {draftTheme.orgSubtitle && (
-                  <p className="text-xs text-[var(--color-text-subtle)] truncate">
-                    {draftTheme.orgSubtitle}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <nav className="space-y-4" aria-label="Navigasi Panel Admin">
+          <div className="space-y-4">
+            <nav className="space-y-3" aria-label="Navigasi Panel Admin">
               {MENU_GROUPS.map((group, groupIdx) => {
                 const groupItems = group.ids
                   .map((id) => itemById.get(id))
@@ -448,44 +410,64 @@ function AppShell() {
 
                 if (groupItems.length === 0) return null;
 
+                const isExpanded = expandedGroups[group.title] ?? true;
+
                 return (
                   <div
                     key={group.title}
-                    className={groupIdx > 0 ? 'pt-4 border-t border-[var(--color-border)]' : ''}
+                    className={groupIdx > 0 ? 'pt-3 border-t border-[var(--color-border)]' : ''}
                   >
-                    <p className="px-3 mb-2 text-[11px] font-semibold text-[var(--color-text-subtle)]">
-                      {group.title}
-                    </p>
-                    <div className="space-y-1">
-                      {groupItems.map((item) => {
-                        const Icon = NAV_ICONS[item.id] || LayoutDashboard;
-                        const active = activePage === item.id && !previewErrorCode;
-                        const showDot = item.id === 'requests' && pendingRequestsCount > 0;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => selectPage(item.id)}
-                            className={`w-full flex flex-row items-center justify-between gap-2 px-3 py-2 text-sm rounded-[var(--radius-md)] transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] font-medium'
-                                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)]'
-                            }`}
-                          >
-                            <span className="flex items-center gap-3 min-w-0">
-                              <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                              <span className="truncate">{item.label}</span>
-                            </span>
-                            {showDot && (
-                              <span
-                                aria-label={`${pendingRequestsCount} pengajuan menunggu`}
-                                className="w-2 h-2 rounded-full bg-[var(--color-danger)] shrink-0"
-                              />
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedGroups((prev) => ({
+                          ...prev,
+                          [group.title]: !(prev[group.title] ?? true),
+                        }))
+                      }
+                      aria-expanded={isExpanded}
+                      className="w-full flex items-center justify-between gap-2 px-3 py-1.5 mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-subtle)] hover:text-[var(--color-text)] rounded-[var(--radius-sm)] transition-colors cursor-pointer"
+                    >
+                      <span>{group.title}</span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
+                          isExpanded ? 'rotate-0' : '-rotate-90'
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </button>
+                    {isExpanded && (
+                      <div className="space-y-1">
+                        {groupItems.map((item) => {
+                          const Icon = NAV_ICONS[item.id] || LayoutDashboard;
+                          const active = activePage === item.id;
+                          const showDot = item.id === 'requests' && pendingRequestsCount > 0;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => selectPage(item.id)}
+                              className={`w-full flex flex-row items-center justify-between gap-2 px-3 py-2 text-sm rounded-[var(--radius-md)] transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] font-medium'
+                                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)]'
+                              }`}
+                            >
+                              <span className="flex items-center gap-3 min-w-0">
+                                <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                <span className="truncate">{item.label}</span>
+                              </span>
+                              {showDot && (
+                                <span
+                                  aria-label={`${pendingRequestsCount} pengajuan menunggu`}
+                                  className="w-2 h-2 rounded-full bg-[var(--color-danger)] shrink-0"
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -508,13 +490,132 @@ function AppShell() {
         </aside>
       )}
 
+      {/* MOBILE SLIDE-OVER SIDEBAR DRAWER (when navMode === 'sidebar') */}
+      {isSidebarMode && mobileSidebarOpen && (
+        <div
+          className="fixed inset-0 z-50 md:hidden flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu Navigasi"
+        >
+          <div
+            className="fixed inset-0 bg-slate-950/55 backdrop-blur-[2px]"
+            onClick={() => setMobileSidebarOpen(false)}
+          />
+          <aside className="relative z-10 w-72 max-w-[82vw] h-full flex flex-col justify-between bg-[var(--color-bg)] border-r border-[var(--color-border)] p-4 overflow-y-auto shadow-2xl">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-[var(--color-border)]">
+                <span className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+                  Menu Admin
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMobileSidebarOpen(false)}
+                  aria-label="Tutup menu"
+                  className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-text-subtle)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <nav className="space-y-3" aria-label="Navigasi Panel Admin Mobile">
+                {MENU_GROUPS.map((group, groupIdx) => {
+                  const groupItems = group.ids
+                    .map((id) => itemById.get(id))
+                    .filter((x): x is SidebarItemConfig => Boolean(x));
+
+                  if (groupItems.length === 0) return null;
+
+                  const isExpanded = expandedGroups[group.title] ?? true;
+
+                  return (
+                    <div
+                      key={group.title}
+                      className={groupIdx > 0 ? 'pt-3 border-t border-[var(--color-border)]' : ''}
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedGroups((prev) => ({
+                            ...prev,
+                            [group.title]: !(prev[group.title] ?? true),
+                          }))
+                        }
+                        aria-expanded={isExpanded}
+                        className="w-full flex items-center justify-between gap-2 px-3 py-1.5 mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-subtle)] hover:text-[var(--color-text)] rounded-[var(--radius-sm)] transition-colors cursor-pointer"
+                      >
+                        <span>{group.title}</span>
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
+                            isExpanded ? 'rotate-0' : '-rotate-90'
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </button>
+                      {isExpanded && (
+                        <div className="space-y-1">
+                          {groupItems.map((item) => {
+                            const Icon = NAV_ICONS[item.id] || LayoutDashboard;
+                            const active = activePage === item.id;
+                            const showDot = item.id === 'requests' && pendingRequestsCount > 0;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => selectPage(item.id)}
+                                className={`w-full flex flex-row items-center justify-between gap-2 px-3 py-2 text-sm rounded-[var(--radius-md)] transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] font-medium'
+                                    : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)]'
+                                }`}
+                              >
+                                <span className="flex items-center gap-3 min-w-0">
+                                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                  <span className="truncate">{item.label}</span>
+                                </span>
+                                {showDot && (
+                                  <span
+                                    aria-label={`${pendingRequestsCount} pengajuan menunggu`}
+                                    className="w-2 h-2 rounded-full bg-[var(--color-danger)] shrink-0"
+                                  />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </nav>
+            </div>
+
+            <div className="pt-4 border-t border-[var(--color-border)] space-y-2">
+              <div className="px-3 text-xs text-[var(--color-text-subtle)]">
+                {adminUser.username}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileSidebarOpen(false);
+                  void executeLogout();
+                }}
+                className="w-full flex flex-row items-center gap-3 px-3 py-2 text-sm text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-surface-muted)] rounded-[var(--radius-md)] transition-colors cursor-pointer"
+              >
+                <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Logout</span>
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
       {/* BOTTOM FLOATING CAPSULE (when capsulePosition === 'bottom') */}
       {isCapsuleBottom && (
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 px-4 max-w-full">
           <CapsuleDock
             itemById={itemById}
             activePage={activePage}
-            previewErrorCode={previewErrorCode}
             pendingRequestsCount={pendingRequestsCount}
             onSelect={selectPage}
             onLogout={() => void executeLogout()}
@@ -524,31 +625,24 @@ function AppShell() {
 
       {/* Main Content Wrapper */}
       <div className={`min-h-screen flex flex-col ${isSidebarMode ? 'md:pl-64 print-main-wrapper' : ''}`}>
-        {/* Top Navbar: Title Left | Upper Capsule Center (when capsulePosition === 'top') | Clock Right */}
+        {/* Top Navbar: Mobile Sidebar = Burger Left + Clock Right | Desktop = Clock */}
         <header className="sticky top-0 z-30 bg-[var(--color-bg)] border-b border-[var(--color-border)]">
           <div className="px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-            {/* Left: Brand Title */}
-            <div className="flex items-center gap-2.5 min-w-0 shrink-0">
-              {draftTheme.showOrgLogo && (
-                <div
-                  className={`w-7 h-7 flex items-center justify-center border border-[var(--color-border-strong)] rounded-[var(--radius-sm)] font-mono text-[10px] font-bold shrink-0 ${
-                    isSidebarMode ? 'md:hidden' : ''
-                  }`}
-                >
-                  OA
-                </div>
-              )}
-              <span
-                className={`text-sm font-bold tracking-tight truncate ${
-                  isSidebarMode ? 'md:hidden' : ''
-                }`}
-              >
-                {draftTheme.orgTitle}
-              </span>
+            <div className="flex items-center gap-3 shrink-0">
               {isSidebarMode && (
-                <span className="hidden md:inline text-xs font-medium text-[var(--color-text-muted)]">
-                  {itemById.get(activePage)?.label || 'Dashboard'}
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setMobileSidebarOpen(true)}
+                  aria-label="Buka menu navigasi"
+                  className="md:hidden w-9 h-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
+                >
+                  <Menu className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+              {!isCapsuleTop && (
+                <div className={isSidebarMode ? 'hidden md:block' : ''}>
+                  <LiveClock compact />
+                </div>
               )}
             </div>
 
@@ -559,7 +653,6 @@ function AppShell() {
                   compact
                   itemById={itemById}
                   activePage={activePage}
-                  previewErrorCode={previewErrorCode}
                   pendingRequestsCount={pendingRequestsCount}
                   onSelect={selectPage}
                   onLogout={() => void executeLogout()}
@@ -567,9 +660,17 @@ function AppShell() {
               </div>
             )}
 
-            {/* Right: Clock */}
+            {/* Right: Clock on mobile sidebar mode or when capsule top is active */}
             <div className="flex items-center gap-3 shrink-0">
-              <LiveClock compact />
+              {isCapsuleTop ? (
+                <LiveClock compact />
+              ) : (
+                isSidebarMode && (
+                  <div className="md:hidden">
+                    <LiveClock compact />
+                  </div>
+                )
+              )}
             </div>
           </div>
 
@@ -580,44 +681,10 @@ function AppShell() {
                 compact
                 itemById={itemById}
                 activePage={activePage}
-                previewErrorCode={previewErrorCode}
                 pendingRequestsCount={pendingRequestsCount}
                 onSelect={selectPage}
                 onLogout={() => void executeLogout()}
               />
-            </div>
-          )}
-
-          {/* Mobile horizontal navigation when in sidebar mode */}
-          {isSidebarMode && (
-            <div className="flex md:hidden items-center gap-1.5 px-4 pb-2.5 overflow-x-auto">
-              {visibleItems.map((item) => {
-                const showDot = item.id === 'requests' && pendingRequestsCount > 0;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => selectPage(item.id)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-[var(--radius-sm)] whitespace-nowrap shrink-0 cursor-pointer ${
-                      activePage === item.id
-                        ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] font-medium'
-                        : 'text-[var(--color-text-muted)] bg-[var(--color-surface)]'
-                    }`}
-                  >
-                    <span>{item.label}</span>
-                    {showDot && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-danger)] shrink-0" />
-                    )}
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => void executeLogout()}
-                className="px-3 py-1.5 text-xs rounded-[var(--radius-sm)] text-[var(--color-danger)] bg-[var(--color-surface)] whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Logout
-              </button>
             </div>
           )}
         </header>
@@ -627,13 +694,7 @@ function AppShell() {
             isCapsuleBottom ? 'pb-24' : ''
           }`}
         >
-          {previewErrorCode ? (
-            <ErrorPage
-              code={previewErrorCode}
-              onBackHome={() => setPreviewErrorCode(null)}
-              onRetry={() => setPreviewErrorCode(null)}
-            />
-          ) : activePage === 'dashboard' ? (
+          {activePage === 'dashboard' ? (
             <DashboardWireframe />
           ) : activePage === 'members' ? (
             <MembersWireframe portalProfileType={userPortalConfig.profileType} />
@@ -651,7 +712,6 @@ function AppShell() {
               saving={userPortalSaving}
               onChange={setUserPortalConfig}
               onSave={saveUserPortalConfig}
-              onOpenPreview={() => setUserPortalView('admin-preview')}
             />
           ) : activePage === 'schedule_sop' ? (
             <ScheduleSopPage
@@ -659,29 +719,11 @@ function AppShell() {
               saving={scheduleSopSaving}
               onChange={setScheduleSopConfig}
               onSave={saveScheduleSopConfig}
-              onPreviewClosedKiosk={() => selectPage('kiosk')}
             />
           ) : activePage === 'settings' ? (
-            <SettingsWireframe
-              onPreviewError={(code) => setPreviewErrorCode(code)}
-              onTriggerCrash={() => setTriggerCrash(true)}
-              onSettingsUpdated={(s) => {
-                setScheduleSopConfig((prev) => ({
-                  ...prev,
-                  schedule: {
-                    ...prev.schedule,
-                    workStartTime: s.workStartTime,
-                    closeTime: s.workEndTime,
-                    lateToleranceMinutes: s.lateToleranceMinutes,
-                  },
-                }));
-              }}
-            />
+            <SettingsWireframe />
           ) : (
-            <KioskWireframe
-              scheduleConfig={scheduleSopConfig}
-              onBackToAdmin={() => selectPage('dashboard')}
-            />
+            <KioskWireframe scheduleConfig={scheduleSopConfig} />
           )}
         </main>
       </div>

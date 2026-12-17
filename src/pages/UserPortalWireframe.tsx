@@ -16,13 +16,18 @@ import {
   GraduationCap,
   Home,
   Loader2,
+  Lock,
   LogOut,
   Megaphone,
+  Menu,
+  Paperclip,
   QrCode,
   RefreshCw,
   ScanLine,
   Shield,
   Smartphone,
+  Upload,
+  X,
 } from 'lucide-react';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
@@ -39,10 +44,7 @@ import {
   getCurrentWeekdayKey,
   type ScheduleSopConfig,
 } from '../config/scheduleSopConfig';
-import {
-  PORTAL_PROFILE_LABELS,
-  type UserPortalConfig,
-} from '../config/userPortalConfig';
+import type { UserPortalConfig } from '../config/userPortalConfig';
 import { apiDownload, apiRequest, ApiError } from '../services/api';
 import { useTheme } from '../theme/ThemeContext';
 import { getOrCreateDeviceId } from '../utils/deviceId';
@@ -175,6 +177,74 @@ function getLocalTodayIso(): string {
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+function UserStatsCarousel({
+  items,
+}: {
+  items: Array<{ label: string; value: string | number }>;
+}) {
+  const [activeIdx, setActiveIdx] = useState(0);
+
+  useEffect(() => {
+    if (items.length <= 1) return;
+    const timer = window.setInterval(() => {
+      setActiveIdx((prev) => (prev + 1) % items.length);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [items.length]);
+
+  const safeIdx = items.length > 0 ? activeIdx % items.length : 0;
+  const activeItem = items[safeIdx];
+
+  return (
+    <>
+      {/* Mobile: 1-card auto-sliding carousel with indicator dots */}
+      {activeItem && (
+        <div className="sm:hidden space-y-2.5">
+          <Card>
+            <p className="text-xs font-medium text-[var(--color-text-muted)]">
+              {activeItem.label}
+            </p>
+            <p className="mt-1.5 text-3xl font-bold font-mono tabular-nums text-[var(--color-text)]">
+              {activeItem.value}
+            </p>
+          </Card>
+          <div
+            className="flex items-center justify-center gap-1.5"
+            role="tablist"
+            aria-label="Indikator statistik kehadiran"
+          >
+            {items.map((item, idx) => (
+              <button
+                key={item.label}
+                type="button"
+                role="tab"
+                aria-selected={idx === safeIdx}
+                aria-label={item.label}
+                onClick={() => setActiveIdx(idx)}
+                className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                  idx === safeIdx
+                    ? 'w-5 bg-[var(--color-accent)]'
+                    : 'w-1.5 bg-[var(--color-border-strong)] hover:bg-[var(--color-text-subtle)]'
+                }`}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Desktop: 4-column grid */}
+      <div className="hidden sm:grid sm:grid-cols-4 gap-3">
+        {items.map((item) => (
+          <Card key={item.label}>
+            <p className="text-xs text-[var(--color-text-muted)]">{item.label}</p>
+            <p className="mt-1 text-2xl font-bold font-mono tabular-nums">{item.value}</p>
+          </Card>
+        ))}
+      </div>
+    </>
+  );
 }
 
 function SubTabBar<T extends string>({
@@ -348,6 +418,10 @@ export function UserPortalWireframe({
   const [manualQrToken, setManualQrToken] = useState('');
   const [qrAttendResult, setQrAttendResult] = useState<QrAttendResult | null>(null);
 
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [showLockInfo, setShowLockInfo] = useState(false);
+
+  const attachmentInputRef = useRef<HTMLInputElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -355,7 +429,6 @@ export function UserPortalWireframe({
 
   const has = (key: string) => Boolean(config.features[key]);
   const profile = config.profileType;
-  const profileLabel = PORTAL_PROFILE_LABELS[profile];
 
   const stopCamera = useCallback(() => {
     if (rafRef.current !== null) {
@@ -541,7 +614,7 @@ export function UserPortalWireframe({
     (profile === 'university' && (has('uni_course_attendance') || has('uni_attendance_pct'))) ||
     (profile === 'employee' && has('emp_monthly_recap'));
 
-  const showHistoryPage = has('history') || showHistoryRecap;
+  const showHistoryPage = profile !== 'employee' && (has('history') || showHistoryRecap);
 
   const showLeaveForm =
     has('leave') ||
@@ -577,7 +650,6 @@ export function UserPortalWireframe({
   const navItems = allNavItems.filter((item) => item.visible);
 
   const safeActivePage = navItems.some((item) => item.id === activePage) ? activePage : 'home';
-  const activeNavMeta = navItems.find((item) => item.id === safeActivePage) || navItems[0];
 
   const isSidebarMode = draftTheme.navMode === 'sidebar';
   const isCapsuleTop = draftTheme.navMode === 'capsule' && draftTheme.capsulePosition === 'top';
@@ -632,6 +704,9 @@ export function UserPortalWireframe({
       });
       setLeaveReason('');
       setLeaveAttachment('');
+      if (attachmentInputRef.current) {
+        attachmentInputRef.current.value = '';
+      }
       pushToast({
         type: 'success',
         title: 'Pengajuan terkirim',
@@ -891,21 +966,7 @@ export function UserPortalWireframe({
       {/* FIXED LEFT SIDEBAR (when Admin theme navMode === 'sidebar') */}
       {isSidebarMode && (
         <aside className="hidden md:flex md:fixed md:inset-y-0 md:left-0 md:w-64 z-30 flex-col justify-between bg-[var(--color-bg)] border-r border-[var(--color-border)] p-4 overflow-y-auto">
-          <div className="space-y-5">
-            <div className="flex items-center gap-3 px-2 py-1">
-              {draftTheme.showOrgLogo && (
-                <div className="w-8 h-8 flex items-center justify-center border border-[var(--color-border-strong)] rounded-[var(--radius-sm)] bg-[var(--color-surface)] font-mono text-xs font-bold shrink-0">
-                  OA
-                </div>
-              )}
-              <div className="min-w-0">
-                <p className="text-sm font-bold tracking-tight truncate">{draftTheme.orgTitle}</p>
-                <p className="text-xs text-[var(--color-text-subtle)] truncate">
-                  Portal {profileLabel}
-                </p>
-              </div>
-            </div>
-
+          <div className="space-y-4">
             <nav className="space-y-1" aria-label="Navigasi Portal User">
               {navItems.map((item) => {
                 const Icon = item.Icon;
@@ -945,6 +1006,76 @@ export function UserPortalWireframe({
         </aside>
       )}
 
+      {/* MOBILE SIDEBAR DRAWER */}
+      {isSidebarMode && mobileSidebarOpen && (
+        <div className="fixed inset-0 z-50 md:hidden">
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+            onClick={() => setMobileSidebarOpen(false)}
+            aria-hidden="true"
+          />
+          <aside className="fixed inset-y-0 left-0 z-50 w-64 max-w-[82vw] flex flex-col justify-between bg-[var(--color-bg)] border-r border-[var(--color-border)] p-4 overflow-y-auto shadow-2xl">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between px-2 pb-2 border-b border-[var(--color-border)]">
+                <span className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+                  Menu
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMobileSidebarOpen(false)}
+                  aria-label="Tutup menu"
+                  className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <nav className="space-y-1" aria-label="Navigasi Portal User Mobile">
+                {navItems.map((item) => {
+                  const Icon = item.Icon;
+                  const active = safeActivePage === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setActivePage(item.id);
+                        setMobileSidebarOpen(false);
+                      }}
+                      className={`w-full flex flex-row items-center gap-3 px-3 py-2 text-sm rounded-[var(--radius-md)] transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] font-medium'
+                          : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)]'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
+
+            <div className="pt-4 border-t border-[var(--color-border)] space-y-2">
+              <div className="px-3 text-xs text-[var(--color-text-subtle)] truncate">
+                {displayName} ({displayUsername})
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileSidebarOpen(false);
+                  onExit();
+                }}
+                className="w-full flex flex-row items-center gap-3 px-3 py-2 text-sm text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-surface-muted)] rounded-[var(--radius-md)] transition-colors cursor-pointer"
+              >
+                <ExitIcon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{exitLabel}</span>
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
       {/* BOTTOM FLOATING CAPSULE */}
       {isCapsuleBottom && (
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 px-4 max-w-full">
@@ -961,34 +1092,20 @@ export function UserPortalWireframe({
       {/* Main Content Wrapper */}
       <div className={`min-h-screen flex flex-col ${isSidebarMode ? 'md:pl-64' : ''}`}>
         <header className="sticky top-0 z-30 bg-[var(--color-bg)] border-b border-[var(--color-border)]">
-          <div className="px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2.5 min-w-0 shrink-0">
-              {draftTheme.showOrgLogo && (
-                <div
-                  className={`w-7 h-7 flex items-center justify-center border border-[var(--color-border-strong)] rounded-[var(--radius-sm)] font-mono text-[10px] font-bold shrink-0 ${
-                    isSidebarMode ? 'md:hidden' : ''
-                  }`}
-                >
-                  OA
-                </div>
-              )}
-              <span
-                className={`text-sm font-bold tracking-tight truncate ${
-                  isSidebarMode ? 'md:hidden' : ''
-                }`}
-              >
-                {draftTheme.orgTitle}
-              </span>
-              {!isSidebarMode && (
-                <span className="hidden sm:inline text-xs text-[var(--color-text-muted)] whitespace-nowrap">
-                  · {profileLabel}
-                </span>
-              )}
+          <div className="px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+            {/* Left: Burger (mobile sidebar mode) + Clock */}
+            <div className="flex items-center gap-2.5 min-w-0">
               {isSidebarMode && (
-                <span className="hidden md:inline text-xs font-medium text-[var(--color-text-muted)]">
-                  {activeNavMeta.label}
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setMobileSidebarOpen(true)}
+                  aria-label="Buka menu navigasi"
+                  className="md:hidden w-9 h-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer shrink-0"
+                >
+                  <Menu className="w-4 h-4" aria-hidden="true" />
+                </button>
               )}
+              <LiveClock compact />
             </div>
 
             {isCapsuleTop && (
@@ -1004,9 +1121,18 @@ export function UserPortalWireframe({
               </div>
             )}
 
+            {/* Right: Device Lock Icon + Download / Install Icon */}
             <div className="flex items-center gap-2 shrink-0">
-              {!isAdminPreview && <PWAInstallButton compact />}
-              <LiveClock compact />
+              <button
+                type="button"
+                onClick={() => setShowLockInfo(true)}
+                title="Akun ini terkunci pada perangkat ini"
+                aria-label="Informasi kunci perangkat"
+                className="w-9 h-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer shrink-0"
+              >
+                <Lock className="w-4 h-4" aria-hidden="true" />
+              </button>
+              {!isAdminPreview && <PWAInstallButton iconOnlyTutorial />}
             </div>
           </div>
 
@@ -1020,32 +1146,6 @@ export function UserPortalWireframe({
                 onSelect={setActivePage}
                 onExit={onExit}
               />
-            </div>
-          )}
-
-          {isSidebarMode && (
-            <div className="flex md:hidden items-center gap-1.5 px-4 pb-2.5 overflow-x-auto">
-              {navItems.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActivePage(item.id)}
-                  className={`px-3 py-1.5 text-xs rounded-[var(--radius-sm)] whitespace-nowrap shrink-0 cursor-pointer ${
-                    safeActivePage === item.id
-                      ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] font-medium'
-                      : 'text-[var(--color-text-muted)] bg-[var(--color-surface)]'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={onExit}
-                className="px-3 py-1.5 text-xs rounded-[var(--radius-sm)] text-[var(--color-danger)] bg-[var(--color-surface)] whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {exitLabel}
-              </button>
             </div>
           )}
         </header>
@@ -1078,44 +1178,41 @@ export function UserPortalWireframe({
                     : 'bg-[var(--color-warning-bg)] border-[var(--color-warning)]'
                 }`}
               >
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex items-center gap-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
                     {hasCheckedIn ? (
                       <CheckCircle2
-                        className="w-7 h-7 text-[var(--color-success)] shrink-0"
+                        className="w-6 h-6 text-[var(--color-success)] shrink-0"
                         aria-hidden="true"
                       />
                     ) : (
                       <AlertCircle
-                        className="w-7 h-7 text-[var(--color-warning)] shrink-0"
+                        className="w-6 h-6 text-[var(--color-warning)] shrink-0"
                         aria-hidden="true"
                       />
                     )}
-                    <div>
-                      <p className="text-xs font-medium text-[var(--color-text-muted)]">
-                        {displayName} · {snapshot?.today.dayDateLabel || formatIndonesianDayDate(getLocalTodayIso())}
-                      </p>
-                      <h1 className="text-xl font-bold text-[var(--color-text)]">
+                    <div className="min-w-0 text-left">
+                      <h1 className="text-base sm:text-lg font-bold text-[var(--color-text)] leading-snug">
                         {loading
-                          ? 'Memuat status hari ini...'
+                          ? 'Memuat status...'
                           : hasCheckedIn
                             ? snapshot?.today.state === 'completed'
-                              ? `Sudah Absen Lengkap · ${snapshot.today.checkInTime} – ${snapshot.today.checkOutTime}`
+                              ? `Sudah Absen · ${snapshot.today.checkInTime} – ${snapshot.today.checkOutTime}`
                               : `Sudah Absen Masuk · ${snapshot?.today.checkInTime !== '—' ? snapshot?.today.checkInTime : '07:54'}`
-                            : 'Belum Absen Hari Ini'}
+                            : 'Hari ini belum absen'}
                       </h1>
                       <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
                         {hasCheckedIn
                           ? `${snapshot?.today.attendanceStatus === 'late' ? 'Terlambat' : 'Tepat waktu'} · Jadwal pulang ${scheduleConfig?.schedule.closeTime || '17:00'}`
-                          : `Jadwal masuk ${scheduleConfig?.schedule.workStartTime || '08:00'} · Silakan tap RFID, scan QR, atau PIN di Kiosk`}
+                          : 'Scan QR untuk mencatat kehadiran'}
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     <Button size="sm" variant="primary" onClick={openQrScanner}>
                       <ScanLine className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      Scan QR Absensi
+                      Scan QR
                     </Button>
                     {isAdminPreview ? (
                       <Button
@@ -1131,9 +1228,14 @@ export function UserPortalWireframe({
                         size="sm"
                         variant="outline"
                         onClick={() => void loadSnapshot(monthFilter)}
+                        aria-label="Segarkan"
+                        title="Segarkan"
+                        className="px-2.5"
                       >
-                        <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-                        Segarkan
+                        <RefreshCw
+                          className={`w-4 h-4 shrink-0 ${loading ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
                       </Button>
                     )}
                   </div>
@@ -1149,32 +1251,17 @@ export function UserPortalWireframe({
               {effectiveHomeTab === 'summary' && (
                 <div className="space-y-4">
                   {has('recap') && (
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                      <Card>
-                        <p className="text-xs text-[var(--color-text-muted)]">Hadir Bulan Ini</p>
-                        <p className="mt-1 text-2xl font-bold font-mono tabular-nums">
-                          {summary ? summary.presentDays : '—'}
-                        </p>
-                      </Card>
-                      <Card>
-                        <p className="text-xs text-[var(--color-text-muted)]">Terlambat</p>
-                        <p className="mt-1 text-2xl font-bold font-mono tabular-nums">
-                          {summary ? summary.lateDays : '—'}
-                        </p>
-                      </Card>
-                      <Card>
-                        <p className="text-xs text-[var(--color-text-muted)]">Izin Disetujui</p>
-                        <p className="mt-1 text-2xl font-bold font-mono tabular-nums">
-                          {summary ? summary.approvedLeaveDays : '—'}
-                        </p>
-                      </Card>
-                      <Card>
-                        <p className="text-xs text-[var(--color-text-muted)]">Tepat Waktu</p>
-                        <p className="mt-1 text-2xl font-bold font-mono tabular-nums">
-                          {summary ? summary.onTimeDays : '—'}
-                        </p>
-                      </Card>
-                    </div>
+                    <UserStatsCarousel
+                      items={[
+                        { label: 'Hadir Bulan Ini', value: summary ? summary.presentDays : '—' },
+                        { label: 'Terlambat', value: summary ? summary.lateDays : '—' },
+                        {
+                          label: 'Izin Disetujui',
+                          value: summary ? summary.approvedLeaveDays : '—',
+                        },
+                        { label: 'Tepat Waktu', value: summary ? summary.onTimeDays : '—' },
+                      ]}
+                    />
                   )}
 
                   {profile === 'employee' && has('emp_daily_hours') && (
@@ -1551,25 +1638,27 @@ export function UserPortalWireframe({
               </div>
 
               {effectiveRequestTab === 'leave' && showLeaveForm && (
-                <Card
-                  title={
-                    profile === 'student'
-                      ? 'Surat Izin / Sakit'
-                      : profile === 'university'
-                        ? 'Izin per Pertemuan'
-                        : profile === 'employee'
-                          ? 'Pengajuan Cuti & Izin'
-                          : 'Pengajuan Izin'
-                  }
-                  action={
-                    profile === 'employee' && has('emp_leave_quota') ? (
-                      <Badge
-                        variant="neutral"
-                        label={`Sisa Cuti: ${snapshot?.profile.leaveQuota ?? 12} Hari`}
-                      />
-                    ) : null
-                  }
-                >
+                <Card>
+                  <div className="flex items-center justify-between gap-2 pb-4 mb-5 border-b border-[var(--color-border)] flex-nowrap">
+                    <h2 className="text-sm sm:text-base font-semibold tracking-tight truncate text-left">
+                      {profile === 'student'
+                        ? 'Surat Izin / Sakit'
+                        : profile === 'university'
+                          ? 'Izin per Pertemuan'
+                          : profile === 'employee'
+                            ? 'Pengajuan Cuti & Izin'
+                            : 'Pengajuan Izin'}
+                    </h2>
+                    {profile === 'employee' && has('emp_leave_quota') && (
+                      <div className="shrink-0">
+                        <Badge
+                          variant="neutral"
+                          label={`Sisa Cuti: ${snapshot?.profile.leaveQuota ?? 12} Hari`}
+                        />
+                      </div>
+                    )}
+                  </div>
+
                   <div className="space-y-3.5 text-left max-w-2xl">
                     {profile === 'university' && (
                       <Input
@@ -1619,11 +1708,75 @@ export function UserPortalWireframe({
                       placeholder="Tuliskan alasan singkat..."
                     />
                     {(profile === 'student' && has('student_sick_letter')) || has('leave') ? (
-                      <Input
-                        label="Lampiran Foto / Dokumen (Opsional)"
-                        type="file"
-                        onChange={(e) => setLeaveAttachment(e.target.files?.[0]?.name || '')}
-                      />
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-medium text-[var(--color-text-muted)]">
+                          Lampiran Foto / Dokumen (Opsional)
+                        </label>
+                        <input
+                          ref={attachmentInputRef}
+                          type="file"
+                          accept="image/*,.pdf,.doc,.docx"
+                          onChange={(e) => setLeaveAttachment(e.target.files?.[0]?.name || '')}
+                          className="hidden"
+                        />
+                        {leaveAttachment ? (
+                          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-[var(--color-surface)]">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-8 h-8 rounded-[var(--radius-sm)] bg-[var(--color-bg)] border border-[var(--color-border)] flex items-center justify-center text-[var(--color-accent)] shrink-0">
+                                <Paperclip className="w-4 h-4" aria-hidden="true" />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-xs font-medium text-[var(--color-text)] truncate">
+                                  {leaveAttachment}
+                                </p>
+                                <p className="text-[11px] text-[var(--color-text-subtle)]">
+                                  Siap dilampirkan
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => attachmentInputRef.current?.click()}
+                                className="px-2 py-1 text-xs font-medium rounded-[var(--radius-sm)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
+                              >
+                                Ganti
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Hapus lampiran"
+                                onClick={() => {
+                                  setLeaveAttachment('');
+                                  if (attachmentInputRef.current) {
+                                    attachmentInputRef.current.value = '';
+                                  }
+                                }}
+                                className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)] transition-colors cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => attachmentInputRef.current?.click()}
+                            className="w-full px-4 py-3.5 rounded-[var(--radius-md)] border border-dashed border-[var(--color-border-strong)] bg-[var(--color-surface)] hover:bg-[var(--color-surface-muted)] hover:border-[var(--color-accent)] transition-colors flex items-center gap-3 text-left cursor-pointer"
+                          >
+                            <div className="w-9 h-9 rounded-[var(--radius-sm)] bg-[var(--color-bg)] border border-[var(--color-border)] flex items-center justify-center text-[var(--color-text-muted)] shrink-0">
+                              <Upload className="w-4 h-4" aria-hidden="true" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-[var(--color-text)]">
+                                Pilih foto atau dokumen lampiran
+                              </p>
+                              <p className="text-[11px] text-[var(--color-text-subtle)] mt-0.5">
+                                Format JPG, PNG, PDF, atau DOCX
+                              </p>
+                            </div>
+                          </button>
+                        )}
+                      </div>
                     ) : null}
                     <Button loading={leaveSubmitting} onClick={() => void handleSubmitLeave()}>
                       Kirim Pengajuan
@@ -2117,6 +2270,34 @@ export function UserPortalWireframe({
               </div>
             </>
           )}
+        </div>
+      </Modal>
+      {/* Device Lock Information Modal */}
+      <Modal
+        open={showLockInfo}
+        variant="info"
+        onClose={() => setShowLockInfo(false)}
+        title="Akun Terkunci di Perangkat Ini"
+        footer={
+          <Button size="sm" onClick={() => setShowLockInfo(false)}>
+            Mengerti
+          </Button>
+        }
+      >
+        <div className="space-y-2.5 text-left text-xs text-[var(--color-text-muted)] leading-relaxed">
+          <p>
+            Akun <strong className="text-[var(--color-text)]">{displayName}</strong> telah dikunci
+            secara otomatis pada perangkat ini untuk menjaga keamanan absensi dan mencegah titip
+            absen.
+          </p>
+          {snapshot?.profile.boundDeviceLabel && (
+            <p className="px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--color-surface)] border border-[var(--color-border)] font-mono text-[11px] text-[var(--color-text)]">
+              Perangkat: {snapshot.profile.boundDeviceLabel}
+            </p>
+          )}
+          <p>
+            Jika Anda berganti perangkat, hubungi Admin untuk melakukan reset kunci perangkat.
+          </p>
         </div>
       </Modal>
       {!isAdminPreview && <OfflineIndicator />}

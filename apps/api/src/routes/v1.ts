@@ -333,9 +333,17 @@ v1Router.get('/system/audit-logs', requireAdminAuth, async (req: AuthenticatedRe
 });
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const SAFE_LOGO_DATA_URL_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+const MAX_LOGO_DATA_URL_LENGTH = 260_000;
 
 function isValidHex(val: unknown): val is string {
   return typeof val === 'string' && HEX_COLOR_RE.test(val.trim());
+}
+
+function isValidLogoDataUrl(val: unknown): val is string {
+  if (typeof val !== 'string') return false;
+  if (val === '') return true;
+  return val.length <= MAX_LOGO_DATA_URL_LENGTH && SAFE_LOGO_DATA_URL_RE.test(val);
 }
 
 v1Router.get('/theme', async (_req, res, next) => {
@@ -344,6 +352,8 @@ v1Router.get('/theme', async (_req, res, next) => {
     const rawBundle = await systemRepository.getSetting('ui_theme_bundle');
     const rawLegacyTheme = await systemRepository.getSetting('ui_theme_config');
     const orgName = (await systemRepository.getSetting('organization_name')) || 'Open Attendance';
+    const rawOrgLogo = (await systemRepository.getSetting('organization_logo')) || '';
+    const organizationLogo = isValidLogoDataUrl(rawOrgLogo) ? rawOrgLogo : '';
 
     let bundle: Record<string, unknown> | null = null;
     if (rawBundle) {
@@ -369,6 +379,7 @@ v1Router.get('/theme', async (_req, res, next) => {
         bundle,
         legacyTheme,
         organizationName: orgName,
+        organizationLogo,
       },
       error: null,
     });
@@ -1529,9 +1540,11 @@ v1Router.get('/settings', requireAdminAuth, async (_req, res, next) => {
 v1Router.put('/settings', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
   try {
     res.setHeader('Cache-Control', 'no-store');
+    const existing = await attendanceRepository.getOperationalSettings();
     const body = req.body as
       | {
           organizationName?: unknown;
+          organizationLogo?: unknown;
           workStartTime?: unknown;
           workEndTime?: unknown;
           lateToleranceMinutes?: unknown;
@@ -1544,13 +1557,38 @@ v1Router.put('/settings', requireAdminAuth, async (req: AuthenticatedRequest, re
     const organizationName =
       typeof body?.organizationName === 'string'
         ? body.organizationName.trim().slice(0, 60)
-        : 'Open Attendance';
+        : existing.organizationName;
+
+    const hasLogoField = body !== undefined && 'organizationLogo' in body;
+    const rawLogo = hasLogoField ? body.organizationLogo : existing.organizationLogo;
+    if (!isValidLogoDataUrl(rawLogo)) {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Format gambar icon tidak valid (gunakan PNG/JPG/WebP/GIF maks. 250KB).',
+        },
+      });
+      return;
+    }
+
     const workStartTime =
-      typeof body?.workStartTime === 'string' ? body.workStartTime.trim() : '';
-    const workEndTime = typeof body?.workEndTime === 'string' ? body.workEndTime.trim() : '';
+      typeof body?.workStartTime === 'string' && body.workStartTime.trim()
+        ? body.workStartTime.trim()
+        : existing.workStartTime;
+    const workEndTime =
+      typeof body?.workEndTime === 'string' && body.workEndTime.trim()
+        ? body.workEndTime.trim()
+        : existing.workEndTime;
     const checkInCutoffTime =
-      typeof body?.checkInCutoffTime === 'string' ? body.checkInCutoffTime.trim() : '';
-    const lateToleranceMinutes = Number(body?.lateToleranceMinutes);
+      typeof body?.checkInCutoffTime === 'string' && body.checkInCutoffTime.trim()
+        ? body.checkInCutoffTime.trim()
+        : existing.checkInCutoffTime;
+    const lateToleranceMinutes =
+      body?.lateToleranceMinutes !== undefined
+        ? Number(body.lateToleranceMinutes)
+        : existing.lateToleranceMinutes;
 
     if (
       organizationName.length < 2 ||
@@ -1566,7 +1604,7 @@ v1Router.put('/settings', requireAdminAuth, async (req: AuthenticatedRequest, re
         data: null,
         error: {
           code: 'VALIDATION_ERROR',
-          message: 'Format nama organisasi, jam kerja (HH:MM), atau toleransi keterlambatan (0-240 mnt) tidak valid.',
+          message: 'Format nama organisasi (min. 2 karakter) atau jam kerja tidak valid.',
         },
       });
       return;
@@ -1574,11 +1612,18 @@ v1Router.put('/settings', requireAdminAuth, async (req: AuthenticatedRequest, re
 
     const updated = await attendanceRepository.updateOperationalSettings({
       organizationName,
+      organizationLogo: rawLogo,
       workStartTime,
       workEndTime,
       lateToleranceMinutes: Math.round(lateToleranceMinutes),
-      allowMultipleShifts: Boolean(body?.allowMultipleShifts),
-      enforceTimeWindow: Boolean(body?.enforceTimeWindow),
+      allowMultipleShifts:
+        body?.allowMultipleShifts !== undefined
+          ? Boolean(body.allowMultipleShifts)
+          : existing.allowMultipleShifts,
+      enforceTimeWindow:
+        body?.enforceTimeWindow !== undefined
+          ? Boolean(body.enforceTimeWindow)
+          : existing.enforceTimeWindow,
       checkInCutoffTime,
     });
 
@@ -1586,7 +1631,7 @@ v1Router.put('/settings', requireAdminAuth, async (req: AuthenticatedRequest, re
       await systemRepository.logAudit(
         req.admin.sub,
         'SETTINGS_UPDATED',
-        `${updated.workStartTime}-${updated.workEndTime};tol:${updated.lateToleranceMinutes}`
+        `org:${updated.organizationName};logo:${updated.organizationLogo ? 'custom' : 'default'}`
       );
     }
 
