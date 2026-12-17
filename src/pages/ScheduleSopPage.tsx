@@ -25,32 +25,14 @@ export interface ScheduleSopPageProps {
 
 type ScheduleSopTab = 'schedule' | 'sop' | 'violations';
 
-const DEMO_VIOLATIONS = [
-  {
-    id: 1,
-    date: 'Jumat, 11 Des 2026',
-    name: 'Andi Wijaya',
-    rule: 'Terlambat Ringan (+27 mnt)',
-    points: 5,
-    status: 'recorded' as const,
-  },
-  {
-    id: 2,
-    date: 'Kamis, 10 Des 2026',
-    name: 'Raka Pratama',
-    rule: 'Alpha',
-    points: 25,
-    status: 'action' as const,
-  },
-  {
-    id: 3,
-    date: 'Rabu, 09 Des 2026',
-    name: 'Andi Wijaya',
-    rule: 'Lupa Absen Pulang',
-    points: 10,
-    status: 'action' as const,
-  },
-];
+const VIOLATION_ROWS: Array<{
+  id: number;
+  date: string;
+  name: string;
+  rule: string;
+  points: number;
+  status: 'recorded' | 'action';
+}> = [];
 
 export function ScheduleSopPage({
   config,
@@ -391,8 +373,9 @@ export function ScheduleSopPage({
       {activeTab === 'violations' && (
         <Card title="Daftar Pelanggaran">
           <Table
-            rows={DEMO_VIOLATIONS}
+            rows={VIOLATION_ROWS}
             rowKey={(r) => r.id}
+            emptyText="Belum ada catatan pelanggaran."
             columns={[
               { key: 'date', header: 'Hari & Tanggal', render: (r) => r.date },
               { key: 'name', header: 'Anggota', render: (r) => <span className="font-medium">{r.name}</span> },

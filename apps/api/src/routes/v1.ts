@@ -887,7 +887,7 @@ v1Router.post('/kiosk/rfid-report', kioskLimiter, async (req, res, next) => {
     const lastUid = typeof body?.lastUid === 'string' ? body.lastUid.trim().slice(0, 60) : '';
     const note = typeof body?.note === 'string' ? body.note.trim().slice(0, 350) : '';
 
-    if (memberCode.length < 2) {
+    if (memberCode.length < 1) {
       res.status(400).json({
         ok: false,
         data: null,
@@ -988,13 +988,13 @@ v1Router.post('/members', requireAdminAuth, async (req: AuthenticatedRequest, re
     const pin = typeof body?.pin === 'string' ? body.pin.trim() : '';
     const rfidUid = typeof body?.rfidUid === 'string' ? normalizeRfidUid(body.rfidUid) : '';
 
-    if (name.length < 2 || code.length < 2 || !/^\d{4}$/.test(pin)) {
+    if (name.length < 2 || !/^\d{4}$/.test(pin)) {
       res.status(400).json({
         ok: false,
         data: null,
         error: {
           code: 'VALIDATION_ERROR',
-          message: 'Nama (min. 2 huruf), kode/nomor induk, dan PIN 4 digit angka wajib diisi.',
+          message: 'Nama (min. 2 huruf) dan PIN 4 digit angka wajib diisi.',
         },
       });
       return;
@@ -1014,7 +1014,7 @@ v1Router.post('/members', requireAdminAuth, async (req: AuthenticatedRequest, re
 
     const member = await attendanceRepository.createMember({
       name,
-      code,
+      code: code || undefined,
       pin,
       rfidUid: rfidUid || undefined,
     });
@@ -1159,7 +1159,7 @@ v1Router.patch('/members/:id', requireAdminAuth, async (req: AuthenticatedReques
     const hasRfidField = body !== undefined && 'rfidUid' in body;
     const rfidUid = typeof body?.rfidUid === 'string' ? normalizeRfidUid(body.rfidUid) : '';
 
-    if (!Number.isInteger(memberId) || memberId <= 0 || name.length < 2 || code.length < 2) {
+    if (!Number.isInteger(memberId) || memberId <= 0 || name.length < 2 || code.length < 1) {
       res.status(400).json({
         ok: false,
         data: null,

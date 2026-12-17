@@ -1,4 +1,3 @@
-import { rfidAdapter } from '../../credentials/rfid.js';
 import { getDb } from '../connection.js';
 
 const POSTGRES_SQL = `
@@ -68,31 +67,5 @@ export async function runStage6Migrations(): Promise<void> {
     await db.execute('INSERT INTO schema_migrations (version) VALUES (?)', [
       '003_rfid_qr_messages_device_lock',
     ]);
-  }
-
-  // Seed sample RFID UIDs for the first 4 demo members if they have no RFID yet
-  const sampleRfidPairs: Array<[string, string]> = [
-    ['EMP-001', 'RFID-001'],
-    ['EMP-002', 'RFID-002'],
-    ['EMP-003', 'RFID-003'],
-    ['EMP-004', 'RFID-004'],
-  ];
-  const activeFlag = db.dialect === 'postgres' ? true : 1;
-
-  for (const [code, uid] of sampleRfidPairs) {
-    const members = await db.query<{ id: number; rfid_uid: string }>(
-      'SELECT id, rfid_uid FROM members WHERE code = ? LIMIT 1',
-      [code]
-    );
-    const m = members[0];
-    if (!m) continue;
-
-    const existingCreds = await db.query<{ id: number }>(
-      'SELECT id FROM credentials WHERE member_id = ? AND type = ? AND is_active = ? LIMIT 1',
-      [Number(m.id), 'rfid', activeFlag]
-    );
-    if (!m.rfid_uid && existingCreds.length === 0) {
-      await rfidAdapter.enroll(Number(m.id), uid);
-    }
   }
 }

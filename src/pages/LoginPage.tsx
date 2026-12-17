@@ -90,10 +90,7 @@ export function LoginPage({
 
   const [userIdentifier, setUserIdentifier] = useState<string>(() => {
     const remembered = readStorage(STORAGE_REMEMBER_USER);
-    if (remembered) return remembered;
-    const savedDev = readStorage(STORAGE_DEV_MODE);
-    const isDev = savedDev === null ? true : savedDev === 'true';
-    return isDev ? 'user1' : '';
+    return remembered || '';
   });
   const [userSecret, setUserSecret] = useState('');
   const [showUserSecret, setShowUserSecret] = useState(false);
@@ -127,10 +124,8 @@ export function LoginPage({
 
     if (next) {
       if (!username.trim()) setUsername('admin');
-      if (!userIdentifier.trim()) setUserIdentifier('user1');
     } else {
       if (!rememberAdmin && username.trim() === 'admin') setUsername('');
-      if (!rememberUser && userIdentifier.trim() === 'user1') setUserIdentifier('');
     }
   };
 
@@ -237,9 +232,7 @@ export function LoginPage({
 
   const cardDescription =
     loginMode === 'user'
-      ? devMode
-        ? 'Masuk dengan ID Anggota + PIN (mis. EMP-002 / 2222) atau akun demo user1 / user1234.'
-        : 'Masuk menggunakan ID Anggota atau username serta PIN / password Anda.'
+      ? 'Masuk menggunakan ID Anggota atau username serta PIN / password Anda.'
       : isSetupFlow
         ? 'Atur username dan password awal (min. 8 karakter).'
         : 'Masuk menggunakan akun administrator Anda.';
@@ -397,7 +390,7 @@ export function LoginPage({
                         label="ID Anggota / Username"
                         value={userIdentifier}
                         onChange={(e) => setUserIdentifier(e.target.value)}
-                        placeholder={devMode ? 'EMP-002 atau user1' : 'ID Anggota atau username'}
+                        placeholder="ID Anggota atau username"
                         autoComplete="username"
                         required
                       />
@@ -406,9 +399,7 @@ export function LoginPage({
                         type={showUserSecret ? 'text' : 'password'}
                         value={userSecret}
                         onChange={(e) => setUserSecret(e.target.value)}
-                        placeholder={
-                          devMode ? 'PIN 4 digit atau password (mis. user1234)' : 'Masukkan PIN atau password'
-                        }
+                        placeholder="Masukkan PIN atau password"
                         autoComplete="current-password"
                         error={formError || undefined}
                         required
@@ -468,7 +459,7 @@ export function LoginPage({
                   <p className="text-xs font-medium text-[var(--color-text)]">Mode Development</p>
                   <p className="text-[11px] text-[var(--color-text-subtle)] truncate">
                     {devMode
-                      ? 'Aktif — buat admin awal & petunjuk akun demo tersedia'
+                      ? 'Aktif — pembuatan akun admin awal tersedia saat database kosong'
                       : 'Nonaktif — tampilan login standar'}
                   </p>
                 </div>

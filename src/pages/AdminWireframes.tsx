@@ -17,6 +17,8 @@ import {
   List,
   LogIn,
   LogOut,
+  Maximize2,
+  Minimize2,
   Monitor,
   Pencil,
   Plus,
@@ -579,19 +581,13 @@ export function DashboardWireframe() {
           <Table
             rows={filteredRecent}
             rowKey={(r) => r.id}
-            emptyText={loading ? 'Memuat data absensi...' : 'Belum ada data absensi.'}
+            emptyText={loading ? 'Memuat data absensi...' : 'Belum ada absensi hari ini.'}
             columns={[
               {
                 key: 'name',
-                header: 'Nama Anggota',
+                header: 'Nama',
                 render: (r) => <span className="font-medium">{r.memberName}</span>,
               },
-              {
-                key: 'code',
-                header: 'Kode',
-                render: (r) => <span className="font-mono text-xs">{r.memberCode}</span>,
-              },
-              { key: 'date', header: 'Hari & Tanggal', render: (r) => r.dayDateLabel },
               { key: 'in', header: 'Jam Masuk', align: 'right', render: (r) => r.checkInTime },
               { key: 'out', header: 'Jam Pulang', align: 'right', render: (r) => r.checkOutTime },
               {
@@ -608,7 +604,7 @@ export function DashboardWireframe() {
           />
         ) : filteredRecent.length === 0 ? (
           <p className="py-8 text-center text-sm text-[var(--color-text-muted)]">
-            {loading ? 'Memuat data absensi...' : 'Belum ada data absensi.'}
+            {loading ? 'Memuat data absensi...' : 'Belum ada absensi hari ini.'}
           </p>
         ) : (
           <div className="space-y-2.5 text-left">
@@ -621,24 +617,18 @@ export function DashboardWireframe() {
                   <p className="text-sm font-semibold text-[var(--color-text)] truncate">
                     {r.memberName}
                   </p>
-                  <p className="mt-0.5 text-xs font-mono text-[var(--color-text-subtle)] truncate">
-                    <span>{r.memberCode}</span>
-                    <span className="hidden sm:inline font-sans">
-                      {' '}· {r.dayDateLabel} · {formatAttendanceSource(r.source)}
-                    </span>
-                  </p>
                 </div>
 
                 <div className="flex items-center justify-between sm:justify-end gap-4 pt-2 sm:pt-0 border-t sm:border-t-0 border-[var(--color-border)] shrink-0">
                   <div className="flex items-center gap-4">
                     <div>
-                      <span className="block text-[10px] text-[var(--color-text-subtle)]">Masuk</span>
+                      <span className="block text-[10px] text-[var(--color-text-subtle)]">Jam Masuk</span>
                       <span className="text-xs font-mono font-semibold tabular-nums text-[var(--color-text)]">
                         {r.checkInTime}
                       </span>
                     </div>
                     <div>
-                      <span className="block text-[10px] text-[var(--color-text-subtle)]">Pulang</span>
+                      <span className="block text-[10px] text-[var(--color-text-subtle)]">Jam Pulang</span>
                       <span className="text-xs font-mono font-semibold tabular-nums text-[var(--color-text)]">
                         {r.checkOutTime}
                       </span>
@@ -685,7 +675,6 @@ export function MembersWireframe({
 
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [newName, setNewName] = useState('');
-  const [newCode, setNewCode] = useState('');
   const [newPin, setNewPin] = useState('');
   const [newRfidUid, setNewRfidUid] = useState('');
   const [addSubmitting, setAddSubmitting] = useState(false);
@@ -772,30 +761,29 @@ export function MembersWireframe({
 
   const handleCreateMember = async () => {
     setAddError(null);
-    if (newName.trim().length < 2 || newCode.trim().length < 2 || !/^\d{4}$/.test(newPin.trim())) {
-      setAddError('Nama (min. 2 huruf), kode/nomor induk, dan PIN 4 digit angka wajib diisi.');
+    if (newName.trim().length < 2 || !/^\d{4}$/.test(newPin.trim())) {
+      setAddError('Nama (min. 2 huruf) dan PIN 4 digit angka wajib diisi.');
       return;
     }
 
     setAddSubmitting(true);
     try {
-      await apiRequest('/members', {
+      const res = await apiRequest<{ member: MemberRow }>('/members', {
         method: 'POST',
         body: {
           name: newName.trim(),
-          code: newCode.trim(),
           pin: newPin.trim(),
           rfidUid: newRfidUid.trim() || undefined,
         },
       });
+      const createdCode = res.data.member?.code || '';
       pushToast({
         type: 'success',
         title: 'Anggota ditambahkan',
-        message: `${newName.trim()} (${newCode.trim()}) siap absen menggunakan PIN / RFID.`,
+        message: `${newName.trim()} (ID: ${createdCode}) siap absen menggunakan PIN / RFID.`,
       });
       setAddModalOpen(false);
       setNewName('');
-      setNewCode('');
       setNewPin('');
       setNewRfidUid('');
       setPage(1);
@@ -881,7 +869,7 @@ export function MembersWireframe({
     setEditError(null);
 
     if (editTab === 'profile') {
-      if (editName.trim().length < 2 || editCode.trim().length < 2) {
+      if (editName.trim().length < 2 || editCode.trim().length < 1) {
         setEditError('Nama (min. 2 huruf) dan kode/nomor induk wajib diisi.');
         return;
       }
@@ -1376,13 +1364,7 @@ export function MembersWireframe({
             label="Nama Lengkap"
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
-            placeholder="Budi Santoso"
-          />
-          <Input
-            label="Nomor Induk / Kode"
-            value={newCode}
-            onChange={(e) => setNewCode(e.target.value)}
-            placeholder="EMP-015"
+            placeholder="Masukkan nama lengkap"
           />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
@@ -1396,10 +1378,13 @@ export function MembersWireframe({
               label="UID Kartu RFID (Opsional)"
               value={newRfidUid}
               onChange={(e) => setNewRfidUid(e.target.value.toUpperCase())}
-              placeholder="Contoh: RFID-015"
+              placeholder="Contoh: RFID-001"
               error={addError || undefined}
             />
           </div>
+          <p className="text-xs text-[var(--color-text-subtle)]">
+            Nomor induk / ID anggota akan dibuat otomatis secara berurutan (1, 2, 3, dst.).
+          </p>
         </div>
       </Modal>
 
@@ -2935,8 +2920,9 @@ export function KioskWireframe({
 
   const [qrToken, setQrToken] = useState('');
   const [qrDataUrl, setQrDataUrl] = useState('');
-  const [qrSecondsLeft, setQrSecondsLeft] = useState(60);
+  const [qrSecondsLeft, setQrSecondsLeft] = useState(20);
   const [qrLoading, setQrLoading] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<KioskAttendResponse | null>(null);
@@ -2944,6 +2930,7 @@ export function KioskWireframe({
   const [simulateClosed, setSimulateClosed] = useState(initialSimulateClosed);
 
   const rfidInputRef = useRef<HTMLInputElement | null>(null);
+  const kioskFullscreenRef = useRef<HTMLDivElement | null>(null);
 
   const todayKey = getCurrentWeekdayKey();
   const schedule = scheduleConfig?.schedule;
@@ -2974,6 +2961,51 @@ export function KioskWireframe({
     return undefined;
   }, [feedback, isClosed, kioskMode, showRfidReport]);
 
+  const enterFullscreenQr = useCallback(async () => {
+    setKioskMode('qr');
+    setErrorMessage(null);
+    setFeedback(null);
+    setIsFullscreen(true);
+    try {
+      const target = kioskFullscreenRef.current;
+      if (target && target.requestFullscreen && !document.fullscreenElement) {
+        await target.requestFullscreen();
+      }
+    } catch {
+      // Fallback to full-viewport fixed overlay when native Fullscreen API is blocked (e.g. iframe)
+    }
+  }, []);
+
+  const exitFullscreenQr = useCallback(async () => {
+    setIsFullscreen(false);
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // ignore exit error
+    }
+  }, []);
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      if (!document.fullscreenElement) {
+        setIsFullscreen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isFullscreen) {
+        void exitFullscreenQr();
+      }
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [exitFullscreenQr, isFullscreen]);
+
   const fetchQrToken = useCallback(async () => {
     setQrLoading(true);
     try {
@@ -2984,7 +3016,7 @@ export function KioskWireframe({
       setQrToken(res.data.token);
       setQrSecondsLeft(res.data.secondsRemaining);
       const url = await QRCode.toDataURL(res.data.token, {
-        width: 240,
+        width: 300,
         margin: 1,
         color: { dark: '#0f172a', light: '#ffffff' },
       });
@@ -2997,19 +3029,19 @@ export function KioskWireframe({
   }, []);
 
   useEffect(() => {
-    if (kioskMode !== 'qr' || isClosed) return undefined;
+    if ((kioskMode !== 'qr' && !isFullscreen) || isClosed) return undefined;
     void fetchQrToken();
     const tick = window.setInterval(() => {
       setQrSecondsLeft((prev) => {
         if (prev <= 1) {
           void fetchQrToken();
-          return 60;
+          return 20;
         }
         return prev - 1;
       });
     }, 1000);
     return () => window.clearInterval(tick);
-  }, [fetchQrToken, isClosed, kioskMode]);
+  }, [fetchQrToken, isClosed, isFullscreen, kioskMode]);
 
   const handlePinSubmit = async (submittedPin: string) => {
     if (submitting || isClosed) return;
@@ -3081,11 +3113,11 @@ export function KioskWireframe({
 
   const handleReportRfidIssue = async (e: FormEvent) => {
     e.preventDefault();
-    if (reportMemberCode.trim().length < 2) {
+    if (reportMemberCode.trim().length < 1) {
       pushToast({
         type: 'warning',
         title: 'Nomor Induk wajib diisi',
-        message: 'Masukkan Nomor Induk (contoh: EMP-001) agar admin tahu kartu siapa yang bermasalah.',
+        message: 'Masukkan ID / Nomor Induk anggota (contoh: 1) agar admin tahu kartu siapa yang bermasalah.',
       });
       return;
     }
@@ -3144,11 +3176,34 @@ export function KioskWireframe({
       </div>
 
       {/* Desktop / Tablet Kiosk View */}
-      <div className="hidden md:flex flex-col justify-center flex-1 relative pb-14">
+      <div
+        ref={kioskFullscreenRef}
+        className={
+          isFullscreen
+            ? 'fixed inset-0 z-50 flex flex-col justify-center bg-[var(--color-surface)] p-6'
+            : 'hidden md:flex flex-col justify-center flex-1 relative pb-14'
+        }
+      >
+        <div className={isFullscreen ? 'absolute top-5 right-5 z-20' : 'absolute top-0 right-0 z-20'}>
+          <button
+            type="button"
+            onClick={() => void (isFullscreen ? exitFullscreenQr() : enterFullscreenQr())}
+            title={isFullscreen ? 'Keluar Layar Penuh (Esc)' : 'Mode Layar Penuh QR'}
+            aria-label={isFullscreen ? 'Keluar Layar Penuh' : 'Mode Layar Penuh QR'}
+            className="inline-flex items-center justify-center w-9 h-9 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:border-[var(--color-border-strong)] transition-colors cursor-pointer"
+          >
+            {isFullscreen ? (
+              <Minimize2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <Maximize2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+
         <div className="my-auto py-6 flex flex-col items-center justify-center gap-6">
           <LiveClock />
 
-        {!isClosed && (
+        {!isClosed && !isFullscreen && (
           <div
             role="tablist"
             aria-label="Metode Absensi Kiosk"
@@ -3158,7 +3213,7 @@ export function KioskWireframe({
               [
                 ['rfid', 'Tap RFID', CreditCard],
                 ['pin', 'PIN 4 Digit', KeyRound],
-                ['qr', 'QR Dinamis 60s', QrCode],
+                ['qr', 'QR Dinamis 20s', QrCode],
               ] as const
             ).map(([mode, label, Icon]) => (
               <button
@@ -3300,13 +3355,13 @@ export function KioskWireframe({
               </div>
             )}
           </div>
-        ) : kioskMode === 'qr' ? (
-          <Card className="w-full max-w-sm text-center" layoutPreset="centered">
+        ) : kioskMode === 'qr' || isFullscreen ? (
+          <Card className={`w-full text-center ${isFullscreen ? 'max-w-md' : 'max-w-sm'}`} layoutPreset="centered">
             <div className="flex flex-col items-center gap-3 py-2">
               <div className="flex items-center justify-between w-full text-xs text-[var(--color-text-muted)]">
                 <span className="font-semibold">QR Absensi Dinamis</span>
                 <Badge
-                  variant={qrSecondsLeft <= 10 ? 'warning' : 'neutral'}
+                  variant={qrSecondsLeft <= 5 ? 'warning' : 'neutral'}
                   label={`Perbarui ${qrSecondsLeft}d`}
                 />
               </div>
@@ -3315,12 +3370,14 @@ export function KioskWireframe({
                 <div className="p-3 bg-white border border-[var(--color-border)] rounded-[var(--radius-md)]">
                   <img
                     src={qrDataUrl}
-                    alt="QR Code Absensi Dinamis 60 Detik"
-                    className="w-52 h-52 block"
+                    alt="QR Code Absensi Dinamis 20 Detik"
+                    className={isFullscreen ? 'w-64 h-64 block' : 'w-52 h-52 block'}
                   />
                 </div>
               ) : (
-                <div className="w-56 h-56 flex items-center justify-center border border-[var(--color-border)] rounded-[var(--radius-md)] text-xs text-[var(--color-text-muted)]">
+                <div
+                  className={`${isFullscreen ? 'w-68 h-68' : 'w-56 h-56'} flex items-center justify-center border border-[var(--color-border)] rounded-[var(--radius-md)] text-xs text-[var(--color-text-muted)]`}
+                >
                   Membuat QR...
                 </div>
               )}
@@ -3370,16 +3427,18 @@ export function KioskWireframe({
         )}
       </div>
 
-        <div className="absolute bottom-0 right-0 z-20">
-          <Button
-            variant={simulateClosed ? 'primary' : 'outline'}
-            size="sm"
-            onClick={() => setSimulateClosed((prev) => !prev)}
-          >
-            <CalendarOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            {simulateClosed ? 'Mode Normal' : 'Uji Mode Libur'}
-          </Button>
-        </div>
+        {!isFullscreen && (
+          <div className="absolute bottom-0 right-0 z-20">
+            <Button
+              variant={simulateClosed ? 'primary' : 'outline'}
+              size="sm"
+              onClick={() => setSimulateClosed((prev) => !prev)}
+            >
+              <CalendarOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              {simulateClosed ? 'Mode Normal' : 'Uji Mode Libur'}
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* Report Broken RFID Card Modal */}
@@ -3410,7 +3469,7 @@ export function KioskWireframe({
             label="Nomor Induk / Kode Anggota"
             value={reportMemberCode}
             onChange={(e) => setReportMemberCode(e.target.value)}
-            placeholder="Contoh: EMP-001"
+            placeholder="Contoh: 1"
             required
           />
           <Input

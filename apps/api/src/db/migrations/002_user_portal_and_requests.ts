@@ -1,4 +1,3 @@
-import { hashPassword } from '../../utils/crypto.js';
 import { getDb } from '../connection.js';
 
 const POSTGRES_PORTAL_SQL = `
@@ -96,64 +95,6 @@ export async function runPortalMigrations(): Promise<void> {
   if (existingMigration.length === 0) {
     await db.execute('INSERT INTO schema_migrations (version) VALUES (?)', [
       '002_user_portal_and_requests',
-    ]);
-  }
-
-  // Seed default demo user1 -> EMP-001 (or first member) when no member_accounts exist
-  const accountCountRows = await db.query<{ total: number | string }>(
-    'SELECT COUNT(*) AS total FROM member_accounts'
-  );
-  if (Number(accountCountRows[0]?.total ?? 0) === 0) {
-    const firstMemberRows = await db.query<{ id: number }>(
-      "SELECT id FROM members WHERE code = 'EMP-001' UNION ALL SELECT id FROM members ORDER BY id ASC LIMIT 1"
-    );
-    const firstMember = firstMemberRows[0];
-    if (firstMember) {
-      const passwordHash = await hashPassword('user1234');
-      await db.execute(
-        `INSERT INTO member_accounts (member_id, username, password_hash, leave_quota, class_or_dept, advisor_or_supervisor)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [
-          Number(firstMember.id),
-          'user1',
-          passwordHash,
-          12,
-          'Divisi Operasional · XII IPA 2',
-          'Ratna Sari, S.Pd. / Dr. Hendra',
-        ]
-      );
-
-      const reqCountRows = await db.query<{ total: number | string }>(
-        'SELECT COUNT(*) AS total FROM member_requests'
-      );
-      if (Number(reqCountRows[0]?.total ?? 0) === 0) {
-        const nowIso = new Date().toISOString();
-        await db.execute(
-          `INSERT INTO member_requests
-           (member_id, category, title, target_date, requested_time, reason, status, admin_note, reviewed_at)
-           VALUES (?, 'leave', 'Izin', '2026-12-08', '', 'Keperluan keluarga', 'approved', 'Disetujui admin', ?)`,
-          [Number(firstMember.id), nowIso]
-        );
-        await db.execute(
-          `INSERT INTO member_requests
-           (member_id, category, title, target_date, requested_time, reason, status, admin_note)
-           VALUES (?, 'correction', 'Koreksi Lupa Absen Pulang', '2026-12-10', '17:15', 'Lupa tap pulang saat rapat selesai', 'pending', '')`,
-          [Number(firstMember.id)]
-        );
-      }
-    }
-  }
-
-  // Seed default announcement if empty
-  const annRows = await db.query<{ total: number | string }>(
-    'SELECT COUNT(*) AS total FROM announcements'
-  );
-  if (Number(annRows[0]?.total ?? 0) === 0) {
-    const activeFlag = db.dialect === 'postgres' ? true : 1;
-    await db.execute('INSERT INTO announcements (title, body, is_active) VALUES (?, ?, ?)', [
-      'Penyesuaian Jam Operasional Akhir Tahun',
-      'Kiosk aktif pukul 07:00 – 18:00 sesuai jadwal operasional. Harap melakukan absen tepat waktu.',
-      activeFlag,
     ]);
   }
 }

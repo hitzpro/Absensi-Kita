@@ -3,15 +3,36 @@ import 'dotenv/config';
 
 export type DbDialect = 'postgres' | 'sqlite';
 
+const databaseUrl = (process.env.DATABASE_URL || process.env.POSTGRES_URL || '').trim();
+const isVercel = process.env.VERCEL === '1';
+
 function resolveDialect(): DbDialect {
   const configured = (process.env.DB_CLIENT || '').trim().toLowerCase();
+  if (configured === 'sqlite') {
+    return 'sqlite';
+  }
+  if (databaseUrl) {
+    return 'postgres';
+  }
   if (configured === 'postgres' && process.env.DB_HOST && process.env.DB_PASSWORD) {
     return 'postgres';
   }
-  if (configured === 'sqlite' || !process.env.DB_HOST || !process.env.DB_PASSWORD) {
+  if (!process.env.DB_HOST || !process.env.DB_PASSWORD) {
     return 'sqlite';
   }
   return 'postgres';
+}
+
+function resolveDbSsl(): boolean {
+  const raw = (process.env.DB_SSL || '').trim().toLowerCase();
+  if (raw === 'true' || raw === '1' || raw === 'require') return true;
+  if (raw === 'false' || raw === '0' || raw === 'disable') return false;
+  if (databaseUrl) {
+    if (/sslmode=disable/i.test(databaseUrl)) return false;
+    if (/sslmode=(require|verify-ca|verify-full)/i.test(databaseUrl)) return true;
+    if (isVercel) return true;
+  }
+  return false;
 }
 
 const ephemeralJwtSecret = crypto.randomBytes(32).toString('hex');
@@ -20,6 +41,7 @@ const ephemeralPinPepper = crypto.randomBytes(32).toString('hex');
 export const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
   isProd: process.env.NODE_ENV === 'production',
+  isVercel,
   port: Number(process.env.API_PORT || process.env.PORT || 3000),
   trustProxy: process.env.TRUST_PROXY ? Number(process.env.TRUST_PROXY) || 1 : 1,
   tz: process.env.TZ || 'Asia/Jakarta',
@@ -29,6 +51,8 @@ export const env = {
     .filter(Boolean),
   db: {
     dialect: resolveDialect(),
+    databaseUrl,
+    ssl: resolveDbSsl(),
     host: process.env.DB_HOST || '127.0.0.1',
     port: Number(process.env.DB_PORT || 5432),
     name: process.env.DB_NAME || 'attendance',

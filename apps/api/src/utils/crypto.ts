@@ -144,14 +144,17 @@ function signQrSlot(slot: number): string {
     .slice(0, 22);
 }
 
+const QR_ROTATION_MS = 20_000;
+const QR_GRACE_MS = 3_000;
+
 export function generateRotatingQrToken(nowMs = Date.now()): {
   token: string;
   slot: number;
   expiresAt: string;
   secondsRemaining: number;
 } {
-  const slot = Math.floor(nowMs / 60_000);
-  const expiresAtMs = (slot + 1) * 60_000;
+  const slot = Math.floor(nowMs / QR_ROTATION_MS);
+  const expiresAtMs = (slot + 1) * QR_ROTATION_MS;
   const secondsRemaining = Math.max(1, Math.ceil((expiresAtMs - nowMs) / 1000));
   const sig = signQrSlot(slot);
   return {
@@ -183,10 +186,10 @@ export function verifyRotatingQrToken(
     return { valid: false, reason: 'SIGNATURE' };
   }
 
-  const currentSlot = Math.floor(nowMs / 60_000);
-  const elapsedInCurrentMs = nowMs % 60_000;
+  const currentSlot = Math.floor(nowMs / QR_ROTATION_MS);
+  const elapsedInCurrentMs = nowMs % QR_ROTATION_MS;
   const isCurrent = slot === currentSlot;
-  const isPrevWithinGrace = slot === currentSlot - 1 && elapsedInCurrentMs <= 8_000;
+  const isPrevWithinGrace = slot === currentSlot - 1 && elapsedInCurrentMs <= QR_GRACE_MS;
   if (!isCurrent && !isPrevWithinGrace) {
     return { valid: false, reason: 'EXPIRED', slot };
   }

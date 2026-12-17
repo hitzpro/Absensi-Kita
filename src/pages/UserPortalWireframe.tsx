@@ -957,7 +957,7 @@ export function UserPortalWireframe({
   const exitLabel = isAdminPreview ? 'Kembali ke Admin' : 'Keluar';
 
   const summary = snapshot?.monthlySummary;
-  const displayUsername = snapshot?.profile.username || 'user1';
+  const displayUsername = snapshot?.profile.username || '—';
   const displayName = snapshot?.profile.name || 'Pengguna Portal';
   const displayCode = snapshot?.profile.code || '—';
 
@@ -1313,23 +1313,9 @@ export function UserPortalWireframe({
                   {profile === 'university' && has('uni_schedule') && (
                     <Card title="Jadwal Kuliah Hari Ini">
                       <Table
-                        rows={[
-                          {
-                            id: 1,
-                            course: 'Rekayasa Perangkat Lunak',
-                            time: '08:00 - 10:30',
-                            room: 'R.304',
-                            lecturer: 'Dr. Hendra',
-                          },
-                          {
-                            id: 2,
-                            course: 'Basis Data Lanjut',
-                            time: '13:00 - 15:30',
-                            room: 'Lab B',
-                            lecturer: 'M. Arif, M.Kom',
-                          },
-                        ]}
+                        rows={[] as Array<{ id: number; course: string; time: string; room: string; lecturer: string }>}
                         rowKey={(r) => r.id}
+                        emptyText="Belum ada jadwal kuliah hari ini."
                         columns={[
                           {
                             key: 'course',
@@ -1581,23 +1567,9 @@ export function UserPortalWireframe({
                     (has('uni_course_attendance') || has('uni_attendance_pct')) && (
                       <Card title="Kehadiran & Persentase per Mata Kuliah">
                         <Table
-                          rows={[
-                            {
-                              id: 1,
-                              name: 'Rekayasa Perangkat Lunak',
-                              sessions: '12 / 14',
-                              pct: '85.7%',
-                              ok: true,
-                            },
-                            {
-                              id: 2,
-                              name: 'Basis Data Lanjut',
-                              sessions: '10 / 14',
-                              pct: '71.4%',
-                              ok: false,
-                            },
-                          ]}
+                          rows={[] as Array<{ id: number; name: string; sessions: string; pct: string; ok: boolean }>}
                           rowKey={(r) => r.id}
+                          emptyText="Belum ada data kehadiran mata kuliah."
                           columns={[
                             { key: 'name', header: 'Mata Kuliah', render: (r) => r.name },
                             {
@@ -1980,11 +1952,9 @@ export function UserPortalWireframe({
                   {effectiveUniTab === 'eligibility' && has('uni_exam_eligibility') && (
                     <Card title="Status Syarat Ujian (UTS / UAS)">
                       <Table
-                        rows={[
-                          { id: 1, course: 'Rekayasa Perangkat Lunak', pct: '85.7%', eligible: true },
-                          { id: 2, course: 'Basis Data Lanjut', pct: '71.4%', eligible: false },
-                        ]}
+                        rows={[] as Array<{ id: number; course: string; pct: string; eligible: boolean }>}
                         rowKey={(r) => r.id}
+                        emptyText="Belum ada data syarat ujian."
                         columns={[
                           { key: 'course', header: 'Mata Kuliah', render: (r) => r.course },
                           {
@@ -2016,21 +1986,9 @@ export function UserPortalWireframe({
                       }
                     >
                       <Table
-                        rows={[
-                          {
-                            id: 1,
-                            code: 'IF-301',
-                            name: 'Rekayasa Perangkat Lunak',
-                            lecturer: 'Dr. Hendra',
-                          },
-                          {
-                            id: 2,
-                            code: 'IF-304',
-                            name: 'Basis Data Lanjut',
-                            lecturer: 'M. Arif, M.Kom',
-                          },
-                        ]}
+                        rows={[] as Array<{ id: number; code: string; name: string; lecturer: string }>}
                         rowKey={(r) => r.id}
+                        emptyText="Belum ada kelas terdaftar."
                         columns={[
                           {
                             key: 'code',
@@ -2151,7 +2109,7 @@ export function UserPortalWireframe({
           setScannerOpen(false);
         }}
         title="Scan QR Absensi Kiosk"
-        description="Arahkan kamera ke layar QR Dinamis Kiosk yang berubah setiap 60 detik."
+        description="Arahkan kamera ke layar QR Dinamis Kiosk yang berubah setiap 20 detik."
         footer={
           qrPhase === 'success' || qrPhase === 'error' ? (
             <>

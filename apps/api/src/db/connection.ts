@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import knex, { Knex } from 'knex';
+import { Pool } from 'pg';
 import { env, DbDialect } from '../config/env.js';
 
 export interface DbClient {
@@ -37,47 +37,51 @@ export function getDb(): DbClient {
   if (activeDb) return activeDb;
 
   if (env.db.dialect === 'postgres') {
-    const pgKnex: Knex = knex({
-      client: 'pg',
-      connection: {
-        host: env.db.host,
-        port: env.db.port,
-        database: env.db.name,
-        user: env.db.user,
-        password: env.db.password,
-      },
-      pool: {
-        min: 2,
-        max: 20,
-        acquireTimeoutMillis: 3000,
-        idleTimeoutMillis: 30000,
-      },
-    });
+    const sslConfig = env.db.ssl ? { rejectUnauthorized: false } : undefined;
+    const pool = env.db.databaseUrl
+      ? new Pool({
+          connectionString: env.db.databaseUrl,
+          ssl: sslConfig,
+          max: env.isVercel ? 5 : 20,
+          idleTimeoutMillis: env.isVercel ? 10_000 : 30_000,
+          connectionTimeoutMillis: 5_000,
+        })
+      : new Pool({
+          host: env.db.host,
+          port: env.db.port,
+          database: env.db.name,
+          user: env.db.user,
+          password: env.db.password,
+          ssl: sslConfig,
+          max: env.isVercel ? 5 : 20,
+          idleTimeoutMillis: env.isVercel ? 10_000 : 30_000,
+          connectionTimeoutMillis: 5_000,
+        });
 
     activeDb = {
       dialect: 'postgres',
       async query<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
-        const result = await pgKnex.raw(toPostgresPlaceholders(sql), params as Knex.RawBinding[]);
+        const result = await pool.query(toPostgresPlaceholders(sql), params);
         return (result.rows || []) as T[];
       },
       async execute(sql: string, params: unknown[] = []): Promise<{ lastInsertId?: number; rowCount: number }> {
-        const result = await pgKnex.raw(toPostgresPlaceholders(sql), params as Knex.RawBinding[]);
+        const result = await pool.query(toPostgresPlaceholders(sql), params);
         const firstRow = result.rows?.[0] as { id?: number } | undefined;
         return {
-          lastInsertId: firstRow?.id,
+          lastInsertId: firstRow?.id !== undefined ? Number(firstRow.id) : undefined,
           rowCount: result.rowCount ?? 0,
         };
       },
       async execRaw(sql: string): Promise<void> {
-        await pgKnex.raw(sql);
+        await pool.query(sql);
       },
       async ping(): Promise<number> {
         const start = process.hrtime.bigint();
-        await pgKnex.raw('SELECT 1');
+        await pool.query('SELECT 1');
         return Number(process.hrtime.bigint() - start) / 1_000_000;
       },
       async close(): Promise<void> {
-        await pgKnex.destroy();
+        await pool.end();
         activeDb = null;
       },
     };

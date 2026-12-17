@@ -234,85 +234,6 @@ function mapAttendanceRow(r: {
 }
 
 export const attendanceRepository = {
-  async seedInitialDemoDataIfEmpty(): Promise<void> {
-    const db = getDb();
-    const countRows = await db.query<{ total: number | string }>(
-      'SELECT COUNT(*) AS total FROM members'
-    );
-    if (Number(countRows[0]?.total ?? 0) > 0) return;
-
-    const demoMembers: Array<[string, string, string]> = [
-      ['Budi Santoso', 'EMP-001', '1111'],
-      ['Siti Rahmawati', 'EMP-002', '2222'],
-      ['Andi Wijaya', 'EMP-003', '3333'],
-      ['Dewi Lestari', 'EMP-004', '4444'],
-      ['Raka Pratama', 'EMP-005', '1005'],
-      ['Nadia Putri', 'EMP-006', '1006'],
-      ['Fajar Nugroho', 'EMP-007', '1007'],
-      ['Rina Kusuma', 'EMP-008', '1008'],
-      ['Dimas Saputra', 'EMP-009', '1009'],
-      ['Tari Melati', 'EMP-010', '1010'],
-      ['Ilham Hakim', 'EMP-011', '1011'],
-      ['Maya Anggraini', 'EMP-012', '1012'],
-      ['Bagas Permana', 'EMP-013', '1013'],
-      ['Citra Kirana', 'EMP-014', '1014'],
-    ];
-
-    const activeFlag = db.dialect === 'postgres' ? true : 1;
-    const insertedIds: number[] = [];
-
-    for (const [name, code, pin] of demoMembers) {
-      const insertSql =
-        db.dialect === 'postgres'
-          ? 'INSERT INTO members (name, code, is_active) VALUES (?, ?, ?) RETURNING id'
-          : 'INSERT INTO members (name, code, is_active) VALUES (?, ?, ?)';
-      const res = await db.execute(insertSql, [name, code, activeFlag]);
-      const idRow = res.lastInsertId
-        ? res.lastInsertId
-        : (await db.query<{ id: number }>('SELECT id FROM members WHERE code = ? LIMIT 1', [code]))[0]?.id;
-      if (idRow) {
-        insertedIds.push(Number(idRow));
-        await pinAdapter.enroll(Number(idRow), pin);
-      }
-    }
-
-    // Seed 12 attendance history rows across recent days so pagination (>10) works immediately
-    const now = new Date();
-    const todayInfo = getNowInAppTz(now);
-    const yesterdayInfo = getNowInAppTz(new Date(now.getTime() - 86_400_000));
-    const twoDaysAgoInfo = getNowInAppTz(new Date(now.getTime() - 2 * 86_400_000));
-
-    const sampleLogs: Array<{
-      idx: number;
-      isoDate: string;
-      inUtc: string;
-      outUtc: string | null;
-      status: 'on_time' | 'late';
-    }> = [
-      { idx: 4, isoDate: twoDaysAgoInfo.isoDate, inUtc: `${twoDaysAgoInfo.isoDate}T00:52:00.000Z`, outUtc: `${twoDaysAgoInfo.isoDate}T10:03:00.000Z`, status: 'on_time' },
-      { idx: 5, isoDate: twoDaysAgoInfo.isoDate, inUtc: `${twoDaysAgoInfo.isoDate}T01:21:00.000Z`, outUtc: `${twoDaysAgoInfo.isoDate}T10:15:00.000Z`, status: 'late' },
-      { idx: 6, isoDate: twoDaysAgoInfo.isoDate, inUtc: `${twoDaysAgoInfo.isoDate}T00:48:00.000Z`, outUtc: `${twoDaysAgoInfo.isoDate}T10:01:00.000Z`, status: 'on_time' },
-      { idx: 7, isoDate: twoDaysAgoInfo.isoDate, inUtc: `${twoDaysAgoInfo.isoDate}T00:58:00.000Z`, outUtc: `${twoDaysAgoInfo.isoDate}T10:05:00.000Z`, status: 'on_time' },
-      { idx: 8, isoDate: yesterdayInfo.isoDate, inUtc: `${yesterdayInfo.isoDate}T00:50:00.000Z`, outUtc: `${yesterdayInfo.isoDate}T10:00:00.000Z`, status: 'on_time' },
-      { idx: 9, isoDate: yesterdayInfo.isoDate, inUtc: `${yesterdayInfo.isoDate}T01:25:00.000Z`, outUtc: `${yesterdayInfo.isoDate}T10:12:00.000Z`, status: 'late' },
-      { idx: 10, isoDate: yesterdayInfo.isoDate, inUtc: `${yesterdayInfo.isoDate}T00:55:00.000Z`, outUtc: `${yesterdayInfo.isoDate}T10:04:00.000Z`, status: 'on_time' },
-      { idx: 11, isoDate: yesterdayInfo.isoDate, inUtc: `${yesterdayInfo.isoDate}T00:59:00.000Z`, outUtc: `${yesterdayInfo.isoDate}T10:08:00.000Z`, status: 'on_time' },
-      { idx: 3, isoDate: todayInfo.isoDate, inUtc: `${todayInfo.isoDate}T00:51:00.000Z`, outUtc: null, status: 'on_time' },
-      { idx: 2, isoDate: todayInfo.isoDate, inUtc: `${todayInfo.isoDate}T01:27:00.000Z`, outUtc: null, status: 'late' },
-      { idx: 1, isoDate: todayInfo.isoDate, inUtc: `${todayInfo.isoDate}T01:02:00.000Z`, outUtc: null, status: 'on_time' },
-      { idx: 12, isoDate: todayInfo.isoDate, inUtc: `${todayInfo.isoDate}T00:56:00.000Z`, outUtc: null, status: 'on_time' },
-    ];
-
-    for (const log of sampleLogs) {
-      const memberId = insertedIds[log.idx];
-      if (!memberId) continue;
-      await db.execute(
-        `INSERT INTO attendances (member_id, date, check_in_at, check_out_at, status, source)
-         VALUES (?, ?, ?, ?, ?, 'kiosk')`,
-        [memberId, log.isoDate, log.inUtc, log.outUtc, log.status]
-      );
-    }
-  },
 
   async getMembersPaginated(opts: {
     search?: string;
@@ -381,14 +302,31 @@ export const attendanceRepository = {
 
   async createMember(input: {
     name: string;
-    code: string;
+    code?: string;
     pin: string;
     rfidUid?: string;
   }): Promise<MemberListRow> {
     const db = getDb();
+
+    let resolvedCode = (input.code || '').trim();
+    if (!resolvedCode) {
+      const existingRows = await db.query<{ code: string }>('SELECT code FROM members');
+      let maxNumeric = 0;
+      for (const row of existingRows) {
+        const trimmed = String(row.code || '').trim();
+        if (/^\d+$/.test(trimmed)) {
+          const num = Number(trimmed);
+          if (Number.isSafeInteger(num) && num > maxNumeric) {
+            maxNumeric = num;
+          }
+        }
+      }
+      resolvedCode = String(maxNumeric + 1);
+    }
+
     const existingCode = await db.query<{ id: number }>(
       'SELECT id FROM members WHERE LOWER(code) = LOWER(?) LIMIT 1',
-      [input.code]
+      [resolvedCode]
     );
     if (existingCode.length > 0) {
       throw new Error('DUPLICATE_MEMBER_CODE');
@@ -408,7 +346,7 @@ export const attendanceRepository = {
       db.dialect === 'postgres'
         ? 'INSERT INTO members (name, code, rfid_uid, is_active) VALUES (?, ?, ?, ?) RETURNING id'
         : 'INSERT INTO members (name, code, rfid_uid, is_active) VALUES (?, ?, ?, ?)';
-    const result = await db.execute(sql, [input.name, input.code, cleanRfid, activeVal]);
+    const result = await db.execute(sql, [input.name, resolvedCode, cleanRfid, activeVal]);
 
     const rows = await db.query<{
       id: number;
@@ -421,7 +359,7 @@ export const attendanceRepository = {
       result.lastInsertId
         ? 'SELECT id, name, code, rfid_uid, is_active, created_at FROM members WHERE id = ? LIMIT 1'
         : 'SELECT id, name, code, rfid_uid, is_active, created_at FROM members WHERE code = ? LIMIT 1',
-      [result.lastInsertId || input.code]
+      [result.lastInsertId || resolvedCode]
     );
 
     const member = rows[0];
@@ -699,8 +637,10 @@ export const attendanceRepository = {
                   a.date, a.check_in_at, a.check_out_at, a.status, a.source, a.note
            FROM attendances a
            INNER JOIN members m ON m.id = a.member_id
+           WHERE a.date = ?
            ORDER BY a.id DESC
-           LIMIT 5`
+           LIMIT 50`,
+          [nowInfo.isoDate]
         ),
       ]);
 
