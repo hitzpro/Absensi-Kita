@@ -2,6 +2,8 @@ import { type Request, type Response, Router } from 'express';
 import { env } from '../config/env.js';
 import { isValidRfidUid, normalizeRfidUid } from '../credentials/rfid.js';
 import {
+  ADMIN_COOKIE_NAME,
+  extractAdminToken,
   requireAdminAuth,
   requireMemberAuth,
   type AuthenticatedRequest,
@@ -46,6 +48,29 @@ function setMemberSessionCookie(req: Request, res: Response, token: string): voi
 function clearMemberSessionCookie(req: Request, res: Response): void {
   const https = isHttpsRequest(req);
   res.clearCookie(MEMBER_COOKIE_NAME, {
+    httpOnly: true,
+    secure: https,
+    sameSite: https ? 'none' : 'lax',
+    ...(https ? { partitioned: true } : {}),
+    path: '/',
+  });
+}
+
+function setAdminSessionCookie(req: Request, res: Response, token: string): void {
+  const https = isHttpsRequest(req);
+  res.cookie(ADMIN_COOKIE_NAME, token, {
+    httpOnly: true,
+    secure: https,
+    sameSite: https ? 'none' : 'lax',
+    ...(https ? { partitioned: true } : {}),
+    maxAge: env.security.tokenTtlSeconds * 1000,
+    path: '/',
+  });
+}
+
+function clearAdminSessionCookie(req: Request, res: Response): void {
+  const https = isHttpsRequest(req);
+  res.clearCookie(ADMIN_COOKIE_NAME, {
     httpOnly: true,
     secure: https,
     sameSite: https ? 'none' : 'lax',
@@ -151,29 +176,38 @@ v1Router.get('/system/rate-probe', probeLimiter, (_req, res) => {
   });
 });
 
-// Check whether initial admin setup is needed and verify current session if present
+// Check whether initial admin setup is needed and verify current session (Bearer or HttpOnly cookie)
 v1Router.get('/auth/status', async (req, res, next) => {
   try {
     res.setHeader('Cache-Control', 'no-store');
     const hasAdmin = await systemRepository.hasAnyAdmin();
-    const authHeader = req.header('authorization') || '';
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const { token } = extractAdminToken(req);
     const session = token ? verifySessionToken(token) : null;
-    const isAdminSession = Boolean(session && session.role === 'admin');
-    const mustChangeCredentials =
-      isAdminSession && session
-        ? await systemRepository.mustChangeInitialAdminCredentials(session.username)
-        : false;
+    const dbAdmin =
+      session && session.role === 'admin'
+        ? await systemRepository.findAdminById(session.sub)
+        : null;
+    const isAdminSession = Boolean(dbAdmin);
+    const mustChangeCredentials = dbAdmin
+      ? await systemRepository.mustChangeInitialAdminCredentials(dbAdmin.username)
+      : false;
+    const freshToken = dbAdmin
+      ? signSessionToken({ id: dbAdmin.id, username: dbAdmin.username })
+      : null;
+
+    if (freshToken) {
+      setAdminSessionCookie(req, res, freshToken);
+    }
 
     res.json({
       ok: true,
       data: {
         needsSetup: !hasAdmin,
         authenticated: isAdminSession,
-        admin:
-          isAdminSession && session
-            ? { id: session.sub, username: session.username, mustChangeCredentials }
-            : null,
+        token: freshToken,
+        admin: dbAdmin
+          ? { id: dbAdmin.id, username: dbAdmin.username, mustChangeCredentials }
+          : null,
       },
       error: null,
     });
@@ -232,6 +266,7 @@ v1Router.post('/auth/setup', authLimiter, async (req, res, next) => {
     await systemRepository.logAudit(admin.id, 'INITIAL_ADMIN_CREATED', `admin:${admin.username}`);
 
     const token = signSessionToken(admin);
+    setAdminSessionCookie(req, res, token);
     res.status(201).json({
       ok: true,
       data: {
@@ -293,6 +328,7 @@ v1Router.post('/auth/login', authLimiter, async (req, res, next) => {
 
     await systemRepository.logAudit(admin.id, 'ADMIN_LOGIN', `admin:${admin.username}`);
     const token = signSessionToken({ id: admin.id, username: admin.username });
+    setAdminSessionCookie(req, res, token);
     const mustChangeCredentials = await systemRepository.mustChangeInitialAdminCredentials(
       admin.username
     );
@@ -366,6 +402,7 @@ v1Router.put('/auth/credentials', requireAdminAuth, async (req: AuthenticatedReq
       `admin:${updated.username}`
     );
     const freshToken = signSessionToken(updated);
+    setAdminSessionCookie(req, res, freshToken);
 
     res.json({
       ok: true,
@@ -392,12 +429,23 @@ v1Router.put('/auth/credentials', requireAdminAuth, async (req: AuthenticatedReq
   }
 });
 
-v1Router.post('/auth/logout', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
+v1Router.post('/auth/logout', async (req: AuthenticatedRequest, res, next) => {
   try {
     res.setHeader('Cache-Control', 'no-store');
-    if (req.admin) {
-      await systemRepository.logAudit(req.admin.sub, 'ADMIN_LOGOUT', `admin:${req.admin.username}`);
+    if (!hasValidSameOriginCheck(req)) {
+      res.status(403).json({
+        ok: false,
+        data: null,
+        error: { code: 'CSRF_CHECK_FAILED', message: 'Asal permintaan tidak valid.' },
+      });
+      return;
     }
+    const { token } = extractAdminToken(req);
+    const session = token ? verifySessionToken(token) : null;
+    if (session && session.role === 'admin') {
+      await systemRepository.logAudit(session.sub, 'ADMIN_LOGOUT', `admin:${session.username}`);
+    }
+    clearAdminSessionCookie(req, res);
     res.json({
       ok: true,
       data: { loggedOut: true },

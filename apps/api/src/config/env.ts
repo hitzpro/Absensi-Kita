@@ -52,8 +52,51 @@ function resolveDbSsl(): boolean {
   return false;
 }
 
-const ephemeralJwtSecret = crypto.randomBytes(32).toString('hex');
-const ephemeralPinPepper = crypto.randomBytes(32).toString('hex');
+function resolveAppTimezone(): string {
+  const isValidIanaTz = (tz: string): boolean => {
+    if (!tz || tz.startsWith(':')) return false;
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: tz });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const explicitAppTz = (process.env.APP_TIMEZONE || '').trim();
+  if (explicitAppTz && isValidIanaTz(explicitAppTz)) {
+    return explicitAppTz;
+  }
+
+  // Vercel / AWS Lambda sets process.env.TZ = ':UTC' (invalid for Intl.DateTimeFormat)
+  // and blocks overriding TZ. Ignore ':UTC' / 'UTC' system defaults and use Asia/Jakarta.
+  const systemTz = (process.env.TZ || '').trim();
+  if (
+    !isVercel &&
+    systemTz &&
+    systemTz !== 'UTC' &&
+    systemTz !== 'Etc/UTC' &&
+    isValidIanaTz(systemTz)
+  ) {
+    return systemTz;
+  }
+
+  return 'Asia/Jakarta';
+}
+
+const serverSecretSeed = supabaseServiceRoleKey || databaseUrl;
+const fallbackJwtSecret = serverSecretSeed
+  ? crypto
+      .createHmac('sha256', 'open-attendance-jwt-secret-v1')
+      .update(serverSecretSeed)
+      .digest('hex')
+  : crypto.randomBytes(32).toString('hex');
+const fallbackPinPepper = serverSecretSeed
+  ? crypto
+      .createHmac('sha256', 'open-attendance-pin-pepper-v1')
+      .update(serverSecretSeed)
+      .digest('hex')
+  : crypto.randomBytes(32).toString('hex');
 
 export const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
@@ -61,7 +104,7 @@ export const env = {
   isVercel,
   port: Number(process.env.API_PORT || process.env.PORT || 3000),
   trustProxy: process.env.TRUST_PROXY ? Number(process.env.TRUST_PROXY) || 1 : 1,
-  tz: process.env.TZ || 'Asia/Jakarta',
+  tz: resolveAppTimezone(),
   allowedOrigins: (process.env.ALLOWED_ORIGINS || '')
     .split(',')
     .map((o) => o.trim())
@@ -83,9 +126,9 @@ export const env = {
     sqlitePath: process.env.SQLITE_PATH || '.data/attendance.sqlite',
   },
   security: {
-    jwtSecret: process.env.JWT_SECRET || ephemeralJwtSecret,
-    pinPepper: process.env.PIN_PEPPER || ephemeralPinPepper,
-    hasConfiguredPepper: Boolean(process.env.PIN_PEPPER),
+    jwtSecret: (process.env.JWT_SECRET || '').trim() || fallbackJwtSecret,
+    pinPepper: (process.env.PIN_PEPPER || '').trim() || fallbackPinPepper,
+    hasConfiguredPepper: Boolean((process.env.PIN_PEPPER || '').trim() || serverSecretSeed),
     seedAdminUser: (process.env.SEED_ADMIN_USER || '').trim(),
     seedAdminPassword: process.env.SEED_ADMIN_PASSWORD || '',
     tokenTtlSeconds: Number(process.env.SESSION_TTL_SECONDS || 28800), // 8 hours

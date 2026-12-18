@@ -89,9 +89,11 @@ function getServerClockInfo(now = new Date()): {
   }).formatToParts(now);
   const get = (t: string) => parts.find((p) => p.type === t)?.value || '00';
   const isoDate = `${get('year')}-${get('month')}-${get('day')}`;
-  const hh = get('hour');
-  const mm = get('minute');
-  const nowMinutes = Number(hh) * 60 + Number(mm);
+  const hourNum = Number(get('hour')) % 24;
+  const minNum = Number(get('minute'));
+  const hh = String(hourNum).padStart(2, '0');
+  const mm = String(minNum).padStart(2, '0');
+  const nowMinutes = hourNum * 60 + minNum;
 
   // Keep Shift 3 (11:30–13:30) active as the current slot even on Friday so the UI displays "Jam Kos / Istirahat" instead of jumping to Shift 4
   let currentShiftNumber = 1;

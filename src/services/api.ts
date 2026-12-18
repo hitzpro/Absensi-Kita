@@ -156,7 +156,9 @@ export async function apiDownload(
   fallbackFilename: string,
   authScope: 'admin' | 'user' = 'admin'
 ): Promise<string> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = {
+    'X-Requested-With': 'OpenAttendance',
+  };
   const token = resolveBearerToken(authScope);
   if (token) {
     headers.Authorization = `Bearer ${token}`;
@@ -167,6 +169,7 @@ export async function apiDownload(
     response = await fetchWithTimeout(`/api/v1${path}`, {
       method: 'GET',
       headers,
+      credentials: 'same-origin',
     });
   } catch (err) {
     const isAbort = err instanceof DOMException && err.name === 'AbortError';

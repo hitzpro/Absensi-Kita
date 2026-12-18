@@ -278,9 +278,12 @@ function AppShell() {
       new URLSearchParams(window.location.search).get('action') === 'scan';
 
     Promise.allSettled([
-      apiRequest<{ needsSetup: boolean; authenticated: boolean; admin: AdminUser | null }>(
-        '/auth/status'
-      ),
+      apiRequest<{
+        needsSetup: boolean;
+        authenticated: boolean;
+        token?: string | null;
+        admin: AdminUser | null;
+      }>('/auth/status'),
       apiRequest<{ config: Partial<UserPortalConfig> | null }>('/user-portal'),
       apiRequest<{ config: Partial<ScheduleSopConfig> | null }>('/schedule-sop'),
       apiRequest<{ authenticated: boolean; token: string | null }>(
@@ -295,6 +298,9 @@ function AppShell() {
         if (authResult.status === 'fulfilled') {
           setNeedsSetup(authResult.value.data.needsSetup);
           hasAdmin = authResult.value.data.authenticated;
+          if (hasAdmin && authResult.value.data.token) {
+            setSessionToken(authResult.value.data.token);
+          }
           setAdminUser(hasAdmin ? authResult.value.data.admin : null);
         }
         if (portalResult.status === 'fulfilled') {
