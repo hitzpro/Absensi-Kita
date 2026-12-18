@@ -2903,12 +2903,17 @@ interface KioskAttendResponse {
 export function KioskWireframe({
   scheduleConfig,
   initialSimulateClosed = false,
+  aslabMode = false,
 }: {
   scheduleConfig?: ScheduleSopConfig;
   initialSimulateClosed?: boolean;
+  aslabMode?: boolean;
 }) {
   const { pushToast } = useToast();
-  const [kioskMode, setKioskMode] = useState<'pin' | 'rfid' | 'qr'>('rfid');
+  const [kioskMode, setKioskMode] = useState<'pin' | 'rfid' | 'qr'>(() =>
+    aslabMode ? 'qr' : 'rfid'
+  );
+  const effectiveKioskMode: 'pin' | 'rfid' | 'qr' = aslabMode ? 'qr' : kioskMode;
   const [pin, setPin] = useState('');
   const [rfidUid, setRfidUid] = useState('');
   const [rfidFailCount, setRfidFailCount] = useState(0);
@@ -3029,7 +3034,7 @@ export function KioskWireframe({
   }, []);
 
   useEffect(() => {
-    if ((kioskMode !== 'qr' && !isFullscreen) || isClosed) return undefined;
+    if ((effectiveKioskMode !== 'qr' && !isFullscreen) || isClosed) return undefined;
     void fetchQrToken();
     const tick = window.setInterval(() => {
       setQrSecondsLeft((prev) => {
@@ -3041,7 +3046,7 @@ export function KioskWireframe({
       });
     }, 1000);
     return () => window.clearInterval(tick);
-  }, [fetchQrToken, isClosed, isFullscreen, kioskMode]);
+  }, [effectiveKioskMode, fetchQrToken, isClosed, isFullscreen]);
 
   const handlePinSubmit = async (submittedPin: string) => {
     if (submitting || isClosed) return;
@@ -3203,7 +3208,7 @@ export function KioskWireframe({
         <div className="my-auto py-6 flex flex-col items-center justify-center gap-6">
           <LiveClock />
 
-        {!isClosed && !isFullscreen && (
+        {!isClosed && !isFullscreen && !aslabMode && (
           <div
             role="tablist"
             aria-label="Metode Absensi Kiosk"
@@ -3281,7 +3286,7 @@ export function KioskWireframe({
               />
             </div>
           </Card>
-        ) : kioskMode === 'rfid' ? (
+        ) : effectiveKioskMode === 'rfid' ? (
           <div className="w-full max-w-md space-y-4">
             <Card className="w-full text-center" layoutPreset="centered">
               <form onSubmit={(e) => void handleRfidSubmit(e)} className="space-y-4">
@@ -3355,7 +3360,7 @@ export function KioskWireframe({
               </div>
             )}
           </div>
-        ) : kioskMode === 'qr' || isFullscreen ? (
+        ) : effectiveKioskMode === 'qr' || isFullscreen ? (
           <Card className={`w-full text-center ${isFullscreen ? 'max-w-md' : 'max-w-sm'}`} layoutPreset="centered">
             <div className="flex flex-col items-center gap-3 py-2">
               <div className="flex items-center justify-between w-full text-xs text-[var(--color-text-muted)]">

@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   CalendarClock,
   CalendarRange,
   ChevronDown,
+  ClipboardCheck,
+  Eye,
+  EyeOff,
   FileBarChart2,
   FileCheck2,
   LayoutDashboard,
@@ -10,14 +13,19 @@ import {
   Menu,
   Monitor,
   Palette,
+  Save,
   Settings,
   UserCheck,
   Users,
   X,
 } from 'lucide-react';
+import { Button } from './components/ui/Button';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { Input } from './components/ui/Input';
 import { LiveClock } from './components/ui/LiveClock';
+import { Modal } from './components/ui/Modal';
 import { ToastProvider, useToast } from './components/ui/Toast';
+import { readLocalAslabMode, writeLocalAslabMode } from './config/aslabConfig';
 import {
   DEFAULT_SCHEDULE_SOP_CONFIG,
   mergeScheduleSopConfig,
@@ -36,6 +44,7 @@ import {
   ReportsWireframe,
   SettingsWireframe,
 } from './pages/AdminWireframes';
+import { AslabAssignPage } from './pages/AslabAssignPage';
 import { ErrorPage } from './pages/ErrorPages';
 import { FullScreenThemeEditor } from './pages/FullScreenThemeEditor';
 import { LoginPage, type AdminUser } from './pages/LoginPage';
@@ -44,13 +53,14 @@ import { ScheduleSopPage } from './pages/ScheduleSopPage';
 import { ThemeEditorPage } from './pages/ThemeEditorPage';
 import { UserPortalConfigPage } from './pages/UserPortalConfigPage';
 import { UserPortalWireframe } from './pages/UserPortalWireframe';
-import { apiRequest, setSessionToken, setUserSessionToken } from './services/api';
+import { apiRequest, ApiError, setSessionToken, setUserSessionToken } from './services/api';
 import { ThemeProvider, useTheme } from './theme/ThemeContext';
 import type { AdminPageId, SidebarItemConfig } from './theme/themeConfig';
 import { getOrCreateDeviceId } from './utils/deviceId';
 
 const NAV_ICONS: Record<AdminPageId, typeof LayoutDashboard> = {
   dashboard: LayoutDashboard,
+  assign: ClipboardCheck,
   members: Users,
   logs: CalendarClock,
   reports: FileBarChart2,
@@ -62,13 +72,24 @@ const NAV_ICONS: Record<AdminPageId, typeof LayoutDashboard> = {
   settings: Settings,
 };
 
-const MENU_GROUPS: Array<{ title: string; ids: AdminPageId[] }> = [
+const STANDARD_MENU_GROUPS: Array<{ title: string; ids: AdminPageId[] }> = [
   { title: 'Absensi Utama', ids: ['dashboard', 'members', 'logs', 'reports', 'requests'] },
   { title: 'Tampilan & Kiosk', ids: ['theme', 'user_portal', 'kiosk'] },
   { title: 'Sistem', ids: ['schedule_sop', 'settings'] },
 ];
 
+const ASLAB_MENU_GROUPS: Array<{ title: string; ids: AdminPageId[] }> = [
+  { title: 'Menu Aslab', ids: ['dashboard', 'kiosk', 'assign'] },
+];
+
+const ASLAB_SIDEBAR_ITEMS: SidebarItemConfig[] = [
+  { id: 'dashboard', label: 'Dashboard', visible: true },
+  { id: 'kiosk', label: 'Layar Kiosk', visible: true },
+  { id: 'assign', label: 'Assign', visible: true },
+];
+
 function CapsuleDock({
+  menuGroups,
   itemById,
   activePage,
   pendingRequestsCount,
@@ -76,6 +97,7 @@ function CapsuleDock({
   onLogout,
   compact = false,
 }: {
+  menuGroups: Array<{ title: string; ids: AdminPageId[] }>;
   itemById: Map<AdminPageId, SidebarItemConfig>;
   activePage: AdminPageId;
   pendingRequestsCount: number;
@@ -91,7 +113,7 @@ function CapsuleDock({
       aria-label="Navigasi Kapsul"
       className="inline-flex items-center gap-0.5 p-1 rounded-full bg-[var(--color-bg)] border border-[var(--color-border-strong)] shadow-sm max-w-full overflow-x-auto"
     >
-      {MENU_GROUPS.map((group, groupIdx) => {
+      {menuGroups.map((group, groupIdx) => {
         const groupItems = group.ids
           .map((id) => itemById.get(id))
           .filter((x): x is SidebarItemConfig => Boolean(x));
@@ -169,15 +191,75 @@ function AppShell() {
   );
   const [scheduleSopSaving, setScheduleSopSaving] = useState(false);
 
+  const [aslabMode, setAslabMode] = useState<boolean>(() => readLocalAslabMode());
   const [activePage, setActivePage] = useState<AdminPageId>('dashboard');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() =>
-    Object.fromEntries(MENU_GROUPS.map((g) => [g.title, true]))
+    Object.fromEntries([...STANDARD_MENU_GROUPS, ...ASLAB_MENU_GROUPS].map((g) => [g.title, true]))
   );
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
   const [pendingScanShortcut, setPendingScanShortcut] = useState<boolean>(
     () => new URLSearchParams(window.location.search).get('action') === 'scan'
   );
+
+  // Forced credential change modal state for default initial admin
+  const [credNewUsername, setCredNewUsername] = useState('');
+  const [credNewPassword, setCredNewPassword] = useState('');
+  const [showCredPassword, setShowCredPassword] = useState(false);
+  const [savingCreds, setSavingCreds] = useState(false);
+  const [credError, setCredError] = useState<string | null>(null);
+
+  const handleUpdateInitialAdminCredentials = async (e: FormEvent) => {
+    e.preventDefault();
+    setCredError(null);
+    const cleanUser = credNewUsername.trim();
+    if (!/^[a-zA-Z0-9_.-]{3,32}$/.test(cleanUser)) {
+      setCredError('Username harus 3-32 karakter (huruf, angka, titik, atau underscore).');
+      return;
+    }
+    if (credNewPassword.length < 8) {
+      setCredError('Password baru minimal 8 karakter.');
+      return;
+    }
+    setSavingCreds(true);
+    try {
+      const res = await apiRequest<{ token: string; admin: AdminUser }>('/auth/credentials', {
+        method: 'PUT',
+        body: { username: cleanUser, password: credNewPassword },
+      });
+      setSessionToken(res.data.token);
+      setAdminUser(res.data.admin);
+      setCredNewUsername('');
+      setCredNewPassword('');
+      setShowCredPassword(false);
+      pushToast({
+        type: 'success',
+        title: 'Akun admin diperbarui',
+        message: `Sekarang Anda masuk sebagai ${res.data.admin.username}.`,
+      });
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Gagal memperbarui kredensial admin.';
+      setCredError(msg);
+      pushToast({ type: 'error', title: 'Gagal memperbarui akun', message: msg });
+    } finally {
+      setSavingCreds(false);
+    }
+  };
+
+  const handleAslabModeChange = useCallback((enabled: boolean) => {
+    setAslabMode(enabled);
+    writeLocalAslabMode(enabled);
+    if (enabled) {
+      setActivePage((prev) =>
+        prev === 'dashboard' || prev === 'kiosk' || prev === 'assign' ? prev : 'dashboard'
+      );
+    }
+    void apiRequest('/aslab/mode', {
+      method: 'PUT',
+      authScope: 'none',
+      body: { enabled },
+    }).catch(() => {});
+  }, []);
 
   const refreshPendingRequestsCount = useCallback(async () => {
     try {
@@ -205,8 +287,9 @@ function AppShell() {
         `/user/session?deviceId=${encodeURIComponent(currentDeviceId)}`,
         { authScope: 'none' }
       ),
+      apiRequest<{ enabled: boolean }>('/aslab/mode', { authScope: 'none' }),
     ])
-      .then(([authResult, portalResult, scheduleResult, userSessionResult]) => {
+      .then(([authResult, portalResult, scheduleResult, userSessionResult, aslabResult]) => {
         if (!active) return;
         let hasAdmin = false;
         if (authResult.status === 'fulfilled') {
@@ -219,6 +302,10 @@ function AppShell() {
         }
         if (scheduleResult.status === 'fulfilled') {
           setScheduleSopConfig(mergeScheduleSopConfig(scheduleResult.value.data.config));
+        }
+        if (aslabResult.status === 'fulfilled') {
+          setAslabMode(aslabResult.value.data.enabled);
+          writeLocalAslabMode(aslabResult.value.data.enabled);
         }
         if (
           userSessionResult.status === 'fulfilled' &&
@@ -323,6 +410,7 @@ function AppShell() {
       <UserPortalWireframe
         config={userPortalConfig}
         scheduleConfig={scheduleSopConfig}
+        aslabMode={aslabMode}
         isAdminPreview={userPortalView === 'admin-preview'}
         initialOpenScanner={userPortalView === 'user-session' && pendingScanShortcut}
         onScannerOpened={() => {
@@ -350,6 +438,8 @@ function AppShell() {
       <LoginPage
         needsSetup={needsSetup}
         portalProfileType={userPortalConfig.profileType}
+        aslabMode={aslabMode}
+        onAslabModeChange={handleAslabModeChange}
         initialMode={isPortalRoute ? 'user' : 'admin'}
         onModeSwitch={(mode) => {
           const targetPath = mode === 'user' ? '/portal' : '/';
@@ -361,6 +451,9 @@ function AppShell() {
         onSuccess={(admin) => {
           setNeedsSetup(false);
           setAdminUser(admin);
+          if (aslabMode) {
+            setActivePage('dashboard');
+          }
           if (window.location.pathname !== '/') {
             window.history.pushState({}, '', '/');
             setPathname('/');
@@ -377,19 +470,26 @@ function AppShell() {
     );
   }
 
-  if (editorSession) {
+  if (editorSession && !aslabMode) {
     return <FullScreenThemeEditor />;
   }
 
-  const visibleItems = draftTheme.sidebarItems.filter(
-    (item) => item.visible || item.id === 'theme'
-  );
+  const activeMenuGroups = aslabMode ? ASLAB_MENU_GROUPS : STANDARD_MENU_GROUPS;
+  const visibleItems = aslabMode
+    ? ASLAB_SIDEBAR_ITEMS
+    : draftTheme.sidebarItems.filter((item) => item.visible || item.id === 'theme');
   const itemById = new Map(visibleItems.map((item) => [item.id, item]));
+  const safeActivePage: AdminPageId = aslabMode
+    ? activePage === 'dashboard' || activePage === 'kiosk' || activePage === 'assign'
+      ? activePage
+      : 'dashboard'
+    : activePage;
 
-  const isSidebarMode = draftTheme.navMode === 'sidebar';
-  const isCapsuleTop = draftTheme.navMode === 'capsule' && draftTheme.capsulePosition === 'top';
+  const isSidebarMode = aslabMode ? true : draftTheme.navMode === 'sidebar';
+  const isCapsuleTop =
+    !aslabMode && draftTheme.navMode === 'capsule' && draftTheme.capsulePosition === 'top';
   const isCapsuleBottom =
-    draftTheme.navMode === 'capsule' && draftTheme.capsulePosition === 'bottom';
+    !aslabMode && draftTheme.navMode === 'capsule' && draftTheme.capsulePosition === 'bottom';
 
   const selectPage = (page: AdminPageId) => {
     setActivePage(page);
@@ -403,7 +503,7 @@ function AppShell() {
         <aside className="hidden md:flex md:fixed md:inset-y-0 md:left-0 md:w-64 z-30 flex-col justify-between bg-[var(--color-bg)] border-r border-[var(--color-border)] p-4 overflow-y-auto">
           <div className="space-y-4">
             <nav className="space-y-3" aria-label="Navigasi Panel Admin">
-              {MENU_GROUPS.map((group, groupIdx) => {
+              {activeMenuGroups.map((group, groupIdx) => {
                 const groupItems = group.ids
                   .map((id) => itemById.get(id))
                   .filter((x): x is SidebarItemConfig => Boolean(x));
@@ -440,7 +540,7 @@ function AppShell() {
                       <div className="space-y-1">
                         {groupItems.map((item) => {
                           const Icon = NAV_ICONS[item.id] || LayoutDashboard;
-                          const active = activePage === item.id;
+                          const active = safeActivePage === item.id;
                           const showDot = item.id === 'requests' && pendingRequestsCount > 0;
                           return (
                             <button
@@ -519,7 +619,7 @@ function AppShell() {
               </div>
 
               <nav className="space-y-3" aria-label="Navigasi Panel Admin Mobile">
-                {MENU_GROUPS.map((group, groupIdx) => {
+                {activeMenuGroups.map((group, groupIdx) => {
                   const groupItems = group.ids
                     .map((id) => itemById.get(id))
                     .filter((x): x is SidebarItemConfig => Boolean(x));
@@ -556,7 +656,7 @@ function AppShell() {
                         <div className="space-y-1">
                           {groupItems.map((item) => {
                             const Icon = NAV_ICONS[item.id] || LayoutDashboard;
-                            const active = activePage === item.id;
+                            const active = safeActivePage === item.id;
                             const showDot = item.id === 'requests' && pendingRequestsCount > 0;
                             return (
                               <button
@@ -614,8 +714,9 @@ function AppShell() {
       {isCapsuleBottom && (
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 px-4 max-w-full">
           <CapsuleDock
+            menuGroups={activeMenuGroups}
             itemById={itemById}
-            activePage={activePage}
+            activePage={safeActivePage}
             pendingRequestsCount={pendingRequestsCount}
             onSelect={selectPage}
             onLogout={() => void executeLogout()}
@@ -651,8 +752,9 @@ function AppShell() {
               <div className="hidden sm:flex items-center justify-center min-w-0">
                 <CapsuleDock
                   compact
+                  menuGroups={activeMenuGroups}
                   itemById={itemById}
-                  activePage={activePage}
+                  activePage={safeActivePage}
                   pendingRequestsCount={pendingRequestsCount}
                   onSelect={selectPage}
                   onLogout={() => void executeLogout()}
@@ -679,8 +781,9 @@ function AppShell() {
             <div className="flex sm:hidden justify-center px-3 pb-2.5">
               <CapsuleDock
                 compact
+                menuGroups={activeMenuGroups}
                 itemById={itemById}
-                activePage={activePage}
+                activePage={safeActivePage}
                 pendingRequestsCount={pendingRequestsCount}
                 onSelect={selectPage}
                 onLogout={() => void executeLogout()}
@@ -694,39 +797,104 @@ function AppShell() {
             isCapsuleBottom ? 'pb-24' : ''
           }`}
         >
-          {activePage === 'dashboard' ? (
+          {safeActivePage === 'dashboard' ? (
             <DashboardWireframe />
-          ) : activePage === 'members' ? (
+          ) : safeActivePage === 'assign' ? (
+            <AslabAssignPage />
+          ) : safeActivePage === 'members' ? (
             <MembersWireframe portalProfileType={userPortalConfig.profileType} />
-          ) : activePage === 'logs' ? (
+          ) : safeActivePage === 'logs' ? (
             <LogsWireframe />
-          ) : activePage === 'reports' ? (
+          ) : safeActivePage === 'reports' ? (
             <ReportsWireframe />
-          ) : activePage === 'requests' ? (
+          ) : safeActivePage === 'requests' ? (
             <AdminRequestsPage onPendingCountChange={setPendingRequestsCount} />
-          ) : activePage === 'theme' ? (
+          ) : safeActivePage === 'theme' ? (
             <ThemeEditorPage />
-          ) : activePage === 'user_portal' ? (
+          ) : safeActivePage === 'user_portal' ? (
             <UserPortalConfigPage
               config={userPortalConfig}
               saving={userPortalSaving}
               onChange={setUserPortalConfig}
               onSave={saveUserPortalConfig}
             />
-          ) : activePage === 'schedule_sop' ? (
+          ) : safeActivePage === 'schedule_sop' ? (
             <ScheduleSopPage
               config={scheduleSopConfig}
               saving={scheduleSopSaving}
               onChange={setScheduleSopConfig}
               onSave={saveScheduleSopConfig}
             />
-          ) : activePage === 'settings' ? (
+          ) : safeActivePage === 'settings' ? (
             <SettingsWireframe />
           ) : (
-            <KioskWireframe scheduleConfig={scheduleSopConfig} />
+            <KioskWireframe scheduleConfig={scheduleSopConfig} aslabMode={aslabMode} />
           )}
         </main>
       </div>
+
+      {/* Mandatory initial admin credential update modal */}
+      <Modal
+        open={Boolean(adminUser?.mustChangeCredentials)}
+        variant="warning"
+        mode="dialog"
+        onClose={() => {
+          // Non-dismissible until default admin changes username & password
+        }}
+        title="Perbarui Akun Admin Awal"
+        description="Demi keamanan, ganti username dan password akun admin bawaan terlebih dahulu."
+        footer={
+          <Button
+            size="sm"
+            type="submit"
+            form="initial-admin-credentials-form"
+            loading={savingCreds}
+          >
+            <Save className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            Simpan &amp; Lanjutkan
+          </Button>
+        }
+      >
+        <form
+          id="initial-admin-credentials-form"
+          onSubmit={(e) => void handleUpdateInitialAdminCredentials(e)}
+          className="space-y-3.5 text-left"
+        >
+          <Input
+            label="Username Baru"
+            value={credNewUsername}
+            onChange={(e) => setCredNewUsername(e.target.value)}
+            placeholder="Contoh: koordinator_lab"
+            autoComplete="username"
+            autoFocus
+            required
+          />
+          <Input
+            label="Password Baru"
+            type={showCredPassword ? 'text' : 'password'}
+            value={credNewPassword}
+            onChange={(e) => setCredNewPassword(e.target.value)}
+            placeholder="Minimal 8 karakter"
+            autoComplete="new-password"
+            error={credError || undefined}
+            required
+            rightSlot={
+              <button
+                type="button"
+                onClick={() => setShowCredPassword((v) => !v)}
+                aria-label={showCredPassword ? 'Sembunyikan password' : 'Lihat password'}
+                className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-text-subtle)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
+              >
+                {showCredPassword ? (
+                  <EyeOff className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <Eye className="w-4 h-4" aria-hidden="true" />
+                )}
+              </button>
+            }
+          />
+        </form>
+      </Modal>
     </div>
   );
 }

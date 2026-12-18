@@ -350,6 +350,7 @@ function UserCapsuleDock({
 export interface UserPortalWireframeProps {
   config: UserPortalConfig;
   scheduleConfig?: ScheduleSopConfig;
+  aslabMode?: boolean;
   isAdminPreview?: boolean;
   initialOpenScanner?: boolean;
   onScannerOpened?: () => void;
@@ -359,6 +360,7 @@ export interface UserPortalWireframeProps {
 export function UserPortalWireframe({
   config,
   scheduleConfig,
+  aslabMode = false,
   isAdminPreview = false,
   initialOpenScanner = false,
   onScannerOpened,
@@ -474,13 +476,40 @@ export function UserPortalWireframe({
     void loadSnapshot(monthFilter);
   }, [loadSnapshot, monthFilter]);
 
+  // Automatically reload snapshot when the calendar day rolls over so user can check in again on the next day
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const localToday = getLocalTodayIso();
+      if (snapshot?.today.isoDate && localToday !== snapshot.today.isoDate) {
+        const nextMonth = localToday.slice(0, 7);
+        if (nextMonth !== monthFilter) {
+          setMonthFilter(nextMonth);
+        } else {
+          void loadSnapshot(monthFilter, true);
+        }
+      }
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [loadSnapshot, monthFilter, snapshot?.today.isoDate]);
+
+  const aslabAlreadyAttendedToday =
+    aslabMode && Boolean(snapshot?.today && snapshot.today.state !== 'not_checked_in');
+
   const openQrScanner = useCallback(() => {
+    if (aslabAlreadyAttendedToday) {
+      pushToast({
+        type: 'info',
+        title: 'Sudah absen hari ini',
+        message: 'Anda baru dapat melakukan absen kembali setelah berganti hari.',
+      });
+      return;
+    }
     setQrPhase('scanning');
     setQrErrorMsg(null);
     setQrAttendResult(null);
     setManualQrToken('');
     setScannerOpen(true);
-  }, []);
+  }, [aslabAlreadyAttendedToday, pushToast]);
 
   useEffect(() => {
     if (initialOpenScanner && !isAdminPreview) {
@@ -963,6 +992,125 @@ export function UserPortalWireframe({
 
   return (
     <div className="min-h-screen bg-[var(--color-surface)] text-[var(--color-text)]">
+      {aslabMode ? (
+        <div className="min-h-screen flex flex-col">
+          <header className="sticky top-0 z-30 bg-[var(--color-bg)] border-b border-[var(--color-border)]">
+            <div className="max-w-3xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+              <LiveClock compact />
+              <div className="flex items-center gap-2 shrink-0">
+                <PWAInstallButton iconOnlyTutorial />
+                <button
+                  type="button"
+                  onClick={() => setShowLockInfo(true)}
+                  aria-label="Info kunci perangkat"
+                  title="Akun terkunci di perangkat ini"
+                  className="inline-flex items-center justify-center w-9 h-9 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:border-[var(--color-border-strong)] transition-colors cursor-pointer"
+                >
+                  <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onExit}
+                  aria-label={exitLabel}
+                  title={exitLabel}
+                  className="inline-flex items-center justify-center w-9 h-9 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:border-[var(--color-danger)] transition-colors cursor-pointer"
+                >
+                  <ExitIcon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <main className="flex-1 flex items-center justify-center px-4 py-8">
+            <Card className="w-full max-w-md text-center" layoutPreset="centered">
+              <div className="flex flex-col items-center gap-5 py-4">
+                <div className="w-14 h-14 rounded-2xl bg-[var(--color-surface-muted)] border border-[var(--color-border)] flex items-center justify-center text-[var(--color-accent)]">
+                  <QrCode className="w-7 h-7" aria-hidden="true" />
+                </div>
+
+                <div className="space-y-1">
+                  <h1 className="text-lg font-bold text-[var(--color-text)]">{displayName}</h1>
+                  <p className="text-xs font-mono text-[var(--color-text-subtle)]">
+                    ID #{displayCode} · {displayUsername}
+                  </p>
+                </div>
+
+                <div className="w-full p-3.5 rounded-[var(--radius-md)] bg-[var(--color-surface)] border border-[var(--color-border)] space-y-1.5">
+                  {snapshot?.today && snapshot.today.state !== 'not_checked_in' ? (
+                    <>
+                      <div className="flex items-center justify-center gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-[var(--color-success)]" aria-hidden="true" />
+                        <span className="text-sm font-semibold text-[var(--color-text)]">
+                          Sudah Absen Hari Ini
+                        </span>
+                      </div>
+                      <p className="text-xs font-mono tabular-nums text-[var(--color-text-muted)]">
+                        Masuk: {snapshot.today.checkInTime}
+                        {snapshot.today.checkOutTime !== '—'
+                          ? ` · Pulang: ${snapshot.today.checkOutTime}`
+                          : ''}
+                      </p>
+                      {snapshot.today.attendanceStatus && (
+                        <div className="pt-1">
+                          <Badge
+                            variant={
+                              snapshot.today.attendanceStatus === 'on_time' ? 'success' : 'warning'
+                            }
+                            label={
+                              snapshot.today.attendanceStatus === 'on_time'
+                                ? 'Tepat waktu'
+                                : 'Terlambat'
+                            }
+                          />
+                        </div>
+                      )}
+                      <p className="text-[11px] text-[var(--color-text-subtle)] pt-1">
+                        Anda baru bisa absen kembali setelah berganti hari.
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-sm font-medium text-[var(--color-text-muted)]">
+                      Hari ini belum absen. Silakan scan QR di layar Kiosk.
+                    </p>
+                  )}
+                </div>
+
+                <div className="w-full flex items-center gap-2">
+                  <Button
+                    size="lg"
+                    className="flex-1"
+                    disabled={aslabAlreadyAttendedToday}
+                    onClick={openQrScanner}
+                  >
+                    {aslabAlreadyAttendedToday ? (
+                      <>
+                        <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        Sudah Absen Hari Ini
+                      </>
+                    ) : (
+                      <>
+                        <ScanLine className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        Scan QR Absensi
+                      </>
+                    )}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="lg"
+                    loading={loading}
+                    onClick={() => void loadSnapshot(monthFilter)}
+                    aria-label="Segarkan status absensi"
+                    title="Segarkan status absensi"
+                  >
+                    <RefreshCw className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  </Button>
+                </div>
+              </div>
+            </Card>
+          </main>
+        </div>
+      ) : (
+        <>
       {/* FIXED LEFT SIDEBAR (when Admin theme navMode === 'sidebar') */}
       {isSidebarMode && (
         <aside className="hidden md:flex md:fixed md:inset-y-0 md:left-0 md:w-64 z-30 flex-col justify-between bg-[var(--color-bg)] border-r border-[var(--color-border)] p-4 overflow-y-auto">
@@ -2097,6 +2245,8 @@ export function UserPortalWireframe({
           )}
         </main>
       </div>
+        </>
+      )}
 
       {/* Camera QR Attendance Scanner Modal */}
       <Modal

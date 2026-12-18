@@ -19,18 +19,20 @@ import { getDeviceLabel, getOrCreateDeviceId } from '../utils/deviceId';
 export interface AdminUser {
   id: number;
   username: string;
+  mustChangeCredentials?: boolean;
 }
 
 export interface LoginPageProps {
   needsSetup: boolean;
   portalProfileType: UserProfileType;
+  aslabMode: boolean;
+  onAslabModeChange: (enabled: boolean) => void;
   initialMode?: 'admin' | 'user';
   onModeSwitch?: (mode: 'admin' | 'user') => void;
   onSuccess: (admin: AdminUser) => void;
   onUserWireframeLogin: () => void;
 }
 
-const STORAGE_DEV_MODE = 'oa_dev_mode';
 const STORAGE_REMEMBER_ADMIN = 'oa_remember_admin_username';
 const STORAGE_REMEMBER_USER = 'oa_remember_user_identifier';
 
@@ -59,6 +61,8 @@ function writeStorage(key: string, value: string | null): void {
 export function LoginPage({
   needsSetup,
   portalProfileType,
+  aslabMode,
+  onAslabModeChange,
   initialMode = 'admin',
   onModeSwitch,
   onSuccess,
@@ -68,19 +72,11 @@ export function LoginPage({
   const { pushToast } = useToast();
 
   const [showSplash, setShowSplash] = useState<boolean>(() => !hasPlayedSplash);
-  const [devMode, setDevMode] = useState<boolean>(() => {
-    const saved = readStorage(STORAGE_DEV_MODE);
-    return saved === null ? true : saved === 'true';
-  });
-
   const [loginMode, setLoginMode] = useState<'admin' | 'user'>(initialMode);
 
   const [username, setUsername] = useState<string>(() => {
     const remembered = readStorage(STORAGE_REMEMBER_ADMIN);
-    if (remembered) return remembered;
-    const savedDev = readStorage(STORAGE_DEV_MODE);
-    const isDev = savedDev === null ? true : savedDev === 'true';
-    return isDev ? 'admin' : '';
+    return remembered || '';
   });
   const [password, setPassword] = useState('');
   const [showAdminPassword, setShowAdminPassword] = useState(false);
@@ -116,17 +112,10 @@ export function LoginPage({
     setShowSplash(false);
   };
 
-  const toggleDevMode = () => {
-    const next = !devMode;
-    setDevMode(next);
+  const toggleAslabMode = () => {
+    const next = !aslabMode;
     setFormError(null);
-    writeStorage(STORAGE_DEV_MODE, String(next));
-
-    if (next) {
-      if (!username.trim()) setUsername('admin');
-    } else {
-      if (!rememberAdmin && username.trim() === 'admin') setUsername('');
-    }
+    onAslabModeChange(next);
   };
 
   const switchMode = (mode: 'admin' | 'user') => {
@@ -135,7 +124,7 @@ export function LoginPage({
     onModeSwitch?.(mode);
   };
 
-  const isSetupFlow = devMode && needsSetup;
+  const isSetupFlow = needsSetup;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -221,7 +210,7 @@ export function LoginPage({
     }
   };
 
-  const profileLabel = PORTAL_PROFILE_LABELS[portalProfileType];
+  const profileLabel = aslabMode ? 'Asisten Lab' : PORTAL_PROFILE_LABELS[portalProfileType];
 
   const cardTitle =
     loginMode === 'user'
@@ -232,10 +221,12 @@ export function LoginPage({
 
   const cardDescription =
     loginMode === 'user'
-      ? 'Masuk menggunakan ID Anggota atau username serta PIN / password Anda.'
+      ? aslabMode
+        ? 'Masuk menggunakan nama atau username dan password yang didaftarkan admin.'
+        : 'Masuk menggunakan ID Anggota atau username yang terdaftar.'
       : isSetupFlow
         ? 'Atur username dan password awal (min. 8 karakter).'
-        : 'Masuk menggunakan akun administrator Anda.';
+        : 'Masuk menggunakan akun administrator (default: admin / admin1234).';
 
   const splashTitle = orgName || draftTheme.orgTitle || 'Open Attendance';
 
@@ -341,7 +332,7 @@ export function LoginPage({
                         label="Username"
                         value={username}
                         onChange={(e) => setUsername(e.target.value)}
-                        placeholder={devMode ? 'admin' : 'Masukkan username'}
+                        placeholder="Masukkan username"
                         autoComplete="username"
                         required
                       />
@@ -387,19 +378,23 @@ export function LoginPage({
                   ) : (
                     <>
                       <Input
-                        label="ID Anggota / Username"
+                        label={aslabMode ? 'Nama / Username / ID' : 'ID Anggota / Username'}
                         value={userIdentifier}
                         onChange={(e) => setUserIdentifier(e.target.value)}
-                        placeholder="ID Anggota atau username"
+                        placeholder={
+                          aslabMode ? 'Masukkan nama atau username' : 'ID Anggota atau username'
+                        }
                         autoComplete="username"
                         required
                       />
                       <Input
-                        label="PIN (4 Digit) / Password"
+                        label={aslabMode ? 'Password' : 'PIN (4 Digit) / Password'}
                         type={showUserSecret ? 'text' : 'password'}
                         value={userSecret}
                         onChange={(e) => setUserSecret(e.target.value)}
-                        placeholder="Masukkan PIN atau password"
+                        placeholder={
+                          aslabMode ? 'Masukkan password' : 'Masukkan PIN atau password'
+                        }
                         autoComplete="current-password"
                         error={formError || undefined}
                         required
@@ -453,31 +448,29 @@ export function LoginPage({
                 </form>
               </Card>
 
-              {/* Mode Development Switch */}
+              {/* Mode Aslab Switch */}
               <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[var(--radius-md)] bg-[var(--color-bg)] border border-[var(--color-border)]">
                 <div className="min-w-0">
-                  <p className="text-xs font-medium text-[var(--color-text)]">Mode Development</p>
-                  <p className="text-[11px] text-[var(--color-text-subtle)] truncate">
-                    {devMode
-                      ? 'Aktif — pembuatan akun admin awal tersedia saat database kosong'
-                      : 'Nonaktif — tampilan login standar'}
+                  <p className="text-xs font-medium text-[var(--color-text)]">Mode Aslab</p>
+                  <p className="text-[11px] text-[var(--color-text-subtle)]">
+                    Nonaktifkan jika dipakai selain untuk asisten lab
                   </p>
                 </div>
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={devMode}
-                  aria-label="Aktifkan atau nonaktifkan Mode Development"
-                  onClick={toggleDevMode}
+                  aria-checked={aslabMode}
+                  aria-label="Aktifkan atau nonaktifkan Mode Aslab"
+                  onClick={toggleAslabMode}
                   className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
-                    devMode
+                    aslabMode
                       ? 'bg-[var(--color-accent)] border-[var(--color-accent)]'
                       : 'bg-slate-200 dark:bg-slate-700 border-slate-300 dark:border-slate-600'
                   }`}
                 >
                   <span
                     className={`inline-block h-3.5 w-3.5 transform rounded-full shadow-xs transition-transform ${
-                      devMode
+                      aslabMode
                         ? 'translate-x-[17px] bg-[var(--color-accent-text)]'
                         : 'translate-x-[2px] bg-white dark:bg-slate-300'
                     }`}

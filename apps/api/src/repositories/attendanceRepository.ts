@@ -792,6 +792,15 @@ export const attendanceRepository = {
       };
     }
 
+    const isAslabMode = settingsMap['aslab_mode'] !== 'false';
+    if (existing && isAslabMode) {
+      const err = new Error(
+        `${identified.name} sudah absen hari ini. Anda baru bisa absen kembali besok.`
+      );
+      (err as Error & { code?: string }).code = 'ALREADY_COMPLETED';
+      throw err;
+    }
+
     if (!existing.check_out_at) {
       await db.execute('UPDATE attendances SET check_out_at = ? WHERE id = ?', [
         nowIso,

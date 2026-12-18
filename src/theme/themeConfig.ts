@@ -9,6 +9,7 @@ export type DataViewMode = 'table' | 'cards' | 'list';
 
 export type AdminPageId =
   | 'dashboard'
+  | 'assign'
   | 'members'
   | 'logs'
   | 'reports'

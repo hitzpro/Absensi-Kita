@@ -62,13 +62,70 @@ export const systemRepository = {
     return Number(rows[0]?.total ?? 0) > 0;
   },
 
-  async findAdminByUsername(username: string): Promise<AdminRecord | null> {
+  async findAdminByUsername(identifier: string): Promise<AdminRecord | null> {
+    const db = getDb();
+    const clean = identifier.trim();
+    const rows = await db.query<AdminRecord>(
+      'SELECT id, username, password_hash, created_at FROM admins WHERE LOWER(username) = LOWER(?) LIMIT 1',
+      [clean]
+    );
+    if (rows[0]) return rows[0];
+
+    // Also allow promoted assistants to log in using their registered Nama
+    const promoted = await db.query<AdminRecord>(
+      `SELECT a.id, a.username, a.password_hash, a.created_at
+       FROM admins a
+       INNER JOIN member_accounts ma ON LOWER(ma.username) = LOWER(a.username)
+       INNER JOIN members m ON m.id = ma.member_id
+       WHERE LOWER(m.name) = LOWER(?)
+       LIMIT 1`,
+      [clean]
+    );
+    return promoted[0] ?? null;
+  },
+
+  async findAdminById(id: number): Promise<AdminRecord | null> {
     const db = getDb();
     const rows = await db.query<AdminRecord>(
-      'SELECT id, username, password_hash, created_at FROM admins WHERE username = ? LIMIT 1',
-      [username]
+      'SELECT id, username, password_hash, created_at FROM admins WHERE id = ? LIMIT 1',
+      [id]
     );
     return rows[0] ?? null;
+  },
+
+  async mustChangeInitialAdminCredentials(adminUsername: string): Promise<boolean> {
+    const flag = await this.getSetting('admin_force_credential_update');
+    if (flag !== 'true') return false;
+    const defaultUser = (process.env.SEED_ADMIN_USER || 'admin').trim().toLowerCase();
+    return adminUsername.trim().toLowerCase() === defaultUser;
+  },
+
+  async updateAdminCredentials(
+    adminId: number,
+    newUsername: string,
+    newPasswordHash: string
+  ): Promise<{ id: number; username: string }> {
+    const db = getDb();
+    const cleanUsername = newUsername.trim();
+    const existing = await db.query<{ id: number }>(
+      'SELECT id FROM admins WHERE LOWER(username) = LOWER(?) AND id != ? LIMIT 1',
+      [cleanUsername, adminId]
+    );
+    if (existing.length > 0) {
+      throw new Error('USERNAME_TAKEN');
+    }
+
+    await db.execute('UPDATE admins SET username = ?, password_hash = ? WHERE id = ?', [
+      cleanUsername,
+      newPasswordHash,
+      adminId,
+    ]);
+    await this.upsertSetting('admin_force_credential_update', 'false');
+
+    return {
+      id: adminId,
+      username: cleanUsername,
+    };
   },
 
   async createInitialAdmin(username: string, passwordHash: string): Promise<{ id: number; username: string }> {

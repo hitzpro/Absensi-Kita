@@ -30,6 +30,7 @@ function resolveDbSsl(): boolean {
   if (databaseUrl) {
     if (/sslmode=disable/i.test(databaseUrl)) return false;
     if (/sslmode=(require|verify-ca|verify-full)/i.test(databaseUrl)) return true;
+    if (/(supabase\.co|supabase\.com|neon\.tech|render\.com)/i.test(databaseUrl)) return true;
     if (isVercel) return true;
   }
   return false;

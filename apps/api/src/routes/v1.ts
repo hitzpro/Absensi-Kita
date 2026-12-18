@@ -7,6 +7,7 @@ import {
   type AuthenticatedRequest,
 } from '../middleware/auth.js';
 import { createRateLimiter } from '../middleware/rateLimit.js';
+import { aslabRepository, type AslabDailyArchive, type AslabShiftMember } from '../repositories/aslabRepository.js';
 import { attendanceRepository } from '../repositories/attendanceRepository.js';
 import { systemRepository } from '../repositories/systemRepository.js';
 import { userPortalRepository, type RequestCategory } from '../repositories/userPortalRepository.js';
@@ -159,13 +160,20 @@ v1Router.get('/auth/status', async (req, res, next) => {
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     const session = token ? verifySessionToken(token) : null;
     const isAdminSession = Boolean(session && session.role === 'admin');
+    const mustChangeCredentials =
+      isAdminSession && session
+        ? await systemRepository.mustChangeInitialAdminCredentials(session.username)
+        : false;
 
     res.json({
       ok: true,
       data: {
         needsSetup: !hasAdmin,
         authenticated: isAdminSession,
-        admin: isAdminSession && session ? { id: session.sub, username: session.username } : null,
+        admin:
+          isAdminSession && session
+            ? { id: session.sub, username: session.username, mustChangeCredentials }
+            : null,
       },
       error: null,
     });
@@ -285,6 +293,9 @@ v1Router.post('/auth/login', authLimiter, async (req, res, next) => {
 
     await systemRepository.logAudit(admin.id, 'ADMIN_LOGIN', `admin:${admin.username}`);
     const token = signSessionToken({ id: admin.id, username: admin.username });
+    const mustChangeCredentials = await systemRepository.mustChangeInitialAdminCredentials(
+      admin.username
+    );
 
     res.json({
       ok: true,
@@ -293,11 +304,90 @@ v1Router.post('/auth/login', authLimiter, async (req, res, next) => {
         admin: {
           id: admin.id,
           username: admin.username,
+          mustChangeCredentials,
         },
       },
       error: null,
     });
   } catch (err) {
+    next(err);
+  }
+});
+
+v1Router.put('/auth/credentials', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.admin) {
+      res.status(401).json({
+        ok: false,
+        data: null,
+        error: { code: 'UNAUTHORIZED', message: 'Sesi admin diperlukan.' },
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as { username?: unknown; password?: unknown };
+    const username = typeof body.username === 'string' ? body.username.trim() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+
+    if (!/^[a-zA-Z0-9_.-]{3,32}$/.test(username)) {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Username baru harus 3-32 karakter (huruf, angka, titik, atau underscore).',
+        },
+      });
+      return;
+    }
+
+    if (password.length < 8 || password.length > 128) {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Password baru minimal 8 karakter.',
+        },
+      });
+      return;
+    }
+
+    const passwordHash = await hashPassword(password);
+    const updated = await systemRepository.updateAdminCredentials(
+      req.admin.sub,
+      username,
+      passwordHash
+    );
+    await systemRepository.logAudit(
+      updated.id,
+      'ADMIN_CREDENTIALS_UPDATED',
+      `admin:${updated.username}`
+    );
+    const freshToken = signSessionToken(updated);
+
+    res.json({
+      ok: true,
+      data: {
+        token: freshToken,
+        admin: {
+          id: updated.id,
+          username: updated.username,
+          mustChangeCredentials: false,
+        },
+      },
+      error: null,
+    });
+  } catch (err) {
+    if ((err as Error).message === 'USERNAME_TAKEN') {
+      res.status(409).json({
+        ok: false,
+        data: null,
+        error: { code: 'USERNAME_TAKEN', message: 'Username tersebut sudah digunakan admin lain.' },
+      });
+      return;
+    }
     next(err);
   }
 });
@@ -2441,6 +2531,367 @@ v1Router.post('/messages', requireAdminAuth, async (req: AuthenticatedRequest, r
     next(err);
   }
 });
+
+// --- Mode Aslab (Asisten Lab) Endpoints ---
+
+v1Router.get('/aslab/mode', async (_req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const enabled = await aslabRepository.getAslabMode();
+    res.json({ ok: true, data: { enabled }, error: null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+v1Router.put('/aslab/mode', async (req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = req.body as { enabled?: unknown } | undefined;
+    const enabled = Boolean(body?.enabled);
+    await aslabRepository.setAslabMode(enabled);
+    res.json({ ok: true, data: { enabled }, error: null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+v1Router.get('/aslab/day', requireAdminAuth, async (req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const requestedDate = typeof req.query.date === 'string' ? req.query.date.trim() : undefined;
+    const state = await aslabRepository.getDayState(requestedDate);
+    res.json({ ok: true, data: state, error: null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+v1Router.put('/aslab/settings', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = req.body as
+      | { lateLimitMinutes?: unknown; defaultRowsCount?: unknown; maxAssignPerShift?: unknown }
+      | undefined;
+    const saved = await aslabRepository.saveSettings({
+      lateLimitMinutes:
+        body?.lateLimitMinutes !== undefined ? Number(body.lateLimitMinutes) : undefined,
+      defaultRowsCount:
+        body?.defaultRowsCount !== undefined ? Number(body.defaultRowsCount) : undefined,
+      maxAssignPerShift:
+        body?.maxAssignPerShift !== undefined ? Number(body.maxAssignPerShift) : undefined,
+    });
+    if (req.admin) {
+      await systemRepository.logAudit(
+        req.admin.sub,
+        'ASLAB_SETTINGS_UPDATED',
+        `late=${saved.lateLimitMinutes}m,rows=${saved.defaultRowsCount},max=${saved.maxAssignPerShift}`
+      );
+    }
+    res.json({ ok: true, data: { settings: saved }, error: null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+v1Router.put('/aslab/shifts/:shiftNumber', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const shiftNumber = Number(req.params.shiftNumber);
+    if (![1, 2, 3, 4, 5].includes(shiftNumber)) {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: { code: 'VALIDATION_ERROR', message: 'Nomor shift tidak valid (1–5).' },
+      });
+      return;
+    }
+
+    const body = req.body as
+      | { date?: unknown; rowsCount?: unknown; members?: unknown; standbyMemberIds?: unknown }
+      | undefined;
+    const date =
+      typeof body?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.date.trim())
+        ? body.date.trim()
+        : aslabRepository.getTodayDate();
+    const rowsCount = Number(body?.rowsCount) || 5;
+    const members = Array.isArray(body?.members) ? (body.members as AslabShiftMember[]) : [];
+    const standbyMemberIds = Array.isArray(body?.standbyMemberIds)
+      ? body.standbyMemberIds.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0)
+      : undefined;
+
+    const archive = await aslabRepository.saveShift({
+      date,
+      shiftNumber,
+      rowsCount,
+      members,
+      standbyMemberIds,
+    });
+
+    if (req.admin) {
+      await systemRepository.logAudit(
+        req.admin.sub,
+        'ASLAB_SHIFT_ASSIGNED',
+        `${date}:shift-${shiftNumber}:${members.length}`
+      );
+    }
+
+    res.json({ ok: true, data: { archive }, error: null });
+  } catch (err) {
+    const msg = (err as Error).message;
+    if (msg === 'MAX_ONE_PJ') {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: { code: 'MAX_ONE_PJ', message: 'PJ hanya boleh 1 orang per sesi.' },
+      });
+      return;
+    }
+    if (msg === 'MAX_ONE_PJL') {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: { code: 'MAX_ONE_PJL', message: 'PJL hanya boleh 1 orang per sesi.' },
+      });
+      return;
+    }
+    if (msg === 'DUPLICATE_DAILY_PJL') {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: {
+          code: 'DUPLICATE_DAILY_PJL',
+          message: 'Asisten yang sudah menjadi PJL di sesi lain hari ini tidak dapat menjadi PJL lagi.',
+        },
+      });
+      return;
+    }
+    next(err);
+  }
+});
+
+v1Router.delete('/aslab/shifts/:shiftNumber', requireAdminAuth, async (req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const shiftNumber = Number(req.params.shiftNumber);
+    const date =
+      typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date.trim())
+        ? req.query.date.trim()
+        : aslabRepository.getTodayDate();
+    const archive = await aslabRepository.deleteShift(date, shiftNumber);
+    res.json({ ok: true, data: { archive }, error: null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+v1Router.get('/aslab/archives', requireAdminAuth, async (_req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const archives = await aslabRepository.listArchives();
+    res.json({ ok: true, data: { archives }, error: null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+v1Router.get('/aslab/archives/:date', requireAdminAuth, async (req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const date = String(req.params.date || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: { code: 'VALIDATION_ERROR', message: 'Format tanggal arsip harus YYYY-MM-DD.' },
+      });
+      return;
+    }
+    const archive = await aslabRepository.getArchive(date);
+    if (!archive) {
+      res.status(404).json({
+        ok: false,
+        data: null,
+        error: { code: 'NOT_FOUND', message: 'Arsip harian tidak ditemukan.' },
+      });
+      return;
+    }
+    res.json({ ok: true, data: { archive }, error: null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+v1Router.post('/aslab/archives/import', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = req.body as Partial<AslabDailyArchive> | undefined;
+    const archive = await aslabRepository.importArchive(body || {});
+    if (req.admin) {
+      await systemRepository.logAudit(req.admin.sub, 'ASLAB_ARCHIVE_IMPORTED', archive.date);
+    }
+    res.status(201).json({ ok: true, data: { archive }, error: null });
+  } catch (err) {
+    if ((err as Error).message === 'INVALID_ARCHIVE_DATE') {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: { code: 'VALIDATION_ERROR', message: 'Format file JSON arsip tidak valid.' },
+      });
+      return;
+    }
+    next(err);
+  }
+});
+
+v1Router.post('/aslab/assistants', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = req.body as { name?: unknown; password?: unknown } | undefined;
+    const name = typeof body?.name === 'string' ? body.name.trim().slice(0, 120) : '';
+    const password = typeof body?.password === 'string' ? body.password : '';
+
+    if (name.length < 2 || password.length < 4) {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Nama (min. 2 huruf) dan password (min. 4 karakter) wajib diisi.',
+        },
+      });
+      return;
+    }
+
+    const assistant = await aslabRepository.createSimpleAssistant({ name, password });
+    if (req.admin) {
+      await systemRepository.logAudit(
+        req.admin.sub,
+        'ASLAB_ASSISTANT_CREATED',
+        `${assistant.code}:${assistant.name}`
+      );
+    }
+    res.status(201).json({ ok: true, data: { assistant }, error: null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+v1Router.put(
+  '/aslab/assistants/:memberId/password',
+  requireAdminAuth,
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const memberId = Number(req.params.memberId);
+      const body = req.body as { password?: unknown } | undefined;
+      const password = typeof body?.password === 'string' ? body.password : '';
+
+      if (!Number.isSafeInteger(memberId) || memberId <= 0 || password.length < 4) {
+        res.status(400).json({
+          ok: false,
+          data: null,
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Password baru minimal 4 karakter wajib diisi.',
+          },
+        });
+        return;
+      }
+
+      const updated = await aslabRepository.updateAssistantPassword(memberId, password);
+      if (req.admin) {
+        await systemRepository.logAudit(
+          req.admin.sub,
+          'ASLAB_ASSISTANT_PASSWORD_UPDATED',
+          `${updated.code}:${updated.name}`
+        );
+      }
+      res.json({ ok: true, data: { assistant: updated }, error: null });
+    } catch (err) {
+      if ((err as Error).message === 'ASSISTANT_NOT_FOUND') {
+        res.status(404).json({
+          ok: false,
+          data: null,
+          error: { code: 'NOT_FOUND', message: 'Asisten tidak ditemukan.' },
+        });
+        return;
+      }
+      next(err);
+    }
+  }
+);
+
+v1Router.put(
+  '/aslab/assistants/:memberId/admin-role',
+  requireAdminAuth,
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const memberId = Number(req.params.memberId);
+      const body = req.body as { isAdmin?: unknown } | undefined;
+      const isAdmin = Boolean(body?.isAdmin);
+
+      if (!Number.isSafeInteger(memberId) || memberId <= 0) {
+        res.status(400).json({
+          ok: false,
+          data: null,
+          error: { code: 'VALIDATION_ERROR', message: 'ID asisten tidak valid.' },
+        });
+        return;
+      }
+
+      const updated = await aslabRepository.setAssistantAdminRole(
+        memberId,
+        isAdmin,
+        req.admin?.username || ''
+      );
+      if (req.admin) {
+        await systemRepository.logAudit(
+          req.admin.sub,
+          isAdmin ? 'ASLAB_ROLE_GRANTED_ADMIN' : 'ASLAB_ROLE_REVOKED_ADMIN',
+          `${updated.code}:${updated.name}`
+        );
+      }
+      res.json({ ok: true, data: { assistant: updated }, error: null });
+    } catch (err) {
+      const msg = (err as Error).message;
+      if (msg === 'ASSISTANT_NOT_FOUND') {
+        res.status(404).json({
+          ok: false,
+          data: null,
+          error: { code: 'NOT_FOUND', message: 'Asisten tidak ditemukan.' },
+        });
+        return;
+      }
+      if (msg === 'ASSISTANT_NO_ACCOUNT') {
+        res.status(400).json({
+          ok: false,
+          data: null,
+          error: {
+            code: 'NO_ACCOUNT',
+            message: 'Asisten belum memiliki password akun. Atur password terlebih dahulu.',
+          },
+        });
+        return;
+      }
+      if (msg === 'CANNOT_REVOKE_SELF') {
+        res.status(400).json({
+          ok: false,
+          data: null,
+          error: {
+            code: 'CANNOT_REVOKE_SELF',
+            message: 'Anda tidak dapat mencabut role Admin dari akun yang sedang dipakai.',
+          },
+        });
+        return;
+      }
+      next(err);
+    }
+  }
+);
+
+
 
 
 

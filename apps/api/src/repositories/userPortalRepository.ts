@@ -205,7 +205,7 @@ export const userPortalRepository = {
       boundDeviceLabel: string;
     } | null = null;
 
-    // 1. Try username + password against member_accounts
+    // 1. Try username / member name / member ID + password against member_accounts
     const rows = await db.query<{
       member_id: number;
       username: string;
@@ -220,13 +220,12 @@ export const userPortalRepository = {
               ma.bound_device_id, ma.bound_device_label
        FROM member_accounts ma
        INNER JOIN members m ON m.id = ma.member_id
-       WHERE LOWER(ma.username) = LOWER(?) LIMIT 1`,
-      [cleanIdentifier]
+       WHERE LOWER(ma.username) = LOWER(?) OR LOWER(m.name) = LOWER(?) OR LOWER(m.code) = LOWER(?)`,
+      [cleanIdentifier, cleanIdentifier, cleanIdentifier]
     );
 
-    const acc = rows[0];
-    if (acc) {
-      if (!Boolean(acc.is_active)) return null;
+    for (const acc of rows) {
+      if (!Boolean(acc.is_active)) continue;
       const ok = await verifyPassword(secret, acc.password_hash);
       if (ok) {
         matchedMember = {
@@ -237,6 +236,7 @@ export const userPortalRepository = {
           boundDeviceId: acc.bound_device_id || '',
           boundDeviceLabel: acc.bound_device_label || '',
         };
+        break;
       }
     }
 

@@ -15,6 +15,8 @@ export interface ModalProps {
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  /** When false, disables outer modal body scrolling so an inner list container can scroll independently. */
+  bodyScrollable?: boolean;
 }
 
 const modalVariantMeta: Record<
@@ -68,6 +70,7 @@ export function Modal({
   onClose,
   children,
   footer,
+  bodyScrollable = true,
 }: ModalProps) {
   useEffect(() => {
     if (!open) return;
@@ -156,7 +159,11 @@ export function Modal({
           </button>
         </div>
 
-        <div className="py-5 text-sm text-[var(--color-text)] overflow-y-auto flex-1">
+        <div
+          className={`py-4 text-sm text-[var(--color-text)] flex-1 min-h-0 ${
+            bodyScrollable ? 'overflow-y-auto' : 'overflow-hidden flex flex-col'
+          }`}
+        >
           {children}
         </div>
 
