@@ -875,6 +875,208 @@ export const attendanceRepository = {
     );
   },
 
+  async findLinkedMemberForAdmin(
+    adminId: number,
+    createIfMissing: boolean
+  ): Promise<{
+    adminUsername: string;
+    member: { id: number; name: string; code: string; isActive: boolean } | null;
+  }> {
+    const db = getDb();
+    const admin = await systemRepository.findAdminById(adminId);
+    if (!admin) {
+      const err = new Error('Akun admin tidak ditemukan.');
+      (err as Error & { code?: string }).code = 'ADMIN_NOT_FOUND';
+      throw err;
+    }
+
+    const cleanUsername = admin.username.trim();
+    const atCode = admin.id === 1 ? 'AT' : `AT-${admin.id}`;
+
+    // 1. Check linked member via member_accounts username
+    const viaAccount = await db.query<{
+      id: number;
+      name: string;
+      code: string;
+      is_active: number | boolean;
+    }>(
+      `SELECT m.id, m.name, m.code, m.is_active
+       FROM member_accounts ma
+       INNER JOIN members m ON m.id = ma.member_id
+       WHERE LOWER(ma.username) = LOWER(?)
+       LIMIT 1`,
+      [cleanUsername]
+    );
+    if (viaAccount[0]) {
+      return {
+        adminUsername: cleanUsername,
+        member: {
+          id: Number(viaAccount[0].id),
+          name: viaAccount[0].name,
+          code: viaAccount[0].code,
+          isActive: Boolean(viaAccount[0].is_active),
+        },
+      };
+    }
+
+    // 2. Check existing member by AT code or exact name match
+    const viaMember = await db.query<{
+      id: number;
+      name: string;
+      code: string;
+      is_active: number | boolean;
+    }>(
+      `SELECT id, name, code, is_active
+       FROM members
+       WHERE LOWER(code) = LOWER(?) OR LOWER(name) = LOWER(?)
+       ORDER BY id ASC
+       LIMIT 1`,
+      [atCode, cleanUsername]
+    );
+    if (viaMember[0]) {
+      return {
+        adminUsername: cleanUsername,
+        member: {
+          id: Number(viaMember[0].id),
+          name: viaMember[0].name,
+          code: viaMember[0].code,
+          isActive: Boolean(viaMember[0].is_active),
+        },
+      };
+    }
+
+    if (!createIfMissing) {
+      return { adminUsername: cleanUsername, member: null };
+    }
+
+    // 3. Auto-create member profile for Admin (Asisten Tetap / AT)
+    const activeVal = db.dialect === 'postgres' ? true : 1;
+    let resolvedCode = atCode;
+    const codeCollision = await db.query<{ id: number }>(
+      'SELECT id FROM members WHERE LOWER(code) = LOWER(?) LIMIT 1',
+      [resolvedCode]
+    );
+    if (codeCollision.length > 0) {
+      resolvedCode = `AT-${admin.id}-${Date.now().toString(36).slice(-3).toUpperCase()}`;
+    }
+
+    const insertSql =
+      db.dialect === 'postgres'
+        ? 'INSERT INTO members (name, code, rfid_uid, is_active) VALUES (?, ?, ?, ?) RETURNING id'
+        : 'INSERT INTO members (name, code, rfid_uid, is_active) VALUES (?, ?, ?, ?)';
+    const inserted = await db.execute(insertSql, [cleanUsername, resolvedCode, '', activeVal]);
+    const memberRows = await db.query<{
+      id: number;
+      name: string;
+      code: string;
+      is_active: number | boolean;
+    }>(
+      inserted.lastInsertId
+        ? 'SELECT id, name, code, is_active FROM members WHERE id = ? LIMIT 1'
+        : 'SELECT id, name, code, is_active FROM members WHERE code = ? LIMIT 1',
+      [inserted.lastInsertId || resolvedCode]
+    );
+    const created = memberRows[0];
+    if (!created) {
+      throw new Error('MEMBER_CREATE_FAILED');
+    }
+
+    // Link in member_accounts if username is not already used
+    const accExists = await db.query<{ id: number }>(
+      'SELECT id FROM member_accounts WHERE LOWER(username) = LOWER(?) LIMIT 1',
+      [cleanUsername]
+    );
+    if (accExists.length === 0) {
+      await db.execute(
+        `INSERT INTO member_accounts (member_id, username, password_hash, class_or_dept)
+         VALUES (?, ?, ?, ?)`,
+        [Number(created.id), cleanUsername, admin.password_hash, 'Asisten Tetap (AT)']
+      );
+    }
+
+    return {
+      adminUsername: cleanUsername,
+      member: {
+        id: Number(created.id),
+        name: created.name,
+        code: created.code,
+        isActive: Boolean(created.is_active),
+      },
+    };
+  },
+
+  async getAdminSelfAttendanceStatus(adminId: number): Promise<{
+    adminUsername: string;
+    memberId: number | null;
+    memberName: string;
+    memberCode: string;
+    todayDate: string;
+    todayLabel: string;
+    checkedIn: boolean;
+    checkInTime: string | null;
+    status: 'on_time' | 'late' | null;
+  }> {
+    const db = getDb();
+    const nowInfo = getNowInAppTz();
+    const { adminUsername, member } = await this.findLinkedMemberForAdmin(adminId, false);
+
+    if (!member) {
+      return {
+        adminUsername,
+        memberId: null,
+        memberName: adminUsername,
+        memberCode: 'AT',
+        todayDate: nowInfo.isoDate,
+        todayLabel: nowInfo.dayDateLabel,
+        checkedIn: false,
+        checkInTime: null,
+        status: null,
+      };
+    }
+
+    const attRows = await db.query<{
+      id: number;
+      check_in_at: string;
+      status: string;
+    }>(
+      'SELECT id, check_in_at, status FROM attendances WHERE member_id = ? AND date = ? ORDER BY id DESC LIMIT 1',
+      [member.id, nowInfo.isoDate]
+    );
+    const att = attRows[0];
+
+    return {
+      adminUsername,
+      memberId: member.id,
+      memberName: member.name,
+      memberCode: member.code,
+      todayDate: nowInfo.isoDate,
+      todayLabel: nowInfo.dayDateLabel,
+      checkedIn: Boolean(att),
+      checkInTime: att ? formatTimeInTz(att.check_in_at) : null,
+      status: att ? (att.status === 'late' ? 'late' : 'on_time') : null,
+    };
+  },
+
+  async recordAdminSelfAttendance(adminId: number) {
+    const { member } = await this.findLinkedMemberForAdmin(adminId, true);
+    if (!member) {
+      throw new Error('MEMBER_CREATE_FAILED');
+    }
+    if (!member.isActive) {
+      await this.setMemberActive(member.id, true);
+    }
+    return this.recordAttendanceForMember(
+      {
+        id: member.id,
+        name: member.name,
+        code: member.code,
+        isActive: true,
+      },
+      'qr',
+      'Absen Asisten Tetap (AT) · Panel Admin'
+    );
+  },
+
   async createManualAttendance(input: {
     memberId: number;
     date: string;

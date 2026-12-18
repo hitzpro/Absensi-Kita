@@ -428,21 +428,32 @@ export function UserPortalWireframe({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
+  const submittingQrRef = useRef<boolean>(false);
 
   const has = (key: string) => Boolean(config.features[key]);
   const profile = config.profileType;
 
   const stopCamera = useCallback(() => {
-    if (rafRef.current !== null) {
-      window.cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
+    try {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch {
+            // ignore track stop errors on mobile browsers
+          }
+        });
+        streamRef.current = null;
+      }
+      if (videoRef.current) {
+        videoRef.current.srcObject = null;
+      }
+    } catch {
+      // ignore camera cleanup errors
     }
   }, []);
 
@@ -504,6 +515,7 @@ export function UserPortalWireframe({
       });
       return;
     }
+    submittingQrRef.current = false;
     setQrPhase('scanning');
     setQrErrorMsg(null);
     setQrAttendResult(null);
@@ -521,10 +533,12 @@ export function UserPortalWireframe({
   const submitQrToken = useCallback(
     async (scannedToken: string) => {
       const cleanToken = scannedToken.trim();
-      if (!cleanToken) return;
+      if (!cleanToken || submittingQrRef.current) return;
+      submittingQrRef.current = true;
       stopCamera();
 
       if (isAdminPreview) {
+        submittingQrRef.current = false;
         setQrPhase('error');
         setQrErrorMsg(
           'Anda sedang dalam Mode Pratinjau Admin. Login menggunakan akun User agar absensi QR tercatat ke database.'
@@ -543,15 +557,35 @@ export function UserPortalWireframe({
             deviceId: getOrCreateDeviceId(),
           },
         });
-        setQrAttendResult(res.data);
+        const attendData = res.data;
+        setQrAttendResult(attendData);
         setQrPhase('success');
         setManualQrToken('');
+        setSnapshot((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            today: {
+              ...prev.today,
+              state: attendData.action === 'check_out' ? 'completed' : 'checked_in',
+              checkInTime:
+                attendData.action === 'check_in'
+                  ? attendData.timeLabel || prev.today.checkInTime
+                  : prev.today.checkInTime,
+              checkOutTime:
+                attendData.action === 'check_out'
+                  ? attendData.timeLabel || prev.today.checkOutTime
+                  : prev.today.checkOutTime,
+              attendanceStatus: attendData.status || prev.today.attendanceStatus,
+            },
+          };
+        });
         pushToast({
           type: 'success',
-          title: res.data.action === 'check_in' ? 'Absen masuk berhasil' : 'Absen pulang berhasil',
-          message: `${res.data.member.name} · ${res.data.timeLabel}`,
+          title: attendData.action === 'check_in' ? 'Absen masuk berhasil' : 'Absen pulang berhasil',
+          message: `${attendData.member?.name || 'Anggota'} · ${attendData.timeLabel || ''}`,
         });
-        await loadSnapshot(monthFilter, true);
+        void loadSnapshot(monthFilter, true).catch(() => {});
       } catch (err) {
         const msg =
           err instanceof ApiError
@@ -559,6 +593,8 @@ export function UserPortalWireframe({
             : 'Gagal memverifikasi QR Code. Pastikan QR terbaru dari Kiosk.';
         setQrErrorMsg(msg);
         setQrPhase('error');
+      } finally {
+        submittingQrRef.current = false;
       }
     },
     [isAdminPreview, loadSnapshot, monthFilter, pushToast, stopCamera]
@@ -582,9 +618,24 @@ export function UserPortalWireframe({
       }
 
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment' },
-        });
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: 'environment' },
+              aspectRatio: { ideal: 1 },
+              width: { ideal: 720 },
+              height: { ideal: 720 },
+            },
+            audio: false,
+          });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: 'environment' },
+            audio: false,
+          });
+        }
+
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
@@ -596,24 +647,35 @@ export function UserPortalWireframe({
         }
 
         const scanFrame = () => {
-          if (cancelled) return;
+          if (cancelled || submittingQrRef.current) return;
           const video = videoRef.current;
           const canvas = canvasRef.current;
-          if (video && canvas && video.readyState === video.HAVE_ENOUGH_DATA) {
-            const w = video.videoWidth;
-            const h = video.videoHeight;
-            if (w > 0 && h > 0) {
-              canvas.width = w;
-              canvas.height = h;
-              const ctx = canvas.getContext('2d', { willReadFrequently: true });
-              if (ctx) {
-                ctx.drawImage(video, 0, 0, w, h);
-                const imgData = ctx.getImageData(0, 0, w, h);
-                const code = jsQR(imgData.data, w, h, { inversionAttempts: 'attemptBoth' });
-                if (code?.data) {
-                  void submitQrToken(code.data);
-                  return;
+          if (video && canvas && video.readyState >= video.HAVE_CURRENT_DATA) {
+            const vw = video.videoWidth;
+            const vh = video.videoHeight;
+            if (vw > 0 && vh > 0) {
+              try {
+                // Crop center square to match the 1:1 square viewfinder and keep canvas lightweight on mobile
+                const side = Math.min(vw, vh);
+                const sx = Math.floor((vw - side) / 2);
+                const sy = Math.floor((vh - side) / 2);
+                const targetSize = Math.min(side, 480);
+                canvas.width = targetSize;
+                canvas.height = targetSize;
+                const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                if (ctx) {
+                  ctx.drawImage(video, sx, sy, side, side, 0, 0, targetSize, targetSize);
+                  const imgData = ctx.getImageData(0, 0, targetSize, targetSize);
+                  const code = jsQR(imgData.data, targetSize, targetSize, {
+                    inversionAttempts: 'attemptBoth',
+                  });
+                  if (code?.data) {
+                    void submitQrToken(code.data);
+                    return;
+                  }
                 }
+              } catch {
+                // Ignore transient frame read errors on mobile WebView / Safari
               }
             }
           }
@@ -2312,13 +2374,15 @@ export function UserPortalWireframe({
             <div className="py-6 flex flex-col items-center justify-center gap-3 text-center">
               <CheckCircle2 className="w-10 h-10 text-[var(--color-success)]" aria-hidden="true" />
               <div>
-                <h3 className="text-lg font-bold">{qrAttendResult.member.name}</h3>
+                <h3 className="text-lg font-bold">
+                  {qrAttendResult.member?.name || displayName}
+                </h3>
                 <p className="text-sm font-mono tabular-nums text-[var(--color-text-muted)]">
                   {qrAttendResult.action === 'check_in' ? 'ABSEN MASUK' : 'ABSEN PULANG'} ·{' '}
-                  {qrAttendResult.timeLabel}
+                  {qrAttendResult.timeLabel || '—'}
                 </p>
                 <p className="text-xs text-[var(--color-text-subtle)] mt-0.5">
-                  {qrAttendResult.dateLabel}
+                  {qrAttendResult.dateLabel || ''}
                 </p>
               </div>
               <Badge
@@ -2334,9 +2398,9 @@ export function UserPortalWireframe({
             </div>
           ) : (
             <>
-              <div className="relative overflow-hidden rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-black aspect-video flex items-center justify-center">
+              <div className="relative mx-auto w-full max-w-[300px] aspect-square overflow-hidden rounded-[var(--radius-lg)] border border-[var(--color-border-strong)] bg-black flex items-center justify-center">
                 {qrCameraError ? (
-                  <div className="p-4 text-center text-xs text-white/80 flex flex-col items-center gap-2">
+                  <div className="p-5 text-center text-xs text-white/80 flex flex-col items-center gap-2">
                     <Camera className="w-6 h-6 opacity-80" aria-hidden="true" />
                     <span>{qrCameraError}</span>
                   </div>
@@ -2346,9 +2410,10 @@ export function UserPortalWireframe({
                       ref={videoRef}
                       playsInline
                       muted
+                      autoPlay
                       className="w-full h-full object-cover"
                     />
-                    <div className="pointer-events-none absolute inset-6 border-2 border-white/60 rounded-[var(--radius-md)]" />
+                    <div className="pointer-events-none absolute inset-7 border-2 border-white/75 rounded-[var(--radius-md)] shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
                   </>
                 )}
                 <canvas ref={canvasRef} className="hidden" />

@@ -1,3 +1,4 @@
+import { env } from '../config/env.js';
 import { getDb } from '../db/connection.js';
 
 export interface AdminRecord {
@@ -5,7 +6,47 @@ export interface AdminRecord {
   username: string;
   password_hash: string;
   created_at: string;
+  is_locked?: boolean | number;
+  locked_device_id?: string;
+  locked_date?: string;
+  locked_at?: string | null;
 }
+
+export interface AdminLockState {
+  isLocked: boolean;
+  lockedDeviceId: string;
+  lockedDate: string;
+  lockedAt: string | null;
+  isOwnDevice: boolean;
+  autoUnlockTime: string;
+  isShift1Window: boolean;
+}
+
+function getAppClockParts(date = new Date()): {
+  isoDate: string;
+  minutesSinceMidnight: number;
+} {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: env.tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(date);
+  const pick = (type: string) => parts.find((p) => p.type === type)?.value || '00';
+  const hourNum = Number(pick('hour')) % 24;
+  const minNum = Number(pick('minute'));
+  return {
+    isoDate: `${pick('year')}-${pick('month')}-${pick('day')}`,
+    minutesSinceMidnight: hourNum * 60 + minNum,
+  };
+}
+
+const SHIFT1_AUTO_LOCK_START_MIN = 7 * 60; // 07:00 WIB (early arrival + Shift 1)
+const SHIFT1_AUTO_LOCK_END_MIN = 9 * 60 + 30; // 09:30 WIB (end of Shift 1)
+const AUTO_UNLOCK_MIN = 18 * 60; // 18:00 WIB
 
 export interface AuditLogRecord {
   id: number;
@@ -66,14 +107,15 @@ export const systemRepository = {
     const db = getDb();
     const clean = identifier.trim();
     const rows = await db.query<AdminRecord>(
-      'SELECT id, username, password_hash, created_at FROM admins WHERE LOWER(username) = LOWER(?) LIMIT 1',
+      `SELECT id, username, password_hash, created_at, is_locked, locked_device_id, locked_date, locked_at
+       FROM admins WHERE LOWER(username) = LOWER(?) LIMIT 1`,
       [clean]
     );
     if (rows[0]) return rows[0];
 
     // Also allow promoted assistants to log in using their registered Nama
     const promoted = await db.query<AdminRecord>(
-      `SELECT a.id, a.username, a.password_hash, a.created_at
+      `SELECT a.id, a.username, a.password_hash, a.created_at, a.is_locked, a.locked_device_id, a.locked_date, a.locked_at
        FROM admins a
        INNER JOIN member_accounts ma ON LOWER(ma.username) = LOWER(a.username)
        INNER JOIN members m ON m.id = ma.member_id
@@ -87,10 +129,137 @@ export const systemRepository = {
   async findAdminById(id: number): Promise<AdminRecord | null> {
     const db = getDb();
     const rows = await db.query<AdminRecord>(
-      'SELECT id, username, password_hash, created_at FROM admins WHERE id = ? LIMIT 1',
+      `SELECT id, username, password_hash, created_at, is_locked, locked_device_id, locked_date, locked_at
+       FROM admins WHERE id = ? LIMIT 1`,
       [id]
     );
     return rows[0] ?? null;
+  },
+
+  async getAdminLockState(adminId: number, currentDeviceId = ''): Promise<AdminLockState> {
+    const db = getDb();
+    const cleanDeviceId = currentDeviceId.trim().slice(0, 128);
+    const nowClock = getAppClockParts();
+    const isShift1Window =
+      nowClock.minutesSinceMidnight >= SHIFT1_AUTO_LOCK_START_MIN &&
+      nowClock.minutesSinceMidnight < SHIFT1_AUTO_LOCK_END_MIN;
+
+    const rows = await db.query<{
+      id: number;
+      is_locked: boolean | number;
+      locked_device_id: string;
+      locked_date: string;
+      locked_at: string | null;
+    }>(
+      'SELECT id, is_locked, locked_device_id, locked_date, locked_at FROM admins WHERE id = ? LIMIT 1',
+      [adminId]
+    );
+    const row = rows[0];
+    if (!row) {
+      return {
+        isLocked: false,
+        lockedDeviceId: '',
+        lockedDate: '',
+        lockedAt: null,
+        isOwnDevice: true,
+        autoUnlockTime: '18:00',
+        isShift1Window,
+      };
+    }
+
+    let isLocked = Boolean(row.is_locked);
+    let lockedDeviceId = String(row.locked_device_id || '');
+    let lockedDate = String(row.locked_date || '');
+    let lockedAt = row.locked_at ? String(row.locked_at) : null;
+
+    if (isLocked) {
+      let shouldAutoUnlock = false;
+      if (lockedDate && lockedDate < nowClock.isoDate) {
+        shouldAutoUnlock = true;
+      } else if (nowClock.minutesSinceMidnight >= AUTO_UNLOCK_MIN) {
+        if (!lockedAt) {
+          shouldAutoUnlock = true;
+        } else {
+          const lockedDateObj = new Date(lockedAt);
+          if (Number.isNaN(lockedDateObj.getTime())) {
+            shouldAutoUnlock = true;
+          } else {
+            const lockedClock = getAppClockParts(lockedDateObj);
+            if (
+              lockedClock.isoDate < nowClock.isoDate ||
+              lockedClock.minutesSinceMidnight < AUTO_UNLOCK_MIN
+            ) {
+              shouldAutoUnlock = true;
+            }
+          }
+        }
+      }
+
+      if (shouldAutoUnlock) {
+        const unlockVal = db.dialect === 'postgres' ? false : 0;
+        await db.execute(
+          "UPDATE admins SET is_locked = ?, locked_device_id = '', locked_date = '', locked_at = NULL WHERE id = ?",
+          [unlockVal, adminId]
+        );
+        isLocked = false;
+        lockedDeviceId = '';
+        lockedDate = '';
+        lockedAt = null;
+      }
+    }
+
+    const isOwnDevice =
+      !isLocked || !lockedDeviceId || (Boolean(cleanDeviceId) && lockedDeviceId === cleanDeviceId);
+
+    return {
+      isLocked,
+      lockedDeviceId,
+      lockedDate,
+      lockedAt,
+      isOwnDevice,
+      autoUnlockTime: '18:00',
+      isShift1Window,
+    };
+  },
+
+  async setAdminLock(
+    adminId: number,
+    locked: boolean,
+    deviceId: string
+  ): Promise<AdminLockState> {
+    const db = getDb();
+    const cleanDeviceId = deviceId.trim().slice(0, 128);
+    const now = new Date();
+    const nowClock = getAppClockParts(now);
+    const nowIso = now.toISOString();
+
+    if (locked) {
+      const lockVal = db.dialect === 'postgres' ? true : 1;
+      await db.execute(
+        'UPDATE admins SET is_locked = ?, locked_device_id = ?, locked_date = ?, locked_at = ? WHERE id = ?',
+        [lockVal, cleanDeviceId, nowClock.isoDate, nowIso, adminId]
+      );
+    } else {
+      const unlockVal = db.dialect === 'postgres' ? false : 0;
+      await db.execute(
+        "UPDATE admins SET is_locked = ?, locked_device_id = '', locked_date = '', locked_at = NULL WHERE id = ?",
+        [unlockVal, adminId]
+      );
+    }
+
+    return this.getAdminLockState(adminId, cleanDeviceId);
+  },
+
+  async applyShift1AutoLockIfEligible(
+    adminId: number,
+    deviceId: string
+  ): Promise<AdminLockState> {
+    const cleanDeviceId = deviceId.trim().slice(0, 128);
+    const current = await this.getAdminLockState(adminId, cleanDeviceId);
+    if (!current.isLocked && current.isShift1Window && cleanDeviceId) {
+      return this.setAdminLock(adminId, true, cleanDeviceId);
+    }
+    return current;
   },
 
   async mustChangeInitialAdminCredentials(adminUsername: string): Promise<boolean> {

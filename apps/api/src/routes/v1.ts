@@ -181,33 +181,62 @@ v1Router.get('/auth/status', async (req, res, next) => {
   try {
     res.setHeader('Cache-Control', 'no-store');
     const hasAdmin = await systemRepository.hasAnyAdmin();
+    const deviceId =
+      typeof req.query.deviceId === 'string' ? req.query.deviceId.trim().slice(0, 128) : '';
     const { token } = extractAdminToken(req);
     const session = token ? verifySessionToken(token) : null;
     const dbAdmin =
       session && session.role === 'admin'
         ? await systemRepository.findAdminById(session.sub)
         : null;
-    const isAdminSession = Boolean(dbAdmin);
-    const mustChangeCredentials = dbAdmin
-      ? await systemRepository.mustChangeInitialAdminCredentials(dbAdmin.username)
-      : false;
-    const freshToken = dbAdmin
-      ? signSessionToken({ id: dbAdmin.id, username: dbAdmin.username })
-      : null;
 
-    if (freshToken) {
+    if (dbAdmin) {
+      const adminLock = await systemRepository.getAdminLockState(dbAdmin.id, deviceId);
+      if (adminLock.isLocked && !adminLock.isOwnDevice) {
+        clearAdminSessionCookie(req, res);
+        res.json({
+          ok: true,
+          data: {
+            needsSetup: !hasAdmin,
+            authenticated: false,
+            token: null,
+            admin: null,
+            adminLock,
+            lockBlocked: true,
+          },
+          error: null,
+        });
+        return;
+      }
+
+      const mustChangeCredentials = await systemRepository.mustChangeInitialAdminCredentials(
+        dbAdmin.username
+      );
+      const freshToken = signSessionToken({ id: dbAdmin.id, username: dbAdmin.username });
       setAdminSessionCookie(req, res, freshToken);
+
+      res.json({
+        ok: true,
+        data: {
+          needsSetup: !hasAdmin,
+          authenticated: true,
+          token: freshToken,
+          admin: { id: dbAdmin.id, username: dbAdmin.username, mustChangeCredentials },
+          adminLock,
+        },
+        error: null,
+      });
+      return;
     }
 
     res.json({
       ok: true,
       data: {
         needsSetup: !hasAdmin,
-        authenticated: isAdminSession,
-        token: freshToken,
-        admin: dbAdmin
-          ? { id: dbAdmin.id, username: dbAdmin.username, mustChangeCredentials }
-          : null,
+        authenticated: false,
+        token: null,
+        admin: null,
+        adminLock: null,
       },
       error: null,
     });
@@ -220,9 +249,10 @@ v1Router.get('/auth/status', async (req, res, next) => {
 v1Router.post('/auth/setup', authLimiter, async (req, res, next) => {
   try {
     res.setHeader('Cache-Control', 'no-store');
-    const body = (req.body || {}) as { username?: unknown; password?: unknown };
+    const body = (req.body || {}) as { username?: unknown; password?: unknown; deviceId?: unknown };
     const username = typeof body.username === 'string' ? body.username.trim() : '';
     const password = typeof body.password === 'string' ? body.password : '';
+    const deviceId = typeof body.deviceId === 'string' ? body.deviceId.trim().slice(0, 128) : '';
 
     if (!/^[a-zA-Z0-9_.-]{3,32}$/.test(username)) {
       res.status(400).json({
@@ -263,6 +293,7 @@ v1Router.post('/auth/setup', authLimiter, async (req, res, next) => {
 
     const passwordHash = await hashPassword(password);
     const admin = await systemRepository.createInitialAdmin(username, passwordHash);
+    const adminLock = await systemRepository.applyShift1AutoLockIfEligible(admin.id, deviceId);
     await systemRepository.logAudit(admin.id, 'INITIAL_ADMIN_CREATED', `admin:${admin.username}`);
 
     const token = signSessionToken(admin);
@@ -272,6 +303,7 @@ v1Router.post('/auth/setup', authLimiter, async (req, res, next) => {
       data: {
         token,
         admin,
+        adminLock,
       },
       error: null,
     });
@@ -291,13 +323,14 @@ v1Router.post('/auth/setup', authLimiter, async (req, res, next) => {
   }
 });
 
-// Standard admin login (username + password, no OTP friction)
+// Standard admin login (username + password + DB-backed device lock check)
 v1Router.post('/auth/login', authLimiter, async (req, res, next) => {
   try {
     res.setHeader('Cache-Control', 'no-store');
-    const body = (req.body || {}) as { username?: unknown; password?: unknown };
+    const body = (req.body || {}) as { username?: unknown; password?: unknown; deviceId?: unknown };
     const username = typeof body.username === 'string' ? body.username.trim() : '';
     const password = typeof body.password === 'string' ? body.password : '';
+    const deviceId = typeof body.deviceId === 'string' ? body.deviceId.trim().slice(0, 128) : '';
 
     if (!username || !password) {
       res.status(400).json({
@@ -326,6 +359,31 @@ v1Router.post('/auth/login', authLimiter, async (req, res, next) => {
       return;
     }
 
+    // Check DB-backed Admin Lock (auto-unlocks at 18:00 WIB or next day)
+    const existingLock = await systemRepository.getAdminLockState(admin.id, deviceId);
+    if (existingLock.isLocked && !existingLock.isOwnDevice) {
+      res.status(403).json({
+        ok: false,
+        data: null,
+        error: {
+          code: 'ADMIN_LOCKED',
+          message:
+            'Akun Admin sedang aktif & terkunci di perangkat lain (otomatis terbuka pukul 18:00 WIB). Nonaktifkan Lock Admin dari perangkat utama terlebih dahulu.',
+        },
+      });
+      return;
+    }
+
+    // Default auto-lock when Admin first logs in during Shift 1 (07:00 - 09:30 WIB)
+    const adminLock = await systemRepository.applyShift1AutoLockIfEligible(admin.id, deviceId);
+    if (adminLock.isLocked && !existingLock.isLocked) {
+      await systemRepository.logAudit(
+        admin.id,
+        'ADMIN_LOCK_AUTO_SHIFT1',
+        `device:${deviceId.slice(0, 16)}`
+      );
+    }
+
     await systemRepository.logAudit(admin.id, 'ADMIN_LOGIN', `admin:${admin.username}`);
     const token = signSessionToken({ id: admin.id, username: admin.username });
     setAdminSessionCookie(req, res, token);
@@ -342,10 +400,148 @@ v1Router.post('/auth/login', authLimiter, async (req, res, next) => {
           username: admin.username,
           mustChangeCredentials,
         },
+        adminLock,
       },
       error: null,
     });
   } catch (err) {
+    next(err);
+  }
+});
+
+// Admin Lock status & toggle (DB-backed, prevents login on other devices while active)
+v1Router.get('/admin/lock', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.admin) {
+      res.status(401).json({
+        ok: false,
+        data: null,
+        error: { code: 'UNAUTHORIZED', message: 'Sesi admin diperlukan.' },
+      });
+      return;
+    }
+    const deviceId =
+      typeof req.query.deviceId === 'string' ? req.query.deviceId.trim().slice(0, 128) : '';
+    const state = await systemRepository.getAdminLockState(req.admin.sub, deviceId);
+    res.json({ ok: true, data: state, error: null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+v1Router.put('/admin/lock', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.admin) {
+      res.status(401).json({
+        ok: false,
+        data: null,
+        error: { code: 'UNAUTHORIZED', message: 'Sesi admin diperlukan.' },
+      });
+      return;
+    }
+    const body = (req.body || {}) as { locked?: unknown; deviceId?: unknown };
+    if (typeof body.locked !== 'boolean') {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: { code: 'VALIDATION_ERROR', message: 'Status kunci admin tidak valid.' },
+      });
+      return;
+    }
+    const deviceId =
+      typeof body.deviceId === 'string' ? body.deviceId.trim().slice(0, 128) : '';
+    if (body.locked && !deviceId) {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: { code: 'VALIDATION_ERROR', message: 'ID perangkat diperlukan untuk mengunci admin.' },
+      });
+      return;
+    }
+
+    const current = await systemRepository.getAdminLockState(req.admin.sub, deviceId);
+    if (current.isLocked && !current.isOwnDevice) {
+      res.status(403).json({
+        ok: false,
+        data: null,
+        error: {
+          code: 'ADMIN_LOCKED',
+          message: 'Kunci admin hanya bisa diubah dari perangkat utama yang sedang mengunci.',
+        },
+      });
+      return;
+    }
+
+    const updated = await systemRepository.setAdminLock(req.admin.sub, body.locked, deviceId);
+    await systemRepository.logAudit(
+      req.admin.sub,
+      body.locked ? 'ADMIN_LOCK_ENABLED' : 'ADMIN_LOCK_DISABLED',
+      `admin:${req.admin.username}`
+    );
+    res.json({ ok: true, data: updated, error: null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Admin (Asisten Tetap / AT) self-attendance status & 1-click daily check-in
+v1Router.get('/admin/self-attendance', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.admin) {
+      res.status(401).json({
+        ok: false,
+        data: null,
+        error: { code: 'UNAUTHORIZED', message: 'Sesi admin diperlukan.' },
+      });
+      return;
+    }
+    const status = await attendanceRepository.getAdminSelfAttendanceStatus(req.admin.sub);
+    res.json({ ok: true, data: status, error: null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+v1Router.post('/admin/self-attend', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.admin) {
+      res.status(401).json({
+        ok: false,
+        data: null,
+        error: { code: 'UNAUTHORIZED', message: 'Sesi admin diperlukan.' },
+      });
+      return;
+    }
+    const result = await attendanceRepository.recordAdminSelfAttendance(req.admin.sub);
+    await systemRepository.logAudit(
+      req.admin.sub,
+      'ADMIN_SELF_ATTEND',
+      `${result.member.code}:${result.member.name}`
+    );
+    const status = await attendanceRepository.getAdminSelfAttendanceStatus(req.admin.sub);
+    res.json({ ok: true, data: { result, status }, error: null });
+  } catch (err) {
+    const code = (err as Error & { code?: string }).code;
+    if (code === 'ALREADY_COMPLETED') {
+      res.status(409).json({
+        ok: false,
+        data: null,
+        error: { code: 'ALREADY_COMPLETED', message: (err as Error).message },
+      });
+      return;
+    }
+    if (code === 'KIOSK_CLOSED') {
+      res.status(403).json({
+        ok: false,
+        data: null,
+        error: { code: 'KIOSK_CLOSED', message: (err as Error).message },
+      });
+      return;
+    }
     next(err);
   }
 });
@@ -2873,69 +3069,16 @@ v1Router.put(
 v1Router.put(
   '/aslab/assistants/:memberId/admin-role',
   requireAdminAuth,
-  async (req: AuthenticatedRequest, res, next) => {
-    try {
-      res.setHeader('Cache-Control', 'no-store');
-      const memberId = Number(req.params.memberId);
-      const body = req.body as { isAdmin?: unknown } | undefined;
-      const isAdmin = Boolean(body?.isAdmin);
-
-      if (!Number.isSafeInteger(memberId) || memberId <= 0) {
-        res.status(400).json({
-          ok: false,
-          data: null,
-          error: { code: 'VALIDATION_ERROR', message: 'ID asisten tidak valid.' },
-        });
-        return;
-      }
-
-      const updated = await aslabRepository.setAssistantAdminRole(
-        memberId,
-        isAdmin,
-        req.admin?.username || ''
-      );
-      if (req.admin) {
-        await systemRepository.logAudit(
-          req.admin.sub,
-          isAdmin ? 'ASLAB_ROLE_GRANTED_ADMIN' : 'ASLAB_ROLE_REVOKED_ADMIN',
-          `${updated.code}:${updated.name}`
-        );
-      }
-      res.json({ ok: true, data: { assistant: updated }, error: null });
-    } catch (err) {
-      const msg = (err as Error).message;
-      if (msg === 'ASSISTANT_NOT_FOUND') {
-        res.status(404).json({
-          ok: false,
-          data: null,
-          error: { code: 'NOT_FOUND', message: 'Asisten tidak ditemukan.' },
-        });
-        return;
-      }
-      if (msg === 'ASSISTANT_NO_ACCOUNT') {
-        res.status(400).json({
-          ok: false,
-          data: null,
-          error: {
-            code: 'NO_ACCOUNT',
-            message: 'Asisten belum memiliki password akun. Atur password terlebih dahulu.',
-          },
-        });
-        return;
-      }
-      if (msg === 'CANNOT_REVOKE_SELF') {
-        res.status(400).json({
-          ok: false,
-          data: null,
-          error: {
-            code: 'CANNOT_REVOKE_SELF',
-            message: 'Anda tidak dapat mencabut role Admin dari akun yang sedang dipakai.',
-          },
-        });
-        return;
-      }
-      next(err);
-    }
+  async (_req: AuthenticatedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(403).json({
+      ok: false,
+      data: null,
+      error: {
+        code: 'SINGLE_ADMIN_ONLY',
+        message: 'Sistem hanya menggunakan 1 akun Admin (Asisten Tetap) dengan fitur Lock Admin.',
+      },
+    });
   }
 );
 

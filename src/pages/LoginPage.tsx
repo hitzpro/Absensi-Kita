@@ -181,11 +181,12 @@ export function LoginPage({
 
     try {
       const trimmedUsername = username.trim();
+      const deviceId = getOrCreateDeviceId();
       const endpoint = isSetupFlow ? '/auth/setup' : '/auth/login';
       const res = await apiRequest<{ token: string; admin: AdminUser }>(endpoint, {
         method: 'POST',
         authScope: 'none',
-        body: { username: trimmedUsername, password },
+        body: { username: trimmedUsername, password, deviceId },
       });
       writeStorage(STORAGE_REMEMBER_ADMIN, rememberAdmin ? trimmedUsername : null);
       setSessionToken(res.data.token);
@@ -200,9 +201,10 @@ export function LoginPage({
       const msg =
         err instanceof ApiError ? err.message : 'Gagal menghubungi server autentikasi.';
       setFormError(msg);
+      const isLocked = err instanceof ApiError && err.status === 403;
       pushToast({
-        type: err instanceof ApiError && err.status === 429 ? 'warning' : 'error',
-        title: isSetupFlow ? 'Gagal membuat admin' : 'Login gagal',
+        type: err instanceof ApiError && (err.status === 429 || err.status === 403) ? 'warning' : 'error',
+        title: isLocked ? 'Akun Admin Terkunci' : isSetupFlow ? 'Gagal membuat admin' : 'Login gagal',
         message: msg,
       });
     } finally {

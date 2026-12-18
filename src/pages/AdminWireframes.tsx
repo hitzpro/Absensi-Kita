@@ -15,6 +15,7 @@ import {
   KeyRound,
   LayoutGrid,
   List,
+  Lock,
   LogIn,
   LogOut,
   Maximize2,
@@ -32,6 +33,7 @@ import {
   Smartphone,
   Table2,
   Trash2,
+  Unlock,
   Upload,
   UserCheck,
   Users,
@@ -55,6 +57,7 @@ import { PORTAL_PROFILE_LABELS, type UserProfileType } from '../config/userPorta
 import { apiDownload, apiRequest, ApiError } from '../services/api';
 import { useTheme } from '../theme/ThemeContext';
 import type { DataViewMode } from '../theme/themeConfig';
+import { getOrCreateDeviceId } from '../utils/deviceId';
 
 interface AttendanceRow {
   id: number;
@@ -101,6 +104,28 @@ interface DashboardSnapshot {
   latestAttendanceId: number;
   latestMemberId: number;
   recent: AttendanceRow[];
+}
+
+interface AdminLockState {
+  isLocked: boolean;
+  lockedDeviceId: string;
+  lockedDate: string;
+  lockedAt: string | null;
+  isOwnDevice: boolean;
+  autoUnlockTime: string;
+  isShift1Window: boolean;
+}
+
+interface AdminSelfAttendanceStatus {
+  adminUsername: string;
+  memberId: number | null;
+  memberName: string;
+  memberCode: string;
+  todayDate: string;
+  todayLabel: string;
+  checkedIn: boolean;
+  checkInTime: string | null;
+  status: 'on_time' | 'late' | null;
 }
 
 interface OperationalSettings {
@@ -335,6 +360,10 @@ export function DashboardWireframe() {
   const { pushToast } = useToast();
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
+  const [adminLock, setAdminLock] = useState<AdminLockState | null>(null);
+  const [togglingLock, setTogglingLock] = useState(false);
+  const [selfAtt, setSelfAtt] = useState<AdminSelfAttendanceStatus | null>(null);
+  const [submittingSelfAtt, setSubmittingSelfAtt] = useState(false);
 
   const [recentSearch, setRecentSearch] = useState('');
   const [recentViewMode, setRecentViewMode] = useState<'table' | 'list'>('table');
@@ -360,15 +389,26 @@ export function DashboardWireframe() {
     async (silent = false) => {
       if (!silent) setLoading(true);
       try {
-        const res = await apiRequest<DashboardSnapshot>('/dashboard');
-        setSnapshot(res.data);
-      } catch (err) {
-        if (!silent) {
+        const deviceId = getOrCreateDeviceId();
+        const [dashRes, lockRes, selfRes] = await Promise.allSettled([
+          apiRequest<DashboardSnapshot>('/dashboard'),
+          apiRequest<AdminLockState>(`/admin/lock?deviceId=${encodeURIComponent(deviceId)}`),
+          apiRequest<AdminSelfAttendanceStatus>('/admin/self-attendance'),
+        ]);
+        if (dashRes.status === 'fulfilled') {
+          setSnapshot(dashRes.value.data);
+        } else if (!silent) {
           pushToast({
             type: 'error',
             title: 'Gagal memuat dashboard',
-            message: err instanceof ApiError ? err.message : undefined,
+            message: dashRes.reason instanceof ApiError ? dashRes.reason.message : undefined,
           });
+        }
+        if (lockRes.status === 'fulfilled') {
+          setAdminLock(lockRes.value.data);
+        }
+        if (selfRes.status === 'fulfilled') {
+          setSelfAtt(selfRes.value.data);
         }
       } finally {
         if (!silent) setLoading(false);
@@ -376,6 +416,64 @@ export function DashboardWireframe() {
     },
     [pushToast]
   );
+
+  const handleToggleAdminLock = async () => {
+    if (togglingLock) return;
+    const nextLocked = !(adminLock?.isLocked ?? false);
+    setTogglingLock(true);
+    try {
+      const deviceId = getOrCreateDeviceId();
+      const res = await apiRequest<AdminLockState>('/admin/lock', {
+        method: 'PUT',
+        body: { locked: nextLocked, deviceId },
+      });
+      setAdminLock(res.data);
+      pushToast({
+        type: nextLocked ? 'success' : 'info',
+        title: nextLocked ? 'Lock Admin diaktifkan' : 'Lock Admin dinonaktifkan',
+        message: nextLocked
+          ? 'Perangkat lain diblokir login hingga pukul 18:00 WIB atau kunci dimatikan.'
+          : 'Akun admin kini dapat digunakan dari perangkat lain.',
+      });
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Gagal mengubah Lock Admin',
+        message: err instanceof ApiError ? err.message : undefined,
+      });
+    } finally {
+      setTogglingLock(false);
+    }
+  };
+
+  const handleAdminSelfAttend = async () => {
+    if (submittingSelfAtt || selfAtt?.checkedIn) return;
+    setSubmittingSelfAtt(true);
+    try {
+      const res = await apiRequest<{
+        result: { timeLabel: string; status: 'on_time' | 'late'; member: { name: string } };
+        status: AdminSelfAttendanceStatus;
+      }>('/admin/self-attend', {
+        method: 'POST',
+      });
+      setSelfAtt(res.data.status);
+      pushToast({
+        type: 'success',
+        title: 'Absensi AT tercatat',
+        message: `${res.data.result.member.name} tercatat hadir pukul ${res.data.result.timeLabel}.`,
+      });
+      void loadDashboard(true);
+    } catch (err) {
+      pushToast({
+        type: err instanceof ApiError && err.status === 409 ? 'info' : 'error',
+        title: 'Absensi AT gagal',
+        message: err instanceof ApiError ? err.message : undefined,
+      });
+      void loadDashboard(true);
+    } finally {
+      setSubmittingSelfAtt(false);
+    }
+  };
 
   useEffect(() => {
     void loadDashboard(false);
@@ -427,6 +525,110 @@ export function DashboardWireframe() {
         >
           <RefreshCw className={`w-4 h-4 shrink-0 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
         </Button>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {/* Lock Admin Device Switch */}
+        <div className="flex items-center justify-between gap-4 p-4 rounded-[var(--radius-lg)] bg-[var(--color-bg)] border border-[var(--color-border)]">
+          <div className="flex items-start gap-3 min-w-0 text-left">
+            <div
+              className={`w-9 h-9 rounded-[var(--radius-md)] flex items-center justify-center shrink-0 border ${
+                adminLock?.isLocked
+                  ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] border-[var(--color-accent)]'
+                  : 'bg-[var(--color-surface-muted)] text-[var(--color-text-muted)] border-[var(--color-border)]'
+              }`}
+            >
+              {adminLock?.isLocked ? (
+                <Lock className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <Unlock className="w-4 h-4" aria-hidden="true" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <p className="text-sm font-semibold text-[var(--color-text)]">Lock Admin</p>
+                <Badge
+                  variant={adminLock?.isLocked ? 'success' : 'neutral'}
+                  label={adminLock?.isLocked ? 'Terkunci' : 'Terbuka'}
+                />
+              </div>
+              <p className="mt-0.5 text-xs text-[var(--color-text-muted)] leading-relaxed">
+                {adminLock?.isLocked
+                  ? 'Perangkat lain diblokir login. Otomatis nonaktif pukul 18:00 WIB.'
+                  : 'Otomatis aktif saat login Shift 1 (07:00–09:30) & mati pukul 18:00 WIB.'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(adminLock?.isLocked)}
+            aria-label="Aktifkan atau nonaktifkan Lock Admin"
+            disabled={togglingLock || (Boolean(adminLock?.isLocked) && !adminLock?.isOwnDevice)}
+            onClick={() => void handleToggleAdminLock()}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-50 ${
+              adminLock?.isLocked
+                ? 'bg-[var(--color-accent)] border-[var(--color-accent)]'
+                : 'bg-slate-200 dark:bg-slate-700 border-slate-300 dark:border-slate-600'
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full shadow-xs transition-transform ${
+                adminLock?.isLocked
+                  ? 'translate-x-[22px] bg-[var(--color-accent-text)]'
+                  : 'translate-x-[3px] bg-white dark:bg-slate-300'
+              }`}
+            />
+          </button>
+        </div>
+
+        {/* Admin (Asisten Tetap / AT) Self-Attendance */}
+        <div className="flex items-center justify-between gap-4 p-4 rounded-[var(--radius-lg)] bg-[var(--color-bg)] border border-[var(--color-border)]">
+          <div className="flex items-start gap-3 min-w-0 text-left">
+            <div
+              className={`w-9 h-9 rounded-[var(--radius-md)] flex items-center justify-center shrink-0 border ${
+                selfAtt?.checkedIn
+                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                  : 'bg-[var(--color-surface-muted)] text-[var(--color-text-muted)] border-[var(--color-border)]'
+              }`}
+            >
+              {selfAtt?.checkedIn ? (
+                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <UserCheck className="w-4 h-4" aria-hidden="true" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <p className="text-sm font-semibold text-[var(--color-text)]">
+                  Absen Asisten Tetap (AT)
+                </p>
+                {selfAtt?.checkedIn && (
+                  <Badge
+                    variant={selfAtt.status === 'late' ? 'warning' : 'success'}
+                    label={`Hadir · ${selfAtt.checkInTime || '--:--'}`}
+                  />
+                )}
+              </div>
+              <p className="mt-0.5 text-xs text-[var(--color-text-muted)] leading-relaxed truncate">
+                {selfAtt?.checkedIn
+                  ? `${selfAtt.memberName} sudah tercatat hadir hari ini.`
+                  : `Catat kehadiran hari ini untuk ${selfAtt?.memberName || 'Admin AT'}.`}
+              </p>
+            </div>
+          </div>
+          <Button
+            size="sm"
+            variant={selfAtt?.checkedIn ? 'outline' : 'primary'}
+            loading={submittingSelfAtt}
+            disabled={Boolean(selfAtt?.checkedIn)}
+            onClick={() => void handleAdminSelfAttend()}
+            className="shrink-0"
+          >
+            <LogIn className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            {selfAtt?.checkedIn ? 'Sudah Absen' : 'Absen AT'}
+          </Button>
+        </div>
       </div>
 
       {draftTheme.showDashboardKpi && (

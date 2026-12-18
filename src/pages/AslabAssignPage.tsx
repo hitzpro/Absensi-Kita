@@ -160,7 +160,6 @@ export function AslabAssignPage() {
   const [editPasswordInput, setEditPasswordInput] = useState('');
   const [showEditPassword, setShowEditPassword] = useState(false);
   const [savingEditPassword, setSavingEditPassword] = useState(false);
-  const [togglingRoleId, setTogglingRoleId] = useState<number | null>(null);
 
   const importFileRef = useRef<HTMLInputElement | null>(null);
 
@@ -895,45 +894,6 @@ export function AslabAssignPage() {
     }
   };
 
-  const handleToggleAssistantAdminRole = useCallback(
-    async (member: { id: number; name: string; isAdmin?: boolean }) => {
-      const nextIsAdmin = !member.isAdmin;
-      setTogglingRoleId(member.id);
-      try {
-        await apiRequest(`/aslab/assistants/${member.id}/admin-role`, {
-          method: 'PUT',
-          body: { isAdmin: nextIsAdmin },
-        });
-        setDayState((prev) =>
-          prev
-            ? {
-                ...prev,
-                allMembers: prev.allMembers.map((m) =>
-                  m.id === member.id ? { ...m, isAdmin: nextIsAdmin } : m
-                ),
-              }
-            : prev
-        );
-        pushToast({
-          type: 'success',
-          title: nextIsAdmin ? 'Role Admin diberikan' : 'Role Admin dicabut',
-          message: nextIsAdmin
-            ? `${member.name} kini bisa login sebagai Admin menggunakan nama & passwordnya.`
-            : `${member.name} kembali menjadi Asisten biasa.`,
-        });
-      } catch (err) {
-        pushToast({
-          type: 'error',
-          title: 'Gagal mengubah role',
-          message: err instanceof ApiError ? err.message : undefined,
-        });
-      } finally {
-        setTogglingRoleId(null);
-      }
-    },
-    [pushToast]
-  );
-
   const allAssistants = useMemo(() => dayState?.allMembers || [], [dayState?.allMembers]);
   const totalAssistantPages = Math.max(1, Math.ceil(allAssistants.length / ASSISTANTS_PAGE_SIZE));
   const safeAssistantsPage = Math.min(assistantsPage, totalAssistantPages);
@@ -968,42 +928,6 @@ export function AslabAssignPage() {
         ),
       },
       {
-        key: 'role',
-        header: 'Role Admin',
-        render: (row) => {
-          const isAdmin = Boolean(row.isAdmin);
-          const busy = togglingRoleId === row.id;
-          return (
-            <div className="inline-flex items-center gap-2">
-              <button
-                type="button"
-                role="switch"
-                aria-checked={isAdmin}
-                aria-label={`Berikan atau cabut role Admin untuk ${row.name}`}
-                disabled={busy}
-                onClick={() => void handleToggleAssistantAdminRole(row)}
-                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-50 ${
-                  isAdmin
-                    ? 'bg-[var(--color-accent)] border-[var(--color-accent)]'
-                    : 'bg-slate-200 dark:bg-slate-700 border-slate-300 dark:border-slate-600'
-                }`}
-              >
-                <span
-                  className={`inline-block h-3.5 w-3.5 transform rounded-full shadow-xs transition-transform ${
-                    isAdmin
-                      ? 'translate-x-[17px] bg-[var(--color-accent-text)]'
-                      : 'translate-x-[2px] bg-white dark:bg-slate-300'
-                  }`}
-                />
-              </button>
-              <span className="text-xs text-[var(--color-text-muted)]">
-                {isAdmin ? 'Admin' : 'Asisten'}
-              </span>
-            </div>
-          );
-        },
-      },
-      {
         key: 'password',
         header: 'Password',
         align: 'right',
@@ -1028,7 +952,7 @@ export function AslabAssignPage() {
         ),
       },
     ],
-    [handleToggleAssistantAdminRole, togglingRoleId]
+    []
   );
 
   const attendeeColumns = useMemo<Array<TableColumn<AttendeeTableRow>>>(

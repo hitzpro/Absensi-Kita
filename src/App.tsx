@@ -283,7 +283,7 @@ function AppShell() {
         authenticated: boolean;
         token?: string | null;
         admin: AdminUser | null;
-      }>('/auth/status'),
+      }>(`/auth/status?deviceId=${encodeURIComponent(currentDeviceId)}`),
       apiRequest<{ config: Partial<UserPortalConfig> | null }>('/user-portal'),
       apiRequest<{ config: Partial<ScheduleSopConfig> | null }>('/schedule-sop'),
       apiRequest<{ authenticated: boolean; token: string | null }>(

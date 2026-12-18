@@ -85,13 +85,27 @@ export function requireAdminAuth(
   next();
 }
 
+export const MEMBER_COOKIE_NAME = 'oa_member_session';
+
+export function extractMemberToken(req: Request): { token: string; fromCookie: boolean } {
+  const authHeader = req.header('authorization') || '';
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (bearer) {
+    return { token: bearer, fromCookie: false };
+  }
+  const cookieToken = parseCookieValue(req.headers.cookie, MEMBER_COOKIE_NAME);
+  if (cookieToken) {
+    return { token: cookieToken, fromCookie: true };
+  }
+  return { token: '', fromCookie: false };
+}
+
 export function requireMemberAuth(
   req: AuthenticatedRequest,
   res: Response,
   next: NextFunction
 ): void {
-  const authHeader = req.header('authorization') || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const { token, fromCookie } = extractMemberToken(req);
 
   if (!token) {
     res.status(401).json({
@@ -100,6 +114,18 @@ export function requireMemberAuth(
       error: {
         code: 'UNAUTHORIZED',
         message: 'Sesi pengguna diperlukan. Silakan login terlebih dahulu.',
+      },
+    });
+    return;
+  }
+
+  if (fromCookie && MUTATING_METHODS.has(req.method.toUpperCase()) && !hasValidSameOriginCheck(req)) {
+    res.status(403).json({
+      ok: false,
+      data: null,
+      error: {
+        code: 'CSRF_CHECK_FAILED',
+        message: 'Asal permintaan tidak valid.',
       },
     });
     return;
