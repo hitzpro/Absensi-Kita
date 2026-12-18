@@ -151,23 +151,16 @@ export async function runMigrations(): Promise<void> {
   const schemaSql = db.dialect === 'postgres' ? POSTGRES_SCHEMA_SQL : SQLITE_SCHEMA_SQL;
   await db.execRaw(schemaSql);
 
-  const existingMigration = await db.query<{ version: string }>(
-    'SELECT version FROM schema_migrations WHERE version = ?',
+  await db.execute(
+    'INSERT INTO schema_migrations (version) VALUES (?) ON CONFLICT (version) DO NOTHING',
     ['001_initial_schema']
   );
 
-  if (existingMigration.length === 0) {
-    await db.execute('INSERT INTO schema_migrations (version) VALUES (?)', ['001_initial_schema']);
-  }
-
   for (const [key, value] of DEFAULT_SETTINGS) {
-    const existingSetting = await db.query<{ key: string }>(
-      'SELECT key FROM settings WHERE key = ?',
-      [key]
+    await db.execute(
+      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING',
+      [key, value]
     );
-    if (existingSetting.length === 0) {
-      await db.execute('INSERT INTO settings (key, value) VALUES (?, ?)', [key, value]);
-    }
   }
 
   // Seed initial admin only when explicitly provided via .env
@@ -178,10 +171,10 @@ export async function runMigrations(): Promise<void> {
     );
     if (existingAdmin.length === 0) {
       const passwordHash = await hashPassword(env.security.seedAdminPassword);
-      await db.execute('INSERT INTO admins (username, password_hash) VALUES (?, ?)', [
-        env.security.seedAdminUser,
-        passwordHash,
-      ]);
+      await db.execute(
+        'INSERT INTO admins (username, password_hash) VALUES (?, ?) ON CONFLICT (username) DO NOTHING',
+        [env.security.seedAdminUser, passwordHash]
+      );
     }
   }
 }

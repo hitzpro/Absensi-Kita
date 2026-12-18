@@ -3,6 +3,19 @@ import 'dotenv/config';
 
 export type DbDialect = 'postgres' | 'sqlite';
 
+const supabaseUrl = (
+  process.env.SUPABASE_URL ||
+  process.env.NEXT_PUBLIC_SUPABASE_URL ||
+  process.env.VITE_SUPABASE_URL ||
+  ''
+).trim();
+const supabaseServiceRoleKey = (
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  process.env.SUPABASE_SERVICE_KEY ||
+  ''
+).trim();
+const useSupabaseApi = Boolean(supabaseUrl && supabaseServiceRoleKey);
+
 const databaseUrl = (process.env.DATABASE_URL || process.env.POSTGRES_URL || '').trim();
 const isVercel = process.env.VERCEL === '1';
 
@@ -10,6 +23,9 @@ function resolveDialect(): DbDialect {
   const configured = (process.env.DB_CLIENT || '').trim().toLowerCase();
   if (configured === 'sqlite') {
     return 'sqlite';
+  }
+  if (useSupabaseApi) {
+    return 'postgres';
   }
   if (databaseUrl) {
     return 'postgres';
@@ -50,6 +66,11 @@ export const env = {
     .split(',')
     .map((o) => o.trim())
     .filter(Boolean),
+  supabase: {
+    enabled: useSupabaseApi,
+    url: supabaseUrl,
+    serviceRoleKey: supabaseServiceRoleKey,
+  },
   db: {
     dialect: resolveDialect(),
     databaseUrl,

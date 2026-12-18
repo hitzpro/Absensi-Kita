@@ -58,14 +58,8 @@ export async function runStage6Migrations(): Promise<void> {
     await db.execRaw(SQLITE_TABLES_SQL);
   }
 
-  const existingMigration = await db.query<{ version: string }>(
-    'SELECT version FROM schema_migrations WHERE version = ?',
+  await db.execute(
+    'INSERT INTO schema_migrations (version) VALUES (?) ON CONFLICT (version) DO NOTHING',
     ['003_rfid_qr_messages_device_lock']
   );
-
-  if (existingMigration.length === 0) {
-    await db.execute('INSERT INTO schema_migrations (version) VALUES (?)', [
-      '003_rfid_qr_messages_device_lock',
-    ]);
-  }
 }

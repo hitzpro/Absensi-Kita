@@ -114,7 +114,7 @@ v1Router.get('/health', async (_req, res, next) => {
       ok: true,
       data: {
         status: 'healthy',
-        database: snapshot.dialect,
+        database: env.supabase.enabled ? 'supabase' : snapshot.dialect,
         dbLatencyMs: snapshot.dbLatencyMs,
         migrationsApplied: snapshot.migrations,
         tables: snapshot.tableCounts,

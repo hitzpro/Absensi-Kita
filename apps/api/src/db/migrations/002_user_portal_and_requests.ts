@@ -87,14 +87,8 @@ export async function runPortalMigrations(): Promise<void> {
   const schemaSql = db.dialect === 'postgres' ? POSTGRES_PORTAL_SQL : SQLITE_PORTAL_SQL;
   await db.execRaw(schemaSql);
 
-  const existingMigration = await db.query<{ version: string }>(
-    'SELECT version FROM schema_migrations WHERE version = ?',
+  await db.execute(
+    'INSERT INTO schema_migrations (version) VALUES (?) ON CONFLICT (version) DO NOTHING',
     ['002_user_portal_and_requests']
   );
-
-  if (existingMigration.length === 0) {
-    await db.execute('INSERT INTO schema_migrations (version) VALUES (?)', [
-      '002_user_portal_and_requests',
-    ]);
-  }
 }

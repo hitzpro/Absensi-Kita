@@ -29,14 +29,10 @@ export async function runAslabMigrations(): Promise<void> {
   const schemaSql = db.dialect === 'postgres' ? POSTGRES_ASLAB_SQL : SQLITE_ASLAB_SQL;
   await db.execRaw(schemaSql);
 
-  const existingMigration = await db.query<{ version: string }>(
-    'SELECT version FROM schema_migrations WHERE version = ?',
+  await db.execute(
+    'INSERT INTO schema_migrations (version) VALUES (?) ON CONFLICT (version) DO NOTHING',
     ['004_aslab_mode']
   );
-
-  if (existingMigration.length === 0) {
-    await db.execute('INSERT INTO schema_migrations (version) VALUES (?)', ['004_aslab_mode']);
-  }
 
   // Ensure default Aslab settings exist
   const defaultSettings: Array<[string, string]> = [
@@ -45,10 +41,10 @@ export async function runAslabMigrations(): Promise<void> {
   ];
 
   for (const [key, value] of defaultSettings) {
-    const existing = await db.query<{ key: string }>('SELECT key FROM settings WHERE key = ?', [key]);
-    if (existing.length === 0) {
-      await db.execute('INSERT INTO settings (key, value) VALUES (?, ?)', [key, value]);
-    }
+    await db.execute(
+      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING',
+      [key, value]
+    );
   }
 
   // Seed ONLY the default initial Admin account when admins table is empty (no dummy user/assistant accounts).
@@ -60,22 +56,12 @@ export async function runAslabMigrations(): Promise<void> {
     const defaultAdminUser = env.security.seedAdminUser || 'admin';
     const defaultAdminPass = env.security.seedAdminPassword || 'admin1234';
     const passwordHash = await hashPassword(defaultAdminPass);
-    await db.execute('INSERT INTO admins (username, password_hash) VALUES (?, ?)', [
-      defaultAdminUser,
-      passwordHash,
-    ]);
-
-    const existingFlag = await db.query<{ key: string }>(
-      "SELECT key FROM settings WHERE key = 'admin_force_credential_update'"
+    await db.execute(
+      'INSERT INTO admins (username, password_hash) VALUES (?, ?) ON CONFLICT (username) DO NOTHING',
+      [defaultAdminUser, passwordHash]
     );
-    if (existingFlag.length === 0) {
-      await db.execute(
-        "INSERT INTO settings (key, value) VALUES ('admin_force_credential_update', 'true')"
-      );
-    } else {
-      await db.execute(
-        "UPDATE settings SET value = 'true' WHERE key = 'admin_force_credential_update'"
-      );
-    }
+    await db.execute(
+      "INSERT INTO settings (key, value) VALUES ('admin_force_credential_update', 'true') ON CONFLICT (key) DO NOTHING"
+    );
   }
 }

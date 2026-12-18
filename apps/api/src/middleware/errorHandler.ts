@@ -1,5 +1,4 @@
 import type { NextFunction, Request, Response } from 'express';
-import { env } from '../config/env.js';
 
 export function apiNotFoundHandler(_req: Request, res: Response): void {
   res.status(404).json({
@@ -38,24 +37,30 @@ export function apiErrorHandler(
       data: null,
       error: {
         code: 'PAYLOAD_TOO_LARGE',
-        message: 'Ukuran permintaan melebihi batas maksimal (64 KB).',
+        message: 'Ukuran permintaan melebihi batas maksimal (512 KB).',
       },
     });
     return;
   }
 
+  console.error('[API Error]', err);
+
   const status = typeof errObj?.status === 'number' && errObj.status >= 400 ? errObj.status : 500;
-  if (!env.isProd) {
-    console.error('[API Error]', err);
-  }
+  const rawMessage = typeof errObj?.message === 'string' ? errObj.message : '';
+  const isSafeConfigMessage =
+    status === 503 &&
+    (rawMessage.includes('oa_db_query') ||
+      rawMessage.includes('Database belum dikonfigurasi') ||
+      rawMessage.includes('Supabase DB error'));
 
   res.status(status).json({
     ok: false,
     data: null,
     error: {
       code: status === 503 ? 'SERVICE_UNAVAILABLE' : 'INTERNAL_ERROR',
-      message:
-        status === 503
+      message: isSafeConfigMessage
+        ? rawMessage
+        : status === 503
           ? 'Layanan basis data sedang tidak dapat dijangkau.'
           : 'Terjadi kesalahan internal pada server.',
     },

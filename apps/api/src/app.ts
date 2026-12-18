@@ -21,7 +21,22 @@ export function createApiApp(): Express {
   app.use(requestTelemetryMiddleware);
   app.use(express.json({ limit: '512kb' }));
 
-  // Ensure DB schema migrations have run before serving any API route
+  // Fast liveness probe before DB init so Vercel serverless health can always be checked independently
+  app.get('/api/v1/health/live', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      data: {
+        status: 'alive',
+        provider: env.supabase.enabled ? 'supabase' : env.db.dialect,
+        uptimeSeconds: Math.floor(process.uptime()),
+        serverTime: new Date().toISOString(),
+      },
+      error: null,
+    });
+  });
+
+  // Ensure DB schema migrations have run before serving any DB-backed API route
   app.use('/api/v1', async (_req, _res, next) => {
     try {
       await ensureDbInitialized();
