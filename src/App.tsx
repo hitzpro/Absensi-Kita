@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   CalendarClock,
   CalendarRange,
+  CheckCircle2,
   ChevronDown,
   ClipboardCheck,
   Eye,
@@ -28,6 +29,7 @@ import { ToastProvider, useToast } from './components/ui/Toast';
 import { readLocalAslabMode, writeLocalAslabMode } from './config/aslabConfig';
 import {
   DEFAULT_SCHEDULE_SOP_CONFIG,
+  getCurrentWeekdayKey,
   mergeScheduleSopConfig,
   type ScheduleSopConfig,
 } from './config/scheduleSopConfig';
@@ -45,6 +47,7 @@ import {
   SettingsWireframe,
 } from './pages/AdminWireframes';
 import { AslabAssignPage } from './pages/AslabAssignPage';
+import { AslabSettingsPage } from './pages/AslabSettingsPage';
 import { ErrorPage } from './pages/ErrorPages';
 import { FullScreenThemeEditor } from './pages/FullScreenThemeEditor';
 import { LoginPage, type AdminUser } from './pages/LoginPage';
@@ -54,9 +57,58 @@ import { ThemeEditorPage } from './pages/ThemeEditorPage';
 import { UserPortalConfigPage } from './pages/UserPortalConfigPage';
 import { UserPortalWireframe } from './pages/UserPortalWireframe';
 import { apiRequest, ApiError, setSessionToken, setUserSessionToken } from './services/api';
+import {
+  clearAllClientCache,
+  fetchAndCache,
+  getCachedData,
+  invalidateCache,
+  invalidateCachePrefix,
+  setCachedData,
+} from './services/clientCache';
 import { ThemeProvider, useTheme } from './theme/ThemeContext';
-import type { AdminPageId, SidebarItemConfig } from './theme/themeConfig';
+import {
+  applyAslabThemeFlag,
+  type AdminPageId,
+  type SidebarItemConfig,
+  type ThemeBundle,
+  type ThemeConfig,
+} from './theme/themeConfig';
 import { getOrCreateDeviceId } from './utils/deviceId';
+
+interface AdminSelfAttendanceStatus {
+  adminUsername: string;
+  memberId: number | null;
+  memberName: string;
+  memberCode: string;
+  todayDate: string;
+  todayLabel: string;
+  checkedIn: boolean;
+  checkInTime: string | null;
+  status: 'on_time' | 'late' | null;
+}
+
+interface BootstrapResponse {
+  auth: {
+    needsSetup: boolean;
+    showDefaultAdminHint: boolean;
+    authenticated: boolean;
+    token: string | null;
+    admin: AdminUser | null;
+  };
+  userSession: {
+    authenticated: boolean;
+    token: string | null;
+  };
+  aslabMode: boolean;
+  userPortalConfig: Partial<UserPortalConfig> | null;
+  scheduleSopConfig: Partial<ScheduleSopConfig> | null;
+  theme: {
+    bundle: ThemeBundle | null;
+    legacyTheme: Partial<ThemeConfig> | null;
+    organizationName: string;
+    organizationLogo?: string;
+  };
+}
 
 const NAV_ICONS: Record<AdminPageId, typeof LayoutDashboard> = {
   dashboard: LayoutDashboard,
@@ -79,13 +131,14 @@ const STANDARD_MENU_GROUPS: Array<{ title: string; ids: AdminPageId[] }> = [
 ];
 
 const ASLAB_MENU_GROUPS: Array<{ title: string; ids: AdminPageId[] }> = [
-  { title: 'Menu Aslab', ids: ['dashboard', 'kiosk', 'assign'] },
+  { title: 'Menu Aslab', ids: ['dashboard', 'kiosk', 'assign', 'settings'] },
 ];
 
 const ASLAB_SIDEBAR_ITEMS: SidebarItemConfig[] = [
   { id: 'dashboard', label: 'Dashboard', visible: true },
   { id: 'kiosk', label: 'Layar Kiosk', visible: true },
   { id: 'assign', label: 'Assign', visible: true },
+  { id: 'settings', label: 'Pengaturan', visible: true },
 ];
 
 function CapsuleDock({
@@ -171,11 +224,12 @@ function CapsuleDock({
 
 function AppShell() {
   const { pushToast } = useToast();
-  const { draftTheme, editorSession } = useTheme();
+  const { draftTheme, editorSession, hydrateThemePayload } = useTheme();
 
   const [pathname, setPathname] = useState<string>(() => window.location.pathname || '/');
   const [authChecked, setAuthChecked] = useState(false);
-  const [needsSetup, setNeedsSetup] = useState(true);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [showDefaultAdminHint, setShowDefaultAdminHint] = useState(false);
   const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
 
   const [userPortalConfig, setUserPortalConfig] = useState<UserPortalConfig>(
@@ -191,8 +245,13 @@ function AppShell() {
   );
   const [scheduleSopSaving, setScheduleSopSaving] = useState(false);
 
-  const [aslabMode, setAslabMode] = useState<boolean>(() => readLocalAslabMode());
+  const [aslabMode, setAslabMode] = useState<boolean>(() => {
+    const initial = readLocalAslabMode();
+    applyAslabThemeFlag(initial);
+    return initial;
+  });
   const [activePage, setActivePage] = useState<AdminPageId>('dashboard');
+  const [requestedArchiveDate, setRequestedArchiveDate] = useState<string | undefined>(undefined);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() =>
     Object.fromEntries([...STANDARD_MENU_GROUPS, ...ASLAB_MENU_GROUPS].map((g) => [g.title, true]))
@@ -202,12 +261,44 @@ function AppShell() {
     () => new URLSearchParams(window.location.search).get('action') === 'scan'
   );
 
+  // AT (Asisten Tetap / Admin) self-attendance banner state
+  const [atStatus, setAtStatus] = useState<AdminSelfAttendanceStatus | null>(() =>
+    getCachedData<AdminSelfAttendanceStatus>('admin_self_attendance')
+  );
+  const [atBannerPhase, setAtBannerPhase] = useState<'idle' | 'late' | 'present' | 'dismissed'>('idle');
+  const [atSubmitting, setAtSubmitting] = useState(false);
+  const [dashboardRefreshTick, setDashboardRefreshTick] = useState(0);
+  const atDismissTimerRef = useRef<number | null>(null);
+
   // Forced credential change modal state for default initial admin
   const [credNewUsername, setCredNewUsername] = useState('');
   const [credNewPassword, setCredNewPassword] = useState('');
   const [showCredPassword, setShowCredPassword] = useState(false);
   const [savingCreds, setSavingCreds] = useState(false);
   const [credError, setCredError] = useState<string | null>(null);
+
+  // Keep Mode Aslab DESIGN.md theme flag synchronized with document root
+  useEffect(() => {
+    applyAslabThemeFlag(aslabMode);
+  }, [aslabMode]);
+
+  // Listen to browser back/forward navigation
+  useEffect(() => {
+    const onPopState = () => {
+      setPathname(window.location.pathname || '/');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Cleanup AT banner dismiss timer on unmount
+  useEffect(() => {
+    return () => {
+      if (atDismissTimerRef.current !== null) {
+        window.clearTimeout(atDismissTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleUpdateInitialAdminCredentials = async (e: FormEvent) => {
     e.preventDefault();
@@ -229,6 +320,7 @@ function AppShell() {
       });
       setSessionToken(res.data.token);
       setAdminUser(res.data.admin);
+      setShowDefaultAdminHint(false);
       setCredNewUsername('');
       setCredNewPassword('');
       setShowCredPassword(false);
@@ -249,9 +341,12 @@ function AppShell() {
   const handleAslabModeChange = useCallback((enabled: boolean) => {
     setAslabMode(enabled);
     writeLocalAslabMode(enabled);
+    applyAslabThemeFlag(enabled);
     if (enabled) {
       setActivePage((prev) =>
-        prev === 'dashboard' || prev === 'kiosk' || prev === 'assign' ? prev : 'dashboard'
+        prev === 'dashboard' || prev === 'kiosk' || prev === 'assign' || prev === 'settings'
+          ? prev
+          : 'dashboard'
       );
     }
     void apiRequest('/aslab/mode', {
@@ -270,76 +365,130 @@ function AppShell() {
     }
   }, []);
 
+  // Load AT (Admin) self-attendance status when admin session is active
+  useEffect(() => {
+    if (!adminUser) {
+      setAtStatus(null);
+      setAtBannerPhase('idle');
+      return;
+    }
+    let active = true;
+    fetchAndCache<AdminSelfAttendanceStatus>('admin_self_attendance', '/admin/self-attendance')
+      .then((res) => {
+        if (!active) return;
+        setAtStatus(res.data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [adminUser]);
+
+  const handleAtSelfAttend = useCallback(async () => {
+    if (atSubmitting) return;
+    setAtSubmitting(true);
+    try {
+      const res = await apiRequest<{
+        result: { status: 'on_time' | 'late'; timeLabel: string };
+        status: AdminSelfAttendanceStatus;
+      }>('/admin/self-attend', { method: 'POST' });
+
+      setAtStatus(res.data.status);
+      setCachedData('admin_self_attendance', res.data.status);
+      invalidateCache('dashboard_snapshot');
+      invalidateCachePrefix('aslab_day:');
+      setDashboardRefreshTick((t) => t + 1);
+
+      const isLate = res.data.result?.status === 'late' || res.data.status?.status === 'late';
+      setAtBannerPhase(isLate ? 'late' : 'present');
+
+      if (atDismissTimerRef.current !== null) {
+        window.clearTimeout(atDismissTimerRef.current);
+      }
+      atDismissTimerRef.current = window.setTimeout(() => {
+        setAtBannerPhase('dismissed');
+      }, 5000);
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Gagal mencatat absensi AT.';
+      pushToast({ type: 'error', title: 'Gagal Absen', message: msg });
+    } finally {
+      setAtSubmitting(false);
+    }
+  }, [atSubmitting, pushToast]);
+
+  // Single fast combined bootstrap request on startup
   useEffect(() => {
     let active = true;
     const currentDeviceId = getOrCreateDeviceId();
     const initialPath = window.location.pathname || '/';
+    const isInitialAdminRoute =
+      initialPath === '/login-admin' || initialPath === '/login-admin/';
     const initialActionScan =
       new URLSearchParams(window.location.search).get('action') === 'scan';
 
-    Promise.allSettled([
-      apiRequest<{
-        needsSetup: boolean;
-        authenticated: boolean;
-        token?: string | null;
-        admin: AdminUser | null;
-      }>(`/auth/status?deviceId=${encodeURIComponent(currentDeviceId)}`),
-      apiRequest<{ config: Partial<UserPortalConfig> | null }>('/user-portal'),
-      apiRequest<{ config: Partial<ScheduleSopConfig> | null }>('/schedule-sop'),
-      apiRequest<{ authenticated: boolean; token: string | null }>(
-        `/user/session?deviceId=${encodeURIComponent(currentDeviceId)}`,
-        { authScope: 'none' }
-      ),
-      apiRequest<{ enabled: boolean }>('/aslab/mode', { authScope: 'none' }),
-    ])
-      .then(([authResult, portalResult, scheduleResult, userSessionResult, aslabResult]) => {
+    const safetyTimer = window.setTimeout(() => {
+      if (active) setAuthChecked(true);
+    }, 6500);
+
+    apiRequest<BootstrapResponse>(
+      `/bootstrap?deviceId=${encodeURIComponent(currentDeviceId)}`,
+      { retries: 0 }
+    )
+      .then((res) => {
         if (!active) return;
-        let hasAdmin = false;
-        if (authResult.status === 'fulfilled') {
-          setNeedsSetup(authResult.value.data.needsSetup);
-          hasAdmin = authResult.value.data.authenticated;
-          if (hasAdmin && authResult.value.data.token) {
-            setSessionToken(authResult.value.data.token);
-          }
-          setAdminUser(hasAdmin ? authResult.value.data.admin : null);
+        const data = res.data;
+
+        setNeedsSetup(data.auth.needsSetup);
+        setShowDefaultAdminHint(Boolean(data.auth.showDefaultAdminHint));
+
+        const hasAdmin = Boolean(data.auth.authenticated && data.auth.admin);
+        if (hasAdmin && data.auth.token) {
+          setSessionToken(data.auth.token);
         }
-        if (portalResult.status === 'fulfilled') {
-          setUserPortalConfig(mergeUserPortalConfig(portalResult.value.data.config));
+        setAdminUser(hasAdmin ? data.auth.admin : null);
+
+        setUserPortalConfig(mergeUserPortalConfig(data.userPortalConfig));
+        setScheduleSopConfig(mergeScheduleSopConfig(data.scheduleSopConfig));
+
+        setAslabMode(data.aslabMode);
+        writeLocalAslabMode(data.aslabMode);
+        applyAslabThemeFlag(data.aslabMode);
+
+        if (data.theme) {
+          hydrateThemePayload(data.theme);
         }
-        if (scheduleResult.status === 'fulfilled') {
-          setScheduleSopConfig(mergeScheduleSopConfig(scheduleResult.value.data.config));
-        }
-        if (aslabResult.status === 'fulfilled') {
-          setAslabMode(aslabResult.value.data.enabled);
-          writeLocalAslabMode(aslabResult.value.data.enabled);
-        }
-        if (
-          userSessionResult.status === 'fulfilled' &&
-          userSessionResult.value.data.authenticated &&
-          userSessionResult.value.data.token
-        ) {
-          setUserSessionToken(userSessionResult.value.data.token);
-          if (!hasAdmin || initialPath.startsWith('/portal') || initialActionScan) {
+
+        if (data.userSession.authenticated && data.userSession.token) {
+          setUserSessionToken(data.userSession.token);
+          if (
+            !isInitialAdminRoute &&
+            (!hasAdmin || initialPath.startsWith('/portal') || initialActionScan)
+          ) {
             setUserPortalView('user-session');
           }
         }
       })
+      .catch(() => {
+        // Fallback: allow UI to render with local defaults
+      })
       .finally(() => {
+        window.clearTimeout(safetyTimer);
         if (active) setAuthChecked(true);
       });
 
     return () => {
       active = false;
+      window.clearTimeout(safetyTimer);
     };
-  }, []);
+  }, [hydrateThemePayload]);
 
   useEffect(() => {
-    if (!adminUser) {
+    if (!adminUser || aslabMode) {
       setPendingRequestsCount(0);
       return;
     }
     void refreshPendingRequestsCount();
-  }, [adminUser, activePage, refreshPendingRequestsCount]);
+  }, [adminUser, aslabMode, activePage, refreshPendingRequestsCount]);
 
   const saveUserPortalConfig = useCallback(async () => {
     setUserPortalSaving(true);
@@ -379,17 +528,18 @@ function AppShell() {
     } catch {
       // Clear local session regardless
     } finally {
+      clearAllClientCache();
       setSessionToken(null);
       setUserSessionToken(null);
       setAdminUser(null);
+      setAtStatus(null);
+      setAtBannerPhase('idle');
       setUserPortalView(null);
       setActivePage('dashboard');
-      apiRequest<{ config: Partial<UserPortalConfig> | null }>('/user-portal')
-        .then((res) => setUserPortalConfig(mergeUserPortalConfig(res.data.config)))
-        .catch(() => {});
-      apiRequest<{ config: Partial<ScheduleSopConfig> | null }>('/schedule-sop')
-        .then((res) => setScheduleSopConfig(mergeScheduleSopConfig(res.data.config)))
-        .catch(() => {});
+      if (window.location.pathname !== '/login-admin') {
+        window.history.pushState({}, '', '/login-admin');
+        setPathname('/login-admin');
+      }
       pushToast({ type: 'info', title: 'Sesi admin ditutup.' });
     }
   }, [pushToast]);
@@ -401,14 +551,23 @@ function AppShell() {
     }
   };
 
+  const isAdminLoginRoute = pathname === '/login-admin' || pathname === '/login-admin/';
   const isPortalRoute = pathname === '/portal' || pathname === '/portal/';
-  const isKnownRoute = pathname === '/' || pathname === '' || isPortalRoute;
+  const isKnownRoute =
+    pathname === '/' || pathname === '' || isPortalRoute || isAdminLoginRoute;
   if (!isKnownRoute) {
     return <ErrorPage code={404} onBackHome={navigateHome} />;
   }
 
   if (!authChecked) {
-    return <div className="min-h-screen bg-[var(--color-surface)]" />;
+    return (
+      <div className="min-h-screen bg-[var(--color-surface)] text-[var(--color-text-muted)] flex items-center justify-center p-6">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-6 h-6 rounded-full border-2 border-[var(--color-border-strong)] border-t-[var(--color-accent)] animate-spin" />
+          <p className="text-xs font-medium">Memuat aplikasi...</p>
+        </div>
+      </div>
+    );
   }
 
   if (userPortalView !== null) {
@@ -428,10 +587,15 @@ function AppShell() {
         }}
         onExit={() => {
           if (userPortalView === 'user-session') {
+            clearAllClientCache();
             setUserSessionToken(null);
             void apiRequest('/user/logout', { method: 'POST', authScope: 'none' }).catch(
               () => {}
             );
+            if (window.location.pathname !== '/') {
+              window.history.pushState({}, '', '/');
+              setPathname('/');
+            }
           }
           setUserPortalView(null);
         }}
@@ -442,27 +606,17 @@ function AppShell() {
   if (!adminUser) {
     return (
       <LoginPage
+        mode={isAdminLoginRoute ? 'admin' : 'user'}
         needsSetup={needsSetup}
+        showDefaultAdminHint={showDefaultAdminHint}
         portalProfileType={userPortalConfig.profileType}
         aslabMode={aslabMode}
         onAslabModeChange={handleAslabModeChange}
-        initialMode={isPortalRoute ? 'user' : 'admin'}
-        onModeSwitch={(mode) => {
-          const targetPath = mode === 'user' ? '/portal' : '/';
-          if (window.location.pathname !== targetPath) {
-            window.history.pushState({}, '', targetPath);
-            setPathname(targetPath);
-          }
-        }}
         onSuccess={(admin) => {
           setNeedsSetup(false);
           setAdminUser(admin);
           if (aslabMode) {
             setActivePage('dashboard');
-          }
-          if (window.location.pathname !== '/') {
-            window.history.pushState({}, '', '/');
-            setPathname('/');
           }
         }}
         onUserWireframeLogin={() => {
@@ -486,10 +640,31 @@ function AppShell() {
     : draftTheme.sidebarItems.filter((item) => item.visible || item.id === 'theme');
   const itemById = new Map(visibleItems.map((item) => [item.id, item]));
   const safeActivePage: AdminPageId = aslabMode
-    ? activePage === 'dashboard' || activePage === 'kiosk' || activePage === 'assign'
+    ? activePage === 'dashboard' ||
+      activePage === 'kiosk' ||
+      activePage === 'assign' ||
+      activePage === 'settings'
       ? activePage
       : 'dashboard'
     : activePage;
+
+  const todayWeekdayKey = getCurrentWeekdayKey();
+  const isHolidayToday = aslabMode
+    ? todayWeekdayKey === 'sun' || Boolean(scheduleSopConfig.schedule.isHolidayOverride)
+    : todayWeekdayKey === 'sun' ||
+      Boolean(scheduleSopConfig.schedule.isHolidayOverride) ||
+      Boolean(
+        scheduleSopConfig.schedule.enforceClosedState &&
+          !scheduleSopConfig.schedule.activeDays[todayWeekdayKey]
+      );
+
+  const showAtBanner =
+    safeActivePage === 'dashboard' &&
+    !isHolidayToday &&
+    atBannerPhase !== 'dismissed' &&
+    (atBannerPhase === 'late' ||
+      atBannerPhase === 'present' ||
+      (atStatus !== null && !atStatus.checkedIn));
 
   const isSidebarMode = aslabMode ? true : draftTheme.navMode === 'sidebar';
   const isCapsuleTop =
@@ -798,15 +973,64 @@ function AppShell() {
           )}
         </header>
 
+        {/* AT Self-Attendance Banner Container directly below top navbar (Dashboard only) */}
+        {showAtBanner && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`border-b transition-colors ${
+              atBannerPhase === 'present'
+                ? 'bg-[var(--color-success-bg)] border-[var(--color-success)]/35 text-[var(--color-success)]'
+                : atBannerPhase === 'late'
+                  ? 'bg-[var(--color-warning-bg)] border-[var(--color-warning)]/35 text-[var(--color-warning)]'
+                  : 'bg-[var(--color-accent)] text-[var(--color-accent-text)] border-[var(--color-accent)]'
+            }`}
+          >
+            <div className="w-full max-w-7xl mx-auto px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
+              {atBannerPhase === 'late' ? (
+                <p className="text-sm font-semibold flex items-center gap-2">
+                  <span aria-hidden="true" className="text-base leading-none">
+                    😢
+                  </span>
+                  <span>masa AT datengnya terlambat...</span>
+                </p>
+              ) : atBannerPhase === 'present' ? (
+                <p className="text-sm font-semibold flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Berhasil Absen.</span>
+                </p>
+              ) : (
+                <>
+                  <p className="text-sm font-semibold tracking-tight">
+                    HEY AT kamu belum absen hari ini lho. cepat absen!
+                  </p>
+                  <button
+                    type="button"
+                    disabled={atSubmitting}
+                    onClick={() => void handleAtSelfAttend()}
+                    className="inline-flex items-center justify-center px-4 py-1.5 text-xs font-semibold rounded-[var(--radius-sm)] bg-[var(--color-rose-soft,#F4F0EB)] text-[var(--color-accent,#1A1D46)] hover:opacity-90 disabled:opacity-60 transition-opacity cursor-pointer shrink-0"
+                  >
+                    {atSubmitting ? 'Memproses...' : 'Absensi'}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
         <main
           className={`flex-1 w-full max-w-7xl mx-auto px-4 sm:px-8 py-7 ${
             isCapsuleBottom ? 'pb-24' : ''
           }`}
         >
           {safeActivePage === 'dashboard' ? (
-            <DashboardWireframe />
+            <DashboardWireframe refreshTrigger={dashboardRefreshTick} />
           ) : safeActivePage === 'assign' ? (
-            <AslabAssignPage />
+            <AslabAssignPage
+              scheduleConfig={scheduleSopConfig}
+              externalDate={requestedArchiveDate}
+              onConsumeExternalDate={() => setRequestedArchiveDate(undefined)}
+            />
           ) : safeActivePage === 'members' ? (
             <MembersWireframe portalProfileType={userPortalConfig.profileType} />
           ) : safeActivePage === 'logs' ? (
@@ -832,7 +1056,16 @@ function AppShell() {
               onSave={saveScheduleSopConfig}
             />
           ) : safeActivePage === 'settings' ? (
-            <SettingsWireframe />
+            aslabMode ? (
+              <AslabSettingsPage
+                onOpenArchiveDate={(date) => {
+                  setRequestedArchiveDate(date);
+                  setActivePage('assign');
+                }}
+              />
+            ) : (
+              <SettingsWireframe />
+            )
           ) : (
             <KioskWireframe scheduleConfig={scheduleSopConfig} aslabMode={aslabMode} />
           )}

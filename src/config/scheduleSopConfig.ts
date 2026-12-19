@@ -53,7 +53,7 @@ export const DEFAULT_SCHEDULE_SOP_CONFIG: ScheduleSopConfig = {
       wed: true,
       thu: true,
       fri: true,
-      sat: false,
+      sat: true,
       sun: false,
     },
     openTime: '07:00',

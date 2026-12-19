@@ -2,11 +2,16 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEv
 import QRCode from 'qrcode';
 import {
   AlertCircle,
+  Bell,
   CalendarOff,
+  Check,
   CheckCircle2,
   ChevronDown,
+  Copy,
   CreditCard,
   Download,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   FileText,
   Filter,
@@ -19,6 +24,7 @@ import {
   LogIn,
   LogOut,
   Maximize2,
+  MessageCircle,
   Minimize2,
   Monitor,
   Pencil,
@@ -46,18 +52,18 @@ import { LiveClock } from '../components/ui/LiveClock';
 import { Modal } from '../components/ui/Modal';
 import { Pagination } from '../components/ui/Pagination';
 import { PinPad } from '../components/ui/PinPad';
+import { StoryIllustration } from '../components/ui/StoryIllustration';
 import { Table } from '../components/ui/Table';
 import { useToast } from '../components/ui/Toast';
 import {
   getCurrentWeekdayKey,
-  summarizeActiveDays,
   type ScheduleSopConfig,
 } from '../config/scheduleSopConfig';
 import { PORTAL_PROFILE_LABELS, type UserProfileType } from '../config/userPortalConfig';
 import { apiDownload, apiRequest, ApiError } from '../services/api';
+import { fetchAndCache, getCachedData, invalidateCache } from '../services/clientCache';
 import { useTheme } from '../theme/ThemeContext';
 import type { DataViewMode } from '../theme/themeConfig';
-import { getOrCreateDeviceId } from '../utils/deviceId';
 
 interface AttendanceRow {
   id: number;
@@ -106,26 +112,46 @@ interface DashboardSnapshot {
   recent: AttendanceRow[];
 }
 
-interface AdminLockState {
-  isLocked: boolean;
-  lockedDeviceId: string;
-  lockedDate: string;
-  lockedAt: string | null;
-  isOwnDevice: boolean;
-  autoUnlockTime: string;
-  isShift1Window: boolean;
+interface PasswordResetRequestItem {
+  id: string;
+  name: string;
+  phone: string;
+  status: 'pending' | 'resolved';
+  matchedMemberId: number | null;
+  matchedMemberName: string | null;
+  matchedUsername: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
 }
 
-interface AdminSelfAttendanceStatus {
-  adminUsername: string;
-  memberId: number | null;
-  memberName: string;
-  memberCode: string;
-  todayDate: string;
-  todayLabel: string;
-  checkedIn: boolean;
-  checkInTime: string | null;
-  status: 'on_time' | 'late' | null;
+interface PasswordResetListResponse {
+  items: PasswordResetRequestItem[];
+  pendingCount: number;
+  assistants: Array<{ id: number; name: string; code: string; username: string }>;
+}
+
+function buildSafeWhatsAppUrl(rawPhone: string, message: string): string {
+  const digitsOnly = rawPhone.replace(/\D+/g, '');
+  let normalized = digitsOnly;
+  if (normalized.startsWith('0')) {
+    normalized = `62${normalized.slice(1)}`;
+  } else if (normalized.startsWith('8')) {
+    normalized = `62${normalized}`;
+  }
+  const encoded = encodeURIComponent(message);
+  return `https://wa.me/${normalized}?text=${encoded}`;
+}
+
+function formatResetRequestTime(iso: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '—';
+  return new Intl.DateTimeFormat('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(dt);
 }
 
 interface OperationalSettings {
@@ -270,24 +296,24 @@ function StatsCarousel({ items }: { items: StatSlideItem[] }) {
 
   return (
     <>
-      {/* Mobile: 1-card auto-sliding carousel with indicator dots */}
+      {/* Mobile: borderless auto-sliding carousel with minimalist dots (NO card container) */}
       {activeItem && (
-        <div className="sm:hidden space-y-2.5">
-          <Card>
+        <div className="sm:hidden py-2 border-y border-[var(--color-border)] space-y-2.5">
+          <div className="flex flex-col items-center text-center py-2">
             <p className="text-xs font-medium text-[var(--color-text-muted)]">
               {activeItem.label}
             </p>
-            <div className="mt-2 flex items-center gap-2.5">
-              <p className="text-3xl font-bold font-mono tabular-nums text-[var(--color-text)]">
+            <div className="mt-1.5 flex items-center justify-center gap-2">
+              <p className="text-4xl font-bold font-mono tabular-nums tracking-tight text-[var(--color-text)]">
                 {activeItem.value}
               </p>
               {activeItem.showUserIcon && (
                 <Users className="w-5 h-5 text-[var(--color-text-subtle)] shrink-0" aria-hidden="true" />
               )}
             </div>
-          </Card>
+          </div>
           <div
-            className="flex items-center justify-center gap-1.5"
+            className="flex items-center justify-center gap-1.5 pb-1"
             role="tablist"
             aria-label="Indikator statistik"
           >
@@ -302,7 +328,7 @@ function StatsCarousel({ items }: { items: StatSlideItem[] }) {
                 className={`h-1.5 rounded-full transition-all cursor-pointer ${
                   idx === safeIdx
                     ? 'w-5 bg-[var(--color-accent)]'
-                    : 'w-1.5 bg-[var(--color-border-strong)] hover:bg-[var(--color-text-subtle)]'
+                    : 'w-1.5 bg-[var(--color-border-strong)]/40 hover:bg-[var(--color-text-subtle)]'
                 }`}
               />
             ))}
@@ -310,20 +336,23 @@ function StatsCarousel({ items }: { items: StatSlideItem[] }) {
         </div>
       )}
 
-      {/* Desktop: 3-column stats grid */}
-      <div className="hidden sm:grid sm:grid-cols-3 gap-4">
+      {/* Desktop: clean borderless horizontal flex metrics separated by vertical dividers */}
+      <div className="hidden sm:flex items-stretch divide-x divide-[var(--color-border)] py-3 border-y border-[var(--color-border)]">
         {items.map((item) => (
-          <Card key={item.label}>
+          <div
+            key={item.label}
+            className="flex-1 px-6 first:pl-1 last:pr-1 flex flex-col justify-center"
+          >
             <p className="text-xs font-medium text-[var(--color-text-muted)]">{item.label}</p>
-            <div className="mt-2 flex items-center gap-2.5">
-              <p className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-[var(--color-text)]">
+            <div className="mt-1.5 flex items-center gap-2.5">
+              <p className="text-3xl sm:text-4xl font-bold font-mono tabular-nums tracking-tight text-[var(--color-text)]">
                 {item.value}
               </p>
               {item.showUserIcon && (
                 <Users className="w-5 h-5 text-[var(--color-text-subtle)] shrink-0" aria-hidden="true" />
               )}
             </div>
-          </Card>
+          </div>
         ))}
       </div>
     </>
@@ -355,15 +384,32 @@ function AttendanceMethodIcon({ source }: { source?: string }) {
   );
 }
 
-export function DashboardWireframe() {
+export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: number }) {
   const { draftTheme } = useTheme();
   const { pushToast } = useToast();
-  const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [adminLock, setAdminLock] = useState<AdminLockState | null>(null);
-  const [togglingLock, setTogglingLock] = useState(false);
-  const [selfAtt, setSelfAtt] = useState<AdminSelfAttendanceStatus | null>(null);
-  const [submittingSelfAtt, setSubmittingSelfAtt] = useState(false);
+  const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(() =>
+    getCachedData<DashboardSnapshot>('dashboard_snapshot')
+  );
+  const [loading, setLoading] = useState(() => !getCachedData<DashboardSnapshot>('dashboard_snapshot'));
+
+  const [resetNotifData, setResetNotifData] = useState<PasswordResetListResponse | null>(() =>
+    getCachedData<PasswordResetListResponse>('aslab_password_reset_requests')
+  );
+  const [notifModalOpen, setNotifModalOpen] = useState(false);
+  const [activeResetRequest, setActiveResetRequest] = useState<PasswordResetRequestItem | null>(null);
+  const [selectedMemberId, setSelectedMemberId] = useState<string>('');
+  const [newResetPassword, setNewResetPassword] = useState('');
+  const [showNewResetPassword, setShowNewResetPassword] = useState(false);
+  const [resolvingReset, setResolvingReset] = useState(false);
+  const [resetFormError, setResetFormError] = useState<string | null>(null);
+  const [resetSuccessResult, setResetSuccessResult] = useState<{
+    memberName: string;
+    username: string;
+    newPassword: string;
+    phone: string;
+    messageText: string;
+  } | null>(null);
+  const [copiedResetMessage, setCopiedResetMessage] = useState(false);
 
   const [recentSearch, setRecentSearch] = useState('');
   const [recentViewMode, setRecentViewMode] = useState<'table' | 'list'>('table');
@@ -385,103 +431,165 @@ export function DashboardWireframe() {
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [filterOpen]);
 
+  const loadResetNotifications = useCallback(async () => {
+    try {
+      const res = await fetchAndCache<PasswordResetListResponse>(
+        'aslab_password_reset_requests',
+        '/aslab/password-reset-requests'
+      );
+      setResetNotifData(res.data);
+    } catch {
+      // ignore silent background refresh errors
+    }
+  }, []);
+
   const loadDashboard = useCallback(
     async (silent = false) => {
       if (!silent) setLoading(true);
       try {
-        const deviceId = getOrCreateDeviceId();
-        const [dashRes, lockRes, selfRes] = await Promise.allSettled([
-          apiRequest<DashboardSnapshot>('/dashboard'),
-          apiRequest<AdminLockState>(`/admin/lock?deviceId=${encodeURIComponent(deviceId)}`),
-          apiRequest<AdminSelfAttendanceStatus>('/admin/self-attendance'),
+        const [dashRes] = await Promise.all([
+          fetchAndCache<DashboardSnapshot>('dashboard_snapshot', '/dashboard'),
+          loadResetNotifications(),
         ]);
-        if (dashRes.status === 'fulfilled') {
-          setSnapshot(dashRes.value.data);
-        } else if (!silent) {
+        setSnapshot(dashRes.data);
+      } catch (err) {
+        if (!silent) {
           pushToast({
             type: 'error',
             title: 'Gagal memuat dashboard',
-            message: dashRes.reason instanceof ApiError ? dashRes.reason.message : undefined,
+            message: err instanceof ApiError ? err.message : undefined,
           });
-        }
-        if (lockRes.status === 'fulfilled') {
-          setAdminLock(lockRes.value.data);
-        }
-        if (selfRes.status === 'fulfilled') {
-          setSelfAtt(selfRes.value.data);
         }
       } finally {
         if (!silent) setLoading(false);
       }
     },
-    [pushToast]
+    [loadResetNotifications, pushToast]
   );
 
-  const handleToggleAdminLock = async () => {
-    if (togglingLock) return;
-    const nextLocked = !(adminLock?.isLocked ?? false);
-    setTogglingLock(true);
-    try {
-      const deviceId = getOrCreateDeviceId();
-      const res = await apiRequest<AdminLockState>('/admin/lock', {
-        method: 'PUT',
-        body: { locked: nextLocked, deviceId },
-      });
-      setAdminLock(res.data);
-      pushToast({
-        type: nextLocked ? 'success' : 'info',
-        title: nextLocked ? 'Lock Admin diaktifkan' : 'Lock Admin dinonaktifkan',
-        message: nextLocked
-          ? 'Perangkat lain diblokir login hingga pukul 18:00 WIB atau kunci dimatikan.'
-          : 'Akun admin kini dapat digunakan dari perangkat lain.',
-      });
-    } catch (err) {
-      pushToast({
-        type: 'error',
-        title: 'Gagal mengubah Lock Admin',
-        message: err instanceof ApiError ? err.message : undefined,
-      });
-    } finally {
-      setTogglingLock(false);
-    }
+  useEffect(() => {
+    const hasCache = Boolean(getCachedData<DashboardSnapshot>('dashboard_snapshot'));
+    void loadDashboard(hasCache);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadDashboard(true);
+      }
+    }, 25_000);
+    return () => window.clearInterval(timer);
+  }, [loadDashboard, refreshTrigger]);
+
+  const openResetActionModal = (reqItem: PasswordResetRequestItem) => {
+    setNotifModalOpen(false);
+    setActiveResetRequest(reqItem);
+    setSelectedMemberId(reqItem.matchedMemberId ? String(reqItem.matchedMemberId) : '');
+    setNewResetPassword('');
+    setShowNewResetPassword(false);
+    setResetFormError(null);
+    setResetSuccessResult(null);
+    setCopiedResetMessage(false);
   };
 
-  const handleAdminSelfAttend = async () => {
-    if (submittingSelfAtt || selfAtt?.checkedIn) return;
-    setSubmittingSelfAtt(true);
+  const closeResetActionModal = () => {
+    setActiveResetRequest(null);
+    setResetFormError(null);
+    setResetSuccessResult(null);
+    setNewResetPassword('');
+    setCopiedResetMessage(false);
+  };
+
+  const handleResolveResetPassword = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeResetRequest) return;
+    setResetFormError(null);
+
+    const memberIdNum = Number(selectedMemberId);
+    if (!Number.isSafeInteger(memberIdNum) || memberIdNum <= 0) {
+      setResetFormError('Pilih akun asisten terlebih dahulu.');
+      return;
+    }
+    if (newResetPassword.length < 4) {
+      setResetFormError('Password baru minimal 4 karakter.');
+      return;
+    }
+
+    setResolvingReset(true);
     try {
       const res = await apiRequest<{
-        result: { timeLabel: string; status: 'on_time' | 'late'; member: { name: string } };
-        status: AdminSelfAttendanceStatus;
-      }>('/admin/self-attend', {
+        request: PasswordResetRequestItem;
+        member: { id: number; name: string; code: string; username: string };
+      }>(`/aslab/password-reset-requests/${encodeURIComponent(activeResetRequest.id)}/resolve`, {
         method: 'POST',
+        body: {
+          memberId: memberIdNum,
+          password: newResetPassword,
+        },
       });
-      setSelfAtt(res.data.status);
+
+      const { member } = res.data;
+      const messageText = [
+        `Halo ${member.name}, permintaan reset password akun Asisten Lab kamu sudah diproses.`,
+        '',
+        `Username: ${member.username}`,
+        `Password Baru: ${newResetPassword}`,
+        '',
+        'Silakan login kembali menggunakan password baru tersebut.',
+      ].join('\n');
+
+      setResetSuccessResult({
+        memberName: member.name,
+        username: member.username,
+        newPassword: newResetPassword,
+        phone: activeResetRequest.phone,
+        messageText,
+      });
+
+      invalidateCache('aslab_password_reset_requests');
+      void loadResetNotifications();
+
       pushToast({
         type: 'success',
-        title: 'Absensi AT tercatat',
-        message: `${res.data.result.member.name} tercatat hadir pukul ${res.data.result.timeLabel}.`,
+        title: 'Password berhasil direset',
+        message: `Password untuk ${member.name} telah diperbarui.`,
       });
-      void loadDashboard(true);
     } catch (err) {
+      const msg =
+        err instanceof ApiError ? err.message : 'Gagal mereset password asisten.';
+      setResetFormError(msg);
       pushToast({
-        type: err instanceof ApiError && err.status === 409 ? 'info' : 'error',
-        title: 'Absensi AT gagal',
-        message: err instanceof ApiError ? err.message : undefined,
+        type: 'error',
+        title: 'Gagal reset password',
+        message: msg,
       });
-      void loadDashboard(true);
     } finally {
-      setSubmittingSelfAtt(false);
+      setResolvingReset(false);
     }
   };
 
-  useEffect(() => {
-    void loadDashboard(false);
-    const timer = window.setInterval(() => {
-      void loadDashboard(true);
-    }, 5000);
-    return () => window.clearInterval(timer);
-  }, [loadDashboard]);
+  const handleCopyResetMessage = async () => {
+    if (!resetSuccessResult) return;
+    try {
+      await navigator.clipboard.writeText(resetSuccessResult.messageText);
+      setCopiedResetMessage(true);
+      pushToast({
+        type: 'success',
+        title: 'Pesan disalin',
+        message: 'Pesan siap dikirim ke WhatsApp asisten.',
+      });
+      window.setTimeout(() => setCopiedResetMessage(false), 2500);
+    } catch {
+      pushToast({
+        type: 'error',
+        title: 'Gagal menyalin pesan',
+        message: 'Salin teks secara manual dari kotak pesan.',
+      });
+    }
+  };
+
+  const pendingResetCount = resetNotifData?.pendingCount ?? 0;
+  const resetRequests = resetNotifData?.items ?? [];
+  const pendingResetItems = resetRequests.filter((item) => item.status === 'pending');
+  const resolvedResetItems = resetRequests.filter((item) => item.status === 'resolved');
+  const registeredAssistants = resetNotifData?.assistants ?? [];
 
   const activeFilterCount =
     (appliedStatus !== 'all' ? 1 : 0) + (appliedMethod !== 'all' ? 1 : 0);
@@ -515,118 +623,41 @@ export function DashboardWireframe() {
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-4">
         <h1 className="text-2xl font-bold tracking-tight">Ringkasan Hari Ini</h1>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => void loadDashboard(false)}
-          aria-label="Segarkan"
-          title="Segarkan"
-          className="px-2.5"
-        >
-          <RefreshCw className={`w-4 h-4 shrink-0 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-        </Button>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* Lock Admin Device Switch */}
-        <div className="flex items-center justify-between gap-4 p-4 rounded-[var(--radius-lg)] bg-[var(--color-bg)] border border-[var(--color-border)]">
-          <div className="flex items-start gap-3 min-w-0 text-left">
-            <div
-              className={`w-9 h-9 rounded-[var(--radius-md)] flex items-center justify-center shrink-0 border ${
-                adminLock?.isLocked
-                  ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] border-[var(--color-accent)]'
-                  : 'bg-[var(--color-surface-muted)] text-[var(--color-text-muted)] border-[var(--color-border)]'
-              }`}
-            >
-              {adminLock?.isLocked ? (
-                <Lock className="w-4 h-4" aria-hidden="true" />
-              ) : (
-                <Unlock className="w-4 h-4" aria-hidden="true" />
-              )}
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <p className="text-sm font-semibold text-[var(--color-text)]">Lock Admin</p>
-                <Badge
-                  variant={adminLock?.isLocked ? 'success' : 'neutral'}
-                  label={adminLock?.isLocked ? 'Terkunci' : 'Terbuka'}
-                />
-              </div>
-              <p className="mt-0.5 text-xs text-[var(--color-text-muted)] leading-relaxed">
-                {adminLock?.isLocked
-                  ? 'Perangkat lain diblokir login. Otomatis nonaktif pukul 18:00 WIB.'
-                  : 'Otomatis aktif saat login Shift 1 (07:00–09:30) & mati pukul 18:00 WIB.'}
-              </p>
-            </div>
-          </div>
+        <div className="flex items-center gap-2">
           <button
             type="button"
-            role="switch"
-            aria-checked={Boolean(adminLock?.isLocked)}
-            aria-label="Aktifkan atau nonaktifkan Lock Admin"
-            disabled={togglingLock || (Boolean(adminLock?.isLocked) && !adminLock?.isOwnDevice)}
-            onClick={() => void handleToggleAdminLock()}
-            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-50 ${
-              adminLock?.isLocked
-                ? 'bg-[var(--color-accent)] border-[var(--color-accent)]'
-                : 'bg-slate-200 dark:bg-slate-700 border-slate-300 dark:border-slate-600'
+            onClick={() => {
+              setNotifModalOpen(true);
+              void loadResetNotifications();
+            }}
+            aria-label={
+              pendingResetCount > 0
+                ? `Notifikasi reset password (${pendingResetCount} baru)`
+                : 'Notifikasi reset password'
+            }
+            title="Notifikasi Reset Password"
+            className={`relative h-9 w-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border transition-colors cursor-pointer ${
+              pendingResetCount > 0
+                ? 'border-[var(--color-accent)] bg-[var(--color-surface-elevated)] text-[var(--color-accent)] hover:bg-[var(--color-surface-muted)]'
+                : 'border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)]'
             }`}
           >
-            <span
-              className={`inline-block h-4 w-4 transform rounded-full shadow-xs transition-transform ${
-                adminLock?.isLocked
-                  ? 'translate-x-[22px] bg-[var(--color-accent-text)]'
-                  : 'translate-x-[3px] bg-white dark:bg-slate-300'
-              }`}
-            />
+            <Bell className="w-4 h-4 shrink-0" aria-hidden="true" />
+            {pendingResetCount > 0 && (
+              <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-[var(--color-bg)]">
+                {pendingResetCount > 9 ? '9+' : pendingResetCount}
+              </span>
+            )}
           </button>
-        </div>
-
-        {/* Admin (Asisten Tetap / AT) Self-Attendance */}
-        <div className="flex items-center justify-between gap-4 p-4 rounded-[var(--radius-lg)] bg-[var(--color-bg)] border border-[var(--color-border)]">
-          <div className="flex items-start gap-3 min-w-0 text-left">
-            <div
-              className={`w-9 h-9 rounded-[var(--radius-md)] flex items-center justify-center shrink-0 border ${
-                selfAtt?.checkedIn
-                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
-                  : 'bg-[var(--color-surface-muted)] text-[var(--color-text-muted)] border-[var(--color-border)]'
-              }`}
-            >
-              {selfAtt?.checkedIn ? (
-                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-              ) : (
-                <UserCheck className="w-4 h-4" aria-hidden="true" />
-              )}
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <p className="text-sm font-semibold text-[var(--color-text)]">
-                  Absen Asisten Tetap (AT)
-                </p>
-                {selfAtt?.checkedIn && (
-                  <Badge
-                    variant={selfAtt.status === 'late' ? 'warning' : 'success'}
-                    label={`Hadir · ${selfAtt.checkInTime || '--:--'}`}
-                  />
-                )}
-              </div>
-              <p className="mt-0.5 text-xs text-[var(--color-text-muted)] leading-relaxed truncate">
-                {selfAtt?.checkedIn
-                  ? `${selfAtt.memberName} sudah tercatat hadir hari ini.`
-                  : `Catat kehadiran hari ini untuk ${selfAtt?.memberName || 'Admin AT'}.`}
-              </p>
-            </div>
-          </div>
           <Button
+            variant="outline"
             size="sm"
-            variant={selfAtt?.checkedIn ? 'outline' : 'primary'}
-            loading={submittingSelfAtt}
-            disabled={Boolean(selfAtt?.checkedIn)}
-            onClick={() => void handleAdminSelfAttend()}
-            className="shrink-0"
+            onClick={() => void loadDashboard(false)}
+            aria-label="Segarkan"
+            title="Segarkan"
+            className="px-2.5"
           >
-            <LogIn className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            {selfAtt?.checkedIn ? 'Sudah Absen' : 'Absen AT'}
+            <RefreshCw className={`w-4 h-4 shrink-0 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
           </Button>
         </div>
       </div>
@@ -847,6 +878,226 @@ export function DashboardWireframe() {
           </div>
         )}
       </Card>
+
+      {/* Modal Daftar Notifikasi Permintaan Reset Password */}
+      <Modal
+        open={notifModalOpen}
+        onClose={() => setNotifModalOpen(false)}
+        title="Notifikasi Reset Password"
+        description="Daftar permintaan reset password yang dikirim asisten dari halaman login."
+      >
+        {resetRequests.length === 0 ? (
+          <div className="py-8 text-center space-y-1.5">
+            <p className="text-sm font-medium text-[var(--color-text)]">
+              Belum ada permintaan masuk
+            </p>
+            <p className="text-xs text-[var(--color-text-muted)]">
+              Permintaan reset password dari asisten akan muncul di sini.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-4 text-left max-h-[60vh] overflow-y-auto pr-1">
+            {pendingResetItems.length > 0 && (
+              <div className="space-y-2.5">
+                <p className="text-xs font-semibold text-[var(--color-text-muted)]">
+                  Menunggu Tindakan ({pendingResetItems.length})
+                </p>
+                {pendingResetItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className="p-3.5 rounded-[var(--radius-md)] border border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-sm font-semibold text-[var(--color-text)] truncate">
+                        {item.name}
+                      </p>
+                      <p className="text-xs font-mono text-[var(--color-text-muted)]">
+                        {item.phone}
+                      </p>
+                      <p className="text-[11px] text-[var(--color-text-subtle)]">
+                        {formatResetRequestTime(item.createdAt)}
+                        {item.matchedUsername ? ` · Akun: @${item.matchedUsername}` : ''}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      onClick={() => openResetActionModal(item)}
+                      className="shrink-0"
+                    >
+                      Reset Password
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {resolvedResetItems.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-[var(--color-border)]">
+                <p className="text-xs font-semibold text-[var(--color-text-subtle)]">
+                  Sudah Diproses ({resolvedResetItems.length})
+                </p>
+                {resolvedResetItems.slice(0, 10).map((item) => (
+                  <div
+                    key={item.id}
+                    className="p-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] flex items-center justify-between gap-3 opacity-80"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-xs font-semibold text-[var(--color-text)] truncate">
+                        {item.matchedMemberName || item.name}
+                      </p>
+                      <p className="text-[11px] font-mono text-[var(--color-text-muted)]">
+                        {item.phone}
+                      </p>
+                    </div>
+                    <Badge variant="success" label="Selesai" />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      {/* Modal Eksekusi Reset Password & Kirim via WhatsApp / Salin Pesan */}
+      <Modal
+        open={Boolean(activeResetRequest)}
+        onClose={closeResetActionModal}
+        title={resetSuccessResult ? 'Password Berhasil Direset' : 'Reset Password Asisten'}
+        description={
+          resetSuccessResult
+            ? 'Kirimkan kredensial baru ke asisten melalui WhatsApp atau salin pesan di bawah.'
+            : activeResetRequest
+              ? `Permintaan dari ${activeResetRequest.name} (${activeResetRequest.phone})`
+              : undefined
+        }
+      >
+        {resetSuccessResult ? (
+          <div className="space-y-4 text-left">
+            <div className="rounded-[var(--radius-md)] border border-emerald-200 bg-emerald-50/70 px-4 py-3 flex items-start gap-2.5">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="text-xs text-emerald-900 space-y-0.5">
+                <p className="font-semibold">
+                  Password untuk {resetSuccessResult.memberName} berhasil diperbarui.
+                </p>
+                <p>
+                  Username: <span className="font-mono font-semibold">{resetSuccessResult.username}</span>
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-[var(--color-text-muted)]">
+                Pesan siap kirim ke {resetSuccessResult.phone}
+              </p>
+              <pre className="whitespace-pre-wrap break-words rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] p-3.5 text-xs font-sans text-[var(--color-text)] leading-relaxed">
+                {resetSuccessResult.messageText}
+              </pre>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
+              <a
+                href={buildSafeWhatsAppUrl(resetSuccessResult.phone, resetSuccessResult.messageText)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex-1 inline-flex items-center justify-center gap-2 h-10 px-4 rounded-[var(--radius-md)] bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium transition-colors"
+              >
+                <MessageCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Kirim via WhatsApp</span>
+              </a>
+              <Button
+                type="button"
+                variant="outline"
+                size="md"
+                onClick={() => void handleCopyResetMessage()}
+                className="sm:w-auto"
+              >
+                {copiedResetMessage ? (
+                  <>
+                    <Check className="w-4 h-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                    <span>Disalin</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Salin Pesan</span>
+                  </>
+                )}
+              </Button>
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-[var(--color-border)]">
+              <Button type="button" variant="ghost" size="sm" onClick={closeResetActionModal}>
+                Selesai
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={(e) => void handleResolveResetPassword(e)} className="space-y-4 text-left">
+            <div>
+              <label
+                htmlFor="reset-select-assistant"
+                className="block text-xs font-medium text-[var(--color-text-muted)] mb-1.5"
+              >
+                Pilih Akun Asisten
+              </label>
+              <select
+                id="reset-select-assistant"
+                value={selectedMemberId}
+                onChange={(e) => setSelectedMemberId(e.target.value)}
+                required
+                className="w-full h-10 px-3 text-sm bg-[var(--color-bg)] text-[var(--color-text)] border-[1.5px] border-[var(--color-border-strong)] rounded-[var(--radius-md)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
+              >
+                <option value="">-- Pilih asisten terdaftar --</option>
+                {registeredAssistants.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} {a.username ? `(@${a.username})` : `(#${a.code})`}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <Input
+              label="Password Baru"
+              type={showNewResetPassword ? 'text' : 'password'}
+              value={newResetPassword}
+              onChange={(e) => setNewResetPassword(e.target.value)}
+              placeholder="Minimal 4 karakter"
+              autoComplete="new-password"
+              error={resetFormError || undefined}
+              required
+              rightSlot={
+                <button
+                  type="button"
+                  onClick={() => setShowNewResetPassword((v) => !v)}
+                  aria-label={showNewResetPassword ? 'Sembunyikan password' : 'Lihat password'}
+                  className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-text-subtle)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
+                >
+                  {showNewResetPassword ? (
+                    <EyeOff className="w-4 h-4" aria-hidden="true" />
+                  ) : (
+                    <Eye className="w-4 h-4" aria-hidden="true" />
+                  )}
+                </button>
+              }
+            />
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--color-border)]">
+              <Button
+                type="button"
+                variant="outline"
+                size="md"
+                onClick={closeResetActionModal}
+                disabled={resolvingReset}
+              >
+                Batal
+              </Button>
+              <Button type="submit" size="md" loading={resolvingReset}>
+                Simpan Password Baru
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </div>
   );
 }
@@ -3141,11 +3392,18 @@ export function KioskWireframe({
 
   const todayKey = getCurrentWeekdayKey();
   const schedule = scheduleConfig?.schedule;
+  const isSunday = todayKey === 'sun';
+  const isHolidayOverride = Boolean(schedule?.isHolidayOverride);
   const isScheduleLocked = Boolean(
-    schedule?.enforceClosedState &&
+    !aslabMode &&
+      schedule?.enforceClosedState &&
       (schedule.isHolidayOverride || !schedule.activeDays[todayKey])
   );
-  const isClosed = isScheduleLocked || simulateClosed;
+  const isClosed = isSunday || isHolidayOverride || isScheduleLocked || simulateClosed;
+  const holidayMessage =
+    isSunday || (simulateClosed && !isHolidayOverride)
+      ? 'Ups, sepertinya kamu terlalu rajin sampai harus membuka absen di hari Minggu.'
+      : 'Ups, sepertinya kamu terlalu rajin sampai harus membuka absen di hari libur.';
 
   useEffect(() => {
     if (!feedback && !errorMessage) return;
@@ -3448,21 +3706,23 @@ export function KioskWireframe({
 
         {isClosed ? (
           <Card className="w-full max-w-md text-center" layoutPreset="centered">
-            <div className="flex flex-col items-center gap-3 py-4">
-              <CalendarOff className="w-10 h-10 text-[var(--color-warning)]" aria-hidden="true" />
-              <div className="space-y-1">
-                <h2 className="text-xl font-bold">Di Luar Jam Operasional</h2>
-                <p className="text-sm text-[var(--color-text-muted)]">
-                  {schedule?.holidayNote || 'Hari Libur / Absensi Kiosk sedang ditutup.'}
+            <div className="flex flex-col items-center gap-3.5 py-4">
+              <StoryIllustration variant="holiday" className="w-48" />
+              <div className="space-y-1.5">
+                <h2 className="text-lg font-bold text-[var(--color-text)]">
+                  {isSunday || (simulateClosed && !isHolidayOverride)
+                    ? 'Hari Minggu · Libur'
+                    : 'Hari Libur'}
+                </h2>
+                <p className="text-sm text-[var(--color-text-muted)] leading-relaxed">
+                  {holidayMessage}
                 </p>
+                {isHolidayOverride && schedule?.holidayNote && (
+                  <p className="text-xs text-[var(--color-text-subtle)] pt-0.5">
+                    {schedule.holidayNote}
+                  </p>
+                )}
               </div>
-              {schedule && (
-                <p className="text-xs font-mono tabular-nums text-[var(--color-text-subtle)] pt-1">
-                  Jadwal Aktif: {summarizeActiveDays(schedule.activeDays)} · {schedule.openTime} –{' '}
-                  {schedule.closeTime}
-                </p>
-              )}
-              <Badge variant="warning" label="Kiosk Tutup" />
             </div>
           </Card>
         ) : feedback ? (

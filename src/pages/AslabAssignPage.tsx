@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
-  Archive,
   CalendarDays,
   Check,
   CheckCircle2,
@@ -14,17 +13,13 @@ import {
   Download,
   Eye,
   EyeOff,
-  History,
   KeyRound,
   Plus,
   RefreshCw,
   RotateCcw,
   Save,
-  Settings2,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
-  Upload,
   UserPlus,
   Users,
   Wand2,
@@ -34,6 +29,7 @@ import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Input } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
+import { StoryIllustration } from '../components/ui/StoryIllustration';
 import { Table, type TableColumn } from '../components/ui/Table';
 import { useToast } from '../components/ui/Toast';
 import {
@@ -41,14 +37,22 @@ import {
   evaluateShiftLateness,
   formatAslabCopyText,
   getActiveShiftsForDate,
-  type AslabArchiveSummary,
+  getAslabShiftKey,
   type AslabAttendanceEntry,
   type AslabDailyArchive,
   type AslabRole,
   type AslabSettings,
   type AslabShiftMember,
 } from '../config/aslabConfig';
+import type { ScheduleSopConfig } from '../config/scheduleSopConfig';
 import { apiRequest, ApiError } from '../services/api';
+import {
+  fetchAndCache,
+  getCachedData,
+  invalidateCache,
+  invalidateCachePrefix,
+  setCachedData,
+} from '../services/clientCache';
 
 interface AslabDayStateResponse {
   todayDate: string;
@@ -57,7 +61,8 @@ interface AslabDayStateResponse {
   isToday: boolean;
   serverTimeLabel: string;
   serverNowMinutes: number;
-  currentServerShiftNumber: number;
+  currentServerShiftNumber: number | null;
+  isOutsideShiftHours?: boolean;
   settings: AslabSettings;
   allMembers: Array<{
     id: number;
@@ -113,20 +118,39 @@ function formatRoleBadge(member: AslabShiftMember): string {
   return member.rowLabel.trim() ? `Baris ${member.rowLabel.trim()}` : 'Penilai';
 }
 
-export function AslabAssignPage() {
+export interface AslabAssignPageProps {
+  scheduleConfig?: ScheduleSopConfig;
+  externalDate?: string;
+  onConsumeExternalDate?: () => void;
+}
+
+export function AslabAssignPage({
+  scheduleConfig,
+  externalDate,
+  onConsumeExternalDate,
+}: AslabAssignPageProps) {
   const { pushToast } = useToast();
 
-  const [activeTab, setActiveTab] = useState<'main' | 'settings'>('main');
-  const [selectedDate, setSelectedDate] = useState<string | undefined>(undefined);
-  const [dayState, setDayState] = useState<AslabDayStateResponse | null>(null);
-  const [archives, setArchives] = useState<AslabArchiveSummary[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<'main' | 'assistants'>('main');
+  const [selectedDate, setSelectedDate] = useState<string | undefined>(externalDate);
+  const initialCacheKey = `aslab_day:${externalDate || 'today'}`;
+  const [dayState, setDayState] = useState<AslabDayStateResponse | null>(() =>
+    getCachedData<AslabDayStateResponse>(initialCacheKey)
+  );
+  const [loading, setLoading] = useState(() => !getCachedData(initialCacheKey));
 
   const [manualShiftMode, setManualShiftMode] = useState(false);
-  const [selectedShiftNum, setSelectedShiftNum] = useState<number>(1);
+  const [selectedShiftNum, setSelectedShiftNum] = useState<number | null>(null);
+  const [pendingCompleteShift, setPendingCompleteShift] = useState<{
+    shiftNumber: number;
+    nextCompleted: boolean;
+  } | null>(null);
+  const [savingCompleteShift, setSavingCompleteShift] = useState(false);
 
-  // Assign Modal state
+  // Assign Modal state (2-section collapsible accordion)
   const [assignModalOpen, setAssignModalOpen] = useState(false);
+  const [section1Open, setSection1Open] = useState(true);
+  const [section2Open, setSection2Open] = useState(false);
   const [rowsCount, setRowsCount] = useState<number>(5);
   const [draftMembers, setDraftMembers] = useState<DraftShiftMember[]>([]);
   const [draftStandbyIds, setDraftStandbyIds] = useState<number[]>([]);
@@ -137,12 +161,6 @@ export function AslabAssignPage() {
   // Backup Target sub-modal state (triggered when switching Backup ON for a member)
   const [backupModalMember, setBackupModalMember] = useState<DraftShiftMember | null>(null);
   const [backupTargetName, setBackupTargetName] = useState('');
-
-  // Settings tab state
-  const [lateLimitInput, setLateLimitInput] = useState('10');
-  const [defaultRowsInput, setDefaultRowsInput] = useState('5');
-  const [maxAssignInput, setMaxAssignInput] = useState('6');
-  const [savingSettings, setSavingSettings] = useState(false);
 
   // Simple Add Assistant form (ONLY Nama + Password)
   const [newAslabName, setNewAslabName] = useState('');
@@ -161,85 +179,122 @@ export function AslabAssignPage() {
   const [showEditPassword, setShowEditPassword] = useState(false);
   const [savingEditPassword, setSavingEditPassword] = useState(false);
 
-  const importFileRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (externalDate) {
+      setSelectedDate(externalDate);
+      setActiveTab('main');
+      onConsumeExternalDate?.();
+    }
+  }, [externalDate, onConsumeExternalDate]);
 
-  const loadDayAndArchives = useCallback(
-    async (targetDate?: string) => {
-      setLoading(true);
-      try {
-        const query = targetDate ? `?date=${encodeURIComponent(targetDate)}` : '';
-        const [dayRes, archRes] = await Promise.all([
-          apiRequest<AslabDayStateResponse>(`/aslab/day${query}`),
-          apiRequest<{ archives: AslabArchiveSummary[] }>('/aslab/archives'),
-        ]);
-        const data = dayRes.data;
-        setDayState(data);
-        setArchives(archRes.data.archives || []);
-        setLateLimitInput(String(data.settings.lateLimitMinutes));
-        setDefaultRowsInput(String(data.settings.defaultRowsCount));
-        setMaxAssignInput(String(data.settings.maxAssignPerShift));
-
-        const scheduleInfo = getActiveShiftsForDate(data.date);
-        if (!manualShiftMode && scheduleInfo.shifts.length > 0) {
-          const serverShiftValid = scheduleInfo.shifts.some(
+  const applyLoadedDayState = useCallback(
+    (data: AslabDayStateResponse) => {
+      setDayState(data);
+      const nextSchedule = getActiveShiftsForDate(data.date, data.settings.completedShifts);
+      if (!manualShiftMode) {
+        if (data.currentServerShiftNumber === null || nextSchedule.shifts.length === 0) {
+          setSelectedShiftNum(null);
+        } else {
+          const serverShiftValid = nextSchedule.shifts.some(
             (s) => s.shiftNumber === data.currentServerShiftNumber
           );
-          setSelectedShiftNum(
-            serverShiftValid ? data.currentServerShiftNumber : scheduleInfo.shifts[0].shiftNumber
-          );
-        } else if (
-          scheduleInfo.shifts.length > 0 &&
-          !scheduleInfo.shifts.some((s) => s.shiftNumber === selectedShiftNum)
-        ) {
-          setSelectedShiftNum(scheduleInfo.shifts[0].shiftNumber);
+          setSelectedShiftNum(serverShiftValid ? data.currentServerShiftNumber : null);
         }
-      } catch (err) {
-        pushToast({
-          type: 'error',
-          title: 'Gagal memuat data Assign Aslab',
-          message: err instanceof ApiError ? err.message : undefined,
+      } else if (
+        nextSchedule.shifts.length > 0 &&
+        (selectedShiftNum === null ||
+          !nextSchedule.shifts.some((s) => s.shiftNumber === selectedShiftNum))
+      ) {
+        setSelectedShiftNum(nextSchedule.shifts[0].shiftNumber);
+      }
+    },
+    [manualShiftMode, selectedShiftNum]
+  );
+
+  const loadDayData = useCallback(
+    async (targetDate?: string, force = false) => {
+      const cacheKey = `aslab_day:${targetDate || 'today'}`;
+      const cached = !force ? getCachedData<AslabDayStateResponse>(cacheKey) : null;
+      if (cached) {
+        applyLoadedDayState(cached);
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
+      try {
+        const query = targetDate ? `?date=${encodeURIComponent(targetDate)}` : '';
+        const res = await fetchAndCache<AslabDayStateResponse>(cacheKey, `/aslab/day${query}`, {
+          force,
         });
+        applyLoadedDayState(res.data);
+      } catch (err) {
+        if (!cached) {
+          pushToast({
+            type: 'error',
+            title: 'Gagal memuat data Assign Aslab',
+            message: err instanceof ApiError ? err.message : undefined,
+          });
+        }
       } finally {
         setLoading(false);
       }
     },
-    [manualShiftMode, pushToast, selectedShiftNum]
+    [applyLoadedDayState, pushToast]
   );
 
   useEffect(() => {
-    void loadDayAndArchives(selectedDate);
-  }, [loadDayAndArchives, selectedDate]);
+    void loadDayData(selectedDate);
+  }, [loadDayData, selectedDate]);
 
   const scheduleInfo = useMemo(
-    () => getActiveShiftsForDate(dayState?.date || new Date().toISOString().slice(0, 10)),
-    [dayState?.date]
+    () =>
+      getActiveShiftsForDate(
+        dayState?.date || new Date().toISOString().slice(0, 10),
+        dayState?.settings.completedShifts
+      ),
+    [dayState?.date, dayState?.settings.completedShifts]
   );
+
+  // Sync Holiday State with Kiosk: only Sunday or explicit holiday override is a holiday (Saturday is active)
+  const isCustomHoliday = Boolean(
+    dayState?.isToday && scheduleConfig?.schedule.isHolidayOverride
+  );
+  const isHolidayDay = scheduleInfo.isHoliday || isCustomHoliday;
 
   // Keep selectedShiftNum strictly following server shift whenever manualShiftMode is OFF
   useEffect(() => {
-    if (!dayState || manualShiftMode || scheduleInfo.shifts.length === 0) return;
+    if (!dayState || manualShiftMode) return;
+    if (scheduleInfo.shifts.length === 0 || dayState.currentServerShiftNumber === null) {
+      if (selectedShiftNum !== null) setSelectedShiftNum(null);
+      return;
+    }
     const targetShift = scheduleInfo.shifts.some(
       (s) => s.shiftNumber === dayState.currentServerShiftNumber
     )
       ? dayState.currentServerShiftNumber
-      : scheduleInfo.shifts[0].shiftNumber;
+      : null;
     if (selectedShiftNum !== targetShift) {
       setSelectedShiftNum(targetShift);
     }
   }, [dayState, manualShiftMode, scheduleInfo.shifts, selectedShiftNum]);
 
+  const isOutsideShiftView = !manualShiftMode && selectedShiftNum === null;
+
   const currentShiftDef = useMemo(
     () =>
-      scheduleInfo.shifts.find((s) => s.shiftNumber === selectedShiftNum) ||
-      scheduleInfo.shifts[0] ||
-      null,
+      selectedShiftNum === null
+        ? null
+        : scheduleInfo.shifts.find((s) => s.shiftNumber === selectedShiftNum) || null,
     [scheduleInfo.shifts, selectedShiftNum]
   );
 
   const isBreakShift = Boolean(currentShiftDef?.isBreak);
 
   const savedCurrentShift = useMemo(
-    () => (dayState ? dayState.archive.shifts[String(selectedShiftNum)] ?? null : null),
+    () =>
+      dayState && selectedShiftNum !== null
+        ? dayState.archive.shifts[String(selectedShiftNum)] ?? null
+        : null,
     [dayState, selectedShiftNum]
   );
 
@@ -248,7 +303,7 @@ export function AslabAssignPage() {
   // Lock rule: while in the active shift, admin can edit/update freely.
   // Once moved to a next shift (later shift saved OR server clock moved past this shift), editing is locked.
   const hasLaterSavedShift = useMemo(() => {
-    if (!dayState) return false;
+    if (!dayState || selectedShiftNum === null) return false;
     return Object.entries(dayState.archive.shifts || {}).some(
       ([k, shift]) => Number(k) > selectedShiftNum && shift.members.length > 0
     );
@@ -256,11 +311,19 @@ export function AslabAssignPage() {
 
   const isShiftLocked = useMemo(() => {
     if (!dayState) return true;
+    if (selectedShiftNum === null) return true;
     if (isBreakShift) return true;
     if (!dayState.isToday) return true;
     if (hasLaterSavedShift) return true;
-    if (!manualShiftMode && selectedShiftNum < dayState.currentServerShiftNumber) return true;
     if (
+      dayState.currentServerShiftNumber !== null &&
+      !manualShiftMode &&
+      selectedShiftNum < dayState.currentServerShiftNumber
+    ) {
+      return true;
+    }
+    if (
+      dayState.currentServerShiftNumber !== null &&
       manualShiftMode &&
       selectedShiftNum < dayState.currentServerShiftNumber &&
       isCurrentShiftSaved
@@ -275,7 +338,7 @@ export function AslabAssignPage() {
     const set = new Set<number>();
     if (!dayState) return set;
     for (const [k, shift] of Object.entries(dayState.archive.shifts || {})) {
-      if (Number(k) === selectedShiftNum) continue;
+      if (selectedShiftNum !== null && Number(k) === selectedShiftNum) continue;
       for (const m of shift.members) {
         if (m.role === 'PJL') {
           set.add(m.memberId);
@@ -285,23 +348,27 @@ export function AslabAssignPage() {
     return set;
   }, [dayState, selectedShiftNum]);
 
-  // Evaluate today's attendees against the active shift start time + late limit
+  // Evaluate today's attendees strictly per-shift:
+  // Late in Shift 1 ONLY marks late in Shift 1 (NOT Shift 2), and check-ins after Shift 1 ended are excluded from Shift 1.
   const evaluatedAttendees = useMemo(() => {
     if (!dayState || !currentShiftDef) return [];
     const limit = dayState.settings.lateLimitMinutes;
-    return dayState.attendances.map((a) => {
-      const { isLate, lateByMinutes } = evaluateShiftLateness(
-        a.checkInTime,
-        currentShiftDef,
-        limit
-      );
-      return {
-        ...a,
-        isLate,
-        lateByMinutes,
-        alreadyPjlToday: usedPjlElsewhereSet.has(a.memberId),
-      };
-    });
+    return dayState.attendances
+      .map((a) => {
+        const { isLate, lateByMinutes, checkedInAfterShift } = evaluateShiftLateness(
+          a.checkInTime,
+          currentShiftDef,
+          limit
+        );
+        return {
+          ...a,
+          isLate,
+          lateByMinutes,
+          checkedInAfterShift,
+          alreadyPjlToday: usedPjlElsewhereSet.has(a.memberId),
+        };
+      })
+      .filter((a) => !a.checkedInAfterShift);
   }, [currentShiftDef, dayState, usedPjlElsewhereSet]);
 
   const eligibleAttendees = useMemo(
@@ -443,18 +510,22 @@ export function AslabAssignPage() {
     };
   }, [dayState?.archive.standbyMemberIds, eligibleAttendees, maxAssign]);
 
-  // Open Assign Modal
+  // Open Assign Modal (2-section accordion: Section 1 open first for fresh assign, Section 2 open for edit)
   const openAssignModal = () => {
     if (!dayState || isShiftLocked || isBreakShift) return;
     if (savedCurrentShift && savedCurrentShift.members.length > 0) {
       setRowsCount(savedCurrentShift.rowsCount || dayState.settings.defaultRowsCount);
       setDraftMembers(savedCurrentShift.members.map((m) => ({ ...m })));
       setDraftStandbyIds([...(dayState.archive.standbyMemberIds || [])]);
+      setSection1Open(false);
+      setSection2Open(true);
     } else {
       setRowsCount(dayState.settings.defaultRowsCount);
       const initial = buildInitialPrepopulatedDraft();
       setDraftMembers(initial.members);
       setDraftStandbyIds(initial.standbyIds);
+      setSection1Open(true);
+      setSection2Open(false);
     }
     setShowReserveList(false);
     setBackupModalMember(null);
@@ -462,7 +533,7 @@ export function AslabAssignPage() {
     setAssignModalOpen(true);
   };
 
-  // Reset Form: resets roles to "PILIH ROLE", clears backup flags, restores pre-populated list
+  // Reset Form: resets roles to "PILIH ROLE", clears backup flags, restores section 1 open
   const handleResetModalForm = () => {
     if (dayState) {
       setRowsCount(dayState.settings.defaultRowsCount);
@@ -476,6 +547,8 @@ export function AslabAssignPage() {
         note: '',
       }))
     );
+    setSection1Open(true);
+    setSection2Open(false);
     setShowReserveList(false);
     pushToast({ type: 'info', title: 'Form assign direset' });
   };
@@ -531,6 +604,8 @@ export function AslabAssignPage() {
 
     const withRows = applyRowDistribution(assigned, rowsCount);
     setDraftMembers(withRows);
+    setSection1Open(false);
+    setSection2Open(true);
     pushToast({
       type: 'success',
       title: `Auto Assign ${currentShiftDef.label} selesai`,
@@ -696,9 +771,13 @@ export function AslabAssignPage() {
       );
       const updatedArchive = res.data.archive;
       saveLocalArchiveBackup(updatedArchive);
-      setDayState((prev) => (prev ? { ...prev, archive: updatedArchive } : prev));
-      const archRes = await apiRequest<{ archives: AslabArchiveSummary[] }>('/aslab/archives');
-      setArchives(archRes.data.archives || []);
+      setDayState((prev) => {
+        if (!prev) return prev;
+        const next = { ...prev, archive: updatedArchive };
+        setCachedData(`aslab_day:${selectedDate || 'today'}`, next);
+        return next;
+      });
+      invalidateCache('aslab_archives_list');
       setAssignModalOpen(false);
       pushToast({
         type: 'success',
@@ -747,72 +826,52 @@ export function AslabAssignPage() {
     URL.revokeObjectURL(url);
   };
 
-  const handleDownloadArchiveByDate = async (date: string) => {
+  const handleConfirmCompleteShift = async () => {
+    if (!pendingCompleteShift || !dayState) return;
+    setSavingCompleteShift(true);
     try {
-      const res = await apiRequest<{ archive: AslabDailyArchive }>(`/aslab/archives/${date}`);
-      handleDownloadJson(res.data.archive);
-    } catch (err) {
-      pushToast({
-        type: 'error',
-        title: 'Gagal mengunduh JSON',
-        message: err instanceof ApiError ? err.message : undefined,
-      });
-    }
-  };
+      const nextCompletedShifts: Record<string, boolean> = {
+        ...(dayState.settings.completedShifts || {}),
+      };
+      const shiftKey = getAslabShiftKey(
+        scheduleInfo.weekdayKey,
+        pendingCompleteShift.shiftNumber
+      );
+      if (pendingCompleteShift.nextCompleted) {
+        nextCompletedShifts[shiftKey] = true;
+      } else {
+        delete nextCompletedShifts[shiftKey];
+      }
 
-  const handleImportJsonFile = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text) as Partial<AslabDailyArchive>;
-      const res = await apiRequest<{ archive: AslabDailyArchive }>('/aslab/archives/import', {
-        method: 'POST',
-        body: parsed,
-      });
-      saveLocalArchiveBackup(res.data.archive);
-      setSelectedDate(res.data.archive.date);
-      setActiveTab('main');
-      pushToast({
-        type: 'success',
-        title: 'Arsip JSON dimuat',
-        message: `Menampilkan data tanggal ${res.data.archive.date}.`,
-      });
-    } catch (err) {
-      pushToast({
-        type: 'error',
-        title: 'Gagal mengimpor JSON',
-        message: err instanceof ApiError ? err.message : 'Pastikan file JSON valid.',
-      });
-    }
-  };
-
-  const handleSaveSettings = async () => {
-    setSavingSettings(true);
-    try {
       const res = await apiRequest<{ settings: AslabSettings }>('/aslab/settings', {
         method: 'PUT',
-        body: {
-          lateLimitMinutes: Number(lateLimitInput),
-          defaultRowsCount: Number(defaultRowsInput),
-          maxAssignPerShift: Number(maxAssignInput),
-        },
+        body: { completedShifts: nextCompletedShifts },
       });
-      setDayState((prev) => (prev ? { ...prev, settings: res.data.settings } : prev));
+      setDayState((prev) => {
+        if (!prev) return prev;
+        const next = { ...prev, settings: res.data.settings };
+        setCachedData(`aslab_day:${selectedDate || 'today'}`, next);
+        return next;
+      });
+      invalidateCachePrefix('aslab_day:');
       pushToast({
-        type: 'success',
-        title: 'Pengaturan disimpan',
-        message: `Batas terlambat: ${res.data.settings.lateLimitMinutes} menit.`,
+        type: pendingCompleteShift.nextCompleted ? 'info' : 'success',
+        title: pendingCompleteShift.nextCompleted
+          ? `Shift ${pendingCompleteShift.shiftNumber} ditandai Jam Kos`
+          : `Shift ${pendingCompleteShift.shiftNumber} diaktifkan kembali`,
+        message: pendingCompleteShift.nextCompleted
+          ? `Shift ${pendingCompleteShift.shiftNumber} hari ${scheduleInfo.weekdayName} kini berstatus Jam Kos untuk ke depannya.`
+          : `Shift ${pendingCompleteShift.shiftNumber} hari ${scheduleInfo.weekdayName} dapat di-assign kembali.`,
       });
+      setPendingCompleteShift(null);
     } catch (err) {
       pushToast({
         type: 'error',
-        title: 'Gagal menyimpan pengaturan',
+        title: 'Gagal memperbarui status shift',
         message: err instanceof ApiError ? err.message : undefined,
       });
     } finally {
-      setSavingSettings(false);
+      setSavingCompleteShift(false);
     }
   };
 
@@ -845,7 +904,9 @@ export function AslabAssignPage() {
       setNewAslabName('');
       setNewAslabPassword('');
       setShowNewPassword(false);
-      await loadDayAndArchives(selectedDate);
+      invalidateCachePrefix('aslab_day:');
+      invalidateCache('dashboard_snapshot');
+      await loadDayData(selectedDate, true);
     } catch (err) {
       pushToast({
         type: 'error',
@@ -1029,30 +1090,30 @@ export function AslabAssignPage() {
                 : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
             }`}
           >
-            <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Utama</span>
+            <ClipboardCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Assign</span>
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={activeTab === 'settings'}
-            onClick={() => setActiveTab('settings')}
+            aria-selected={activeTab === 'assistants'}
+            onClick={() => setActiveTab('assistants')}
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
-              activeTab === 'settings'
+              activeTab === 'assistants'
                 ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] font-semibold'
                 : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
             }`}
           >
-            <Settings2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Pengaturan</span>
+            <Users className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Daftar Asisten</span>
           </button>
         </div>
       </div>
 
-      {/* TAB 1: UTAMA */}
+      {/* TAB 1: ASSIGN */}
       {activeTab === 'main' && (
         <div className="space-y-5">
-          {/* Day & Date Header (NO subtitle below it) + Action buttons */}
+          {/* Day & Date Header + Action buttons */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <CalendarDays className="w-4 h-4 text-[var(--color-accent)] shrink-0" aria-hidden="true" />
@@ -1068,15 +1129,11 @@ export function AslabAssignPage() {
                   Hari Ini
                 </Button>
               )}
-              <Button variant="outline" size="sm" onClick={() => setActiveTab('settings')}>
-                <History className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                Arsip ({archives.length})
-              </Button>
               <Button
                 variant="outline"
                 size="sm"
                 loading={loading}
-                onClick={() => void loadDayAndArchives(selectedDate)}
+                onClick={() => void loadDayData(selectedDate, true)}
               >
                 <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 Segarkan
@@ -1084,12 +1141,12 @@ export function AslabAssignPage() {
             </div>
           </div>
 
-          {/* Shift Bar (auto-locked to server clock unless Atur Manual is enabled) */}
-          {!scheduleInfo.isHoliday && (
+          {/* Shift Bar (hidden on holidays; auto-locked to server clock unless Atur Manual is enabled) */}
+          {!isHolidayDay && (
             <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-[var(--radius-md)] bg-[var(--color-bg)] border border-[var(--color-border)]">
               <div className="flex flex-wrap items-center gap-2">
                 {scheduleInfo.shifts.map((s) => {
-                  const isActive = s.shiftNumber === selectedShiftNum;
+                  const isActive = selectedShiftNum !== null && s.shiftNumber === selectedShiftNum;
                   const savedCount =
                     dayState?.archive.shifts[String(s.shiftNumber)]?.members?.length || 0;
                   const canClick = manualShiftMode;
@@ -1121,7 +1178,7 @@ export function AslabAssignPage() {
                                 : 'bg-[var(--color-surface-muted)] text-[var(--color-text-subtle)]'
                             }`}
                           >
-                            Istirahat
+                            {s.isCompletedShift ? 'Jam Kos' : 'Istirahat'}
                           </span>
                         ) : (
                           savedCount > 0 && (
@@ -1167,15 +1224,21 @@ export function AslabAssignPage() {
                   onClick={() => {
                     const next = !manualShiftMode;
                     setManualShiftMode(next);
-                    if (!next && dayState && scheduleInfo.shifts.length > 0) {
-                      const valid = scheduleInfo.shifts.some(
-                        (s) => s.shiftNumber === dayState.currentServerShiftNumber
-                      );
-                      setSelectedShiftNum(
-                        valid
-                          ? dayState.currentServerShiftNumber
-                          : scheduleInfo.shifts[0].shiftNumber
-                      );
+                    if (next) {
+                      if (selectedShiftNum === null && scheduleInfo.shifts.length > 0) {
+                        setSelectedShiftNum(scheduleInfo.shifts[0].shiftNumber);
+                      }
+                    } else if (dayState) {
+                      if (
+                        dayState.currentServerShiftNumber === null ||
+                        !scheduleInfo.shifts.some(
+                          (s) => s.shiftNumber === dayState.currentServerShiftNumber
+                        )
+                      ) {
+                        setSelectedShiftNum(null);
+                      } else {
+                        setSelectedShiftNum(dayState.currentServerShiftNumber);
+                      }
                     }
                   }}
                   className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
@@ -1196,40 +1259,111 @@ export function AslabAssignPage() {
             </div>
           )}
 
-          {/* Main Single Simple Card: Asisten Hadir Shift X + Assign Button */}
-          {scheduleInfo.isHoliday ? (
+          {/* Main Single Simple Card: Holiday State / Off-Hours / Asisten Hadir Shift X */}
+          {isHolidayDay ? (
             <Card>
-              <p className="py-8 text-center text-sm text-[var(--color-text-muted)]">
-                Hari Minggu tidak memiliki sesi aktif. Anda dapat membuka arsip hari sebelumnya di tab Pengaturan.
-              </p>
+              <div className="py-8 px-4 flex flex-col items-center text-center gap-3.5">
+                <StoryIllustration variant="holiday" className="w-40" />
+                <div className="space-y-1">
+                  <p className="text-base font-bold text-[var(--color-text)]">
+                    {scheduleInfo.isHoliday ? 'Hari Minggu · Libur' : 'Hari Libur'}
+                  </p>
+                  <p className="text-xs sm:text-sm text-[var(--color-text-muted)] max-w-md leading-relaxed">
+                    {scheduleInfo.isHoliday
+                      ? 'Ups, sepertinya kamu terlalu rajin sampai harus membuka absen di hari Minggu.'
+                      : 'Ups, sepertinya kamu terlalu rajin sampai harus membuka absen di hari libur.'}
+                  </p>
+                  {isCustomHoliday && scheduleConfig?.schedule.holidayNote && (
+                    <p className="text-xs text-[var(--color-text-subtle)] pt-0.5">
+                      {scheduleConfig.schedule.holidayNote}
+                    </p>
+                  )}
+                </div>
+                <Badge variant="warning" label="Tidak Ada Sesi Aktif" />
+              </div>
+            </Card>
+          ) : isOutsideShiftView || !currentShiftDef ? (
+            <Card
+              title="Di Luar Jam Shift"
+              action={
+                <Button size="sm" disabled>
+                  <ClipboardCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  Assign
+                </Button>
+              }
+            >
+              <div className="py-7 px-4 flex flex-col items-center text-center gap-3">
+                <StoryIllustration variant="off-hours" className="w-36" />
+                <p className="text-sm font-semibold text-[var(--color-text)]">
+                  Tidak Ada Shift Aktif Saat Ini
+                </p>
+                <p className="text-xs text-[var(--color-text-muted)] max-w-md mx-auto leading-relaxed">
+                  Jam sistem saat ini ({dayState?.serverTimeLabel || '--:--'} WIB) berada di luar
+                  jam operasional praktikum (07:30 – 17:30). Penugasan dinonaktifkan sementara.
+                </p>
+              </div>
             </Card>
           ) : (
             <>
               <Card
                 title={
                   isBreakShift
-                    ? `${currentShiftDef?.label || 'Shift 3'} · ${currentShiftDef?.breakLabel || 'Jam Kos / Istirahat'}`
-                    : `Asisten Hadir ${currentShiftDef?.label || ''}`
+                    ? `${currentShiftDef.label} · ${currentShiftDef.breakLabel || 'Jam Kos'}`
+                    : `Asisten Hadir ${currentShiftDef.label}`
                 }
                 action={
-                  isBreakShift ? (
-                    <Button size="sm" disabled>
-                      <ClipboardCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      Assign
-                    </Button>
-                  ) : isShiftLocked ? (
-                    <Badge
-                      variant="neutral"
-                      label={
-                        !dayState?.isToday ? 'Arsip (Terkunci)' : 'Shift Selesai (Terkunci)'
-                      }
-                    />
-                  ) : (
-                    <Button size="sm" onClick={openAssignModal}>
-                      <ClipboardCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      {isCurrentShiftSaved ? 'Edit Assign' : 'Assign'}
-                    </Button>
-                  )
+                  <div className="flex flex-wrap items-center gap-3">
+                    {!currentShiftDef.isBuiltInBreak && (
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs text-[var(--color-text-muted)] whitespace-nowrap">
+                          Shift Tamat
+                        </span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={Boolean(currentShiftDef.isCompletedShift)}
+                          aria-label={`Tandai ${currentShiftDef.label} sudah tamat / jam kosong`}
+                          onClick={() =>
+                            setPendingCompleteShift({
+                              shiftNumber: currentShiftDef.shiftNumber,
+                              nextCompleted: !currentShiftDef.isCompletedShift,
+                            })
+                          }
+                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                            currentShiftDef.isCompletedShift
+                              ? 'bg-[var(--color-warning)] border-[var(--color-warning)]'
+                              : 'bg-slate-200 dark:bg-slate-700 border-slate-300 dark:border-slate-600'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-3.5 w-3.5 transform rounded-full shadow-xs transition-transform ${
+                              currentShiftDef.isCompletedShift
+                                ? 'translate-x-[17px] bg-white'
+                                : 'translate-x-[2px] bg-white dark:bg-slate-300'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    )}
+                    {isBreakShift ? (
+                      <Button size="sm" disabled>
+                        <ClipboardCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        Assign
+                      </Button>
+                    ) : isShiftLocked ? (
+                      <Badge
+                        variant="neutral"
+                        label={
+                          !dayState?.isToday ? 'Arsip (Terkunci)' : 'Shift Selesai (Terkunci)'
+                        }
+                      />
+                    ) : (
+                      <Button size="sm" onClick={openAssignModal}>
+                        <ClipboardCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        {isCurrentShiftSaved ? 'Edit Assign' : 'Assign'}
+                      </Button>
+                    )}
+                  </div>
                 }
               >
                 {isBreakShift ? (
@@ -1238,11 +1372,12 @@ export function AslabAssignPage() {
                       <Coffee className="w-5 h-5" aria-hidden="true" />
                     </div>
                     <p className="text-sm font-semibold text-[var(--color-text)]">
-                      {currentShiftDef?.breakLabel || 'Jam Kos / Istirahat'}
+                      {currentShiftDef.breakLabel || 'Jam Kos / Istirahat'}
                     </p>
                     <p className="text-xs text-[var(--color-text-muted)]">
-                      Tidak ada sesi praktikum pada pukul {currentShiftDef?.startTime} –{' '}
-                      {currentShiftDef?.endTime}.
+                      {currentShiftDef.isCompletedShift
+                        ? `${currentShiftDef.label} (${scheduleInfo.weekdayName}) telah ditandai tidak ada pertemuan lagi ke depannya.`
+                        : `Tidak ada sesi praktikum pada pukul ${currentShiftDef.startTime} – ${currentShiftDef.endTime}.`}
                     </p>
                   </div>
                 ) : (
@@ -1293,10 +1428,10 @@ export function AslabAssignPage() {
         </div>
       )}
 
-      {/* TAB 2: PENGATURAN */}
-      {activeTab === 'settings' && (
+      {/* TAB 2: DAFTAR ASISTEN */}
+      {activeTab === 'assistants' && (
         <div className="space-y-5">
-          {/* Row 1: Daftarkan Asisten Baru (Left) + Tabel Daftar Asisten & Password Paginasi 5/Hal (Right) */}
+          {/* Daftarkan Asisten Baru (Left) + Tabel Daftar Asisten & Password Paginasi 5/Hal (Right) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             <div className="lg:col-span-5">
               <Card
@@ -1354,170 +1489,56 @@ export function AslabAssignPage() {
                   />
                 }
               >
-                <div className="space-y-3">
-                  <Table
-                    columns={assistantColumns}
-                    rows={paginatedAssistants}
-                    rowKey={(r) => r.id}
-                    emptyText="Belum ada asisten yang terdaftar."
-                  />
-
-                  {allAssistants.length > ASSISTANTS_PAGE_SIZE && (
-                    <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-1">
-                      <span className="text-xs text-[var(--color-text-muted)]">
-                        Menampilkan {(safeAssistantsPage - 1) * ASSISTANTS_PAGE_SIZE + 1}–
-                        {Math.min(safeAssistantsPage * ASSISTANTS_PAGE_SIZE, allAssistants.length)}{' '}
-                        dari {allAssistants.length} asisten
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={safeAssistantsPage <= 1}
-                          onClick={() => setAssistantsPage((p) => Math.max(1, p - 1))}
-                          aria-label="Halaman sebelumnya"
-                        >
-                          <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        </Button>
-                        <span className="px-2.5 text-xs font-mono text-[var(--color-text-muted)]">
-                          {safeAssistantsPage} / {totalAssistantPages}
-                        </span>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={safeAssistantsPage >= totalAssistantPages}
-                          onClick={() =>
-                            setAssistantsPage((p) => Math.min(totalAssistantPages, p + 1))
-                          }
-                          aria-label="Halaman berikutnya"
-                        >
-                          <ChevronRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </Card>
-            </div>
-          </div>
-
-          {/* Row 2: Aturan Keterlambatan (Left) + Backup & Arsip JSON (Right) */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            <div className="lg:col-span-6">
-              <Card
-                title="Aturan Keterlambatan & Penugasan"
-                description="Asisten yang scan melewati batas toleransi otomatis dinonaktifkan pada sesi berjalan."
-              >
-                <div className="space-y-4">
-                  <Input
-                    label="Batas Keterlambatan (Menit)"
-                    type="number"
-                    min={0}
-                    max={120}
-                    value={lateLimitInput}
-                    onChange={(e) => setLateLimitInput(e.target.value)}
-                  />
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <Input
-                      label="Maksimal Assign per Sesi"
-                      type="number"
-                      min={2}
-                      max={10}
-                      value={maxAssignInput}
-                      onChange={(e) => setMaxAssignInput(e.target.value)}
-                    />
-                    <Input
-                      label="Jumlah Baris Default"
-                      type="number"
-                      min={1}
-                      max={6}
-                      value={defaultRowsInput}
-                      onChange={(e) => setDefaultRowsInput(e.target.value)}
-                    />
-                  </div>
-                  <div className="flex justify-end pt-2">
-                    <Button
-                      size="sm"
-                      loading={savingSettings}
-                      onClick={() => void handleSaveSettings()}
-                    >
-                      <Save className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      Simpan Pengaturan
-                    </Button>
-                  </div>
-                </div>
-              </Card>
-            </div>
-
-            <div className="lg:col-span-6">
-              <Card
-                title="Backup & Arsip JSON Harian"
-                description="Setiap hasil assign harian tersimpan otomatis dan dapat diunduh atau diimpor kembali."
-                action={
-                  <>
-                    <input
-                      ref={importFileRef}
-                      type="file"
-                      accept="application/json,.json"
-                      onChange={(e) => void handleImportJsonFile(e)}
-                      className="hidden"
-                    />
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => importFileRef.current?.click()}
-                    >
-                      <Upload className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      Impor JSON
-                    </Button>
-                  </>
-                }
-              >
-                {archives.length === 0 ? (
-                  <div className="py-8 text-center text-sm text-[var(--color-text-muted)] space-y-2">
-                    <Archive className="w-6 h-6 mx-auto opacity-40" aria-hidden="true" />
-                    <p>Belum ada arsip penugasan yang tersimpan.</p>
+                {allAssistants.length === 0 ? (
+                  <div className="py-6 flex flex-col items-center text-center gap-3">
+                    <StoryIllustration variant="empty" className="w-36" />
+                    <p className="text-xs text-[var(--color-text-muted)]">
+                      Belum ada asisten yang terdaftar.
+                    </p>
                   </div>
                 ) : (
-                  <div className="divide-y divide-[var(--color-border)]">
-                    {archives.map((item) => (
-                      <div
-                        key={item.date}
-                        className="py-3 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-[var(--color-text)]">
-                            {item.dayLabel}
-                          </p>
-                          <p className="text-xs text-[var(--color-text-muted)]">
-                            <span className="font-mono">{item.date}</span> · {item.shiftCount} shift ·{' '}
-                            {item.assignedCount} penugasan
-                          </p>
-                        </div>
+                  <div className="space-y-3">
+                    <Table
+                      columns={assistantColumns}
+                      rows={paginatedAssistants}
+                      rowKey={(r) => r.id}
+                      emptyText="Belum ada asisten yang terdaftar."
+                    />
+
+                    {allAssistants.length > ASSISTANTS_PAGE_SIZE && (
+                      <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-1">
+                        <span className="text-xs text-[var(--color-text-muted)]">
+                          Menampilkan {(safeAssistantsPage - 1) * ASSISTANTS_PAGE_SIZE + 1}–
+                          {Math.min(safeAssistantsPage * ASSISTANTS_PAGE_SIZE, allAssistants.length)}{' '}
+                          dari {allAssistants.length} asisten
+                        </span>
                         <div className="flex items-center gap-1.5">
                           <Button
                             variant="outline"
                             size="sm"
-                            onClick={() => {
-                              setSelectedDate(
-                                item.date === dayState?.todayDate ? undefined : item.date
-                              );
-                              setActiveTab('main');
-                            }}
+                            disabled={safeAssistantsPage <= 1}
+                            onClick={() => setAssistantsPage((p) => Math.max(1, p - 1))}
+                            aria-label="Halaman sebelumnya"
                           >
-                            Muat Data
+                            <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                           </Button>
+                          <span className="px-2.5 text-xs font-mono text-[var(--color-text-muted)]">
+                            {safeAssistantsPage} / {totalAssistantPages}
+                          </span>
                           <Button
                             variant="outline"
                             size="sm"
-                            onClick={() => void handleDownloadArchiveByDate(item.date)}
-                            title="Unduh JSON"
+                            disabled={safeAssistantsPage >= totalAssistantPages}
+                            onClick={() =>
+                              setAssistantsPage((p) => Math.min(totalAssistantPages, p + 1))
+                            }
+                            aria-label="Halaman berikutnya"
                           >
-                            <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <ChevronRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                           </Button>
                         </div>
                       </div>
-                    ))}
+                    )}
                   </div>
                 )}
               </Card>
@@ -1526,7 +1547,7 @@ export function AslabAssignPage() {
         </div>
       )}
 
-      {/* ASSIGN MODAL POP-UP (State Info, Zero Outer Scroll, Only Susunan Penugasan Scrolls) */}
+      {/* ASSIGN MODAL POP-UP (2-Section Collapsible Accordion + Outline Auto Assign in Footer) */}
       <Modal
         open={assignModalOpen}
         variant="info"
@@ -1544,8 +1565,9 @@ export function AslabAssignPage() {
               Reset Form
             </Button>
             <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={() => setAssignModalOpen(false)}>
-                Batal
+              <Button variant="outline" size="sm" onClick={handleAutoAssign}>
+                <Wand2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                Auto Assign
               </Button>
               <Button
                 size="sm"
@@ -1560,218 +1582,279 @@ export function AslabAssignPage() {
         }
       >
         <div className="flex flex-col flex-1 min-h-0 gap-3 text-left">
-          {/* Fixed Toolbar: Jumlah Baris Praktikan (1–6) + Auto Assign ONLY */}
-          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--color-border)]">
-            <label className="flex items-center gap-2 text-xs font-medium text-[var(--color-text-muted)]">
-              <span>Jumlah Baris Praktikan</span>
-              <select
-                value={rowsCount}
-                onChange={(e) => {
-                  const nextCount = Number(e.target.value);
-                  setRowsCount(nextCount);
-                  setDraftMembers((prev) => applyRowDistribution(prev, nextCount));
-                }}
-                className="h-8 px-2.5 text-xs font-semibold bg-[var(--color-bg)] border border-[var(--color-border-strong)] rounded-[var(--radius-sm)] text-[var(--color-text)]"
-              >
-                {[1, 2, 3, 4, 5, 6].map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <Button size="sm" onClick={handleAutoAssign}>
-              <Wand2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              Auto Assign
-            </Button>
-          </div>
-
-          {/* Susunan Penugasan Header + Conditional "+ Tambah Asisten" (only if cadangan exists) */}
-          <div className="shrink-0 flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[var(--color-text-muted)]">
-              Susunan Penugasan ({draftMembers.length}/{maxAssign})
-            </span>
-
-            {reserveCandidates.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowReserveList((v) => !v)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-[var(--radius-sm)] border border-[var(--color-border-strong)] bg-[var(--color-bg)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>Tambah Asisten</span>
-                {showReserveList ? (
-                  <ChevronUp className="w-3.5 h-3.5 shrink-0 opacity-70" aria-hidden="true" />
+          {/* SECTION 1: Jumlah Baris Praktikan (Collapsible, auto-collapses when chosen) */}
+          <div className="shrink-0 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setSection1Open((prev) => !prev)}
+              aria-expanded={section1Open}
+              className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--color-surface-muted)]/60 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-[var(--color-accent)] text-[var(--color-accent-text)] text-[10px] font-bold shrink-0">
+                  1
+                </span>
+                <span className="text-xs font-semibold text-[var(--color-text)] truncate">
+                  Jumlah Baris Praktikan
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-[11px] font-mono font-semibold text-[var(--color-text-muted)]">
+                  {rowsCount} Baris
+                </span>
+                {section1Open ? (
+                  <ChevronUp className="w-4 h-4 text-[var(--color-text-subtle)]" aria-hidden="true" />
                 ) : (
-                  <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-70" aria-hidden="true" />
+                  <ChevronDown className="w-4 h-4 text-[var(--color-text-subtle)]" aria-hidden="true" />
                 )}
-              </button>
+              </div>
+            </button>
+
+            {section1Open && (
+              <div className="px-3.5 pb-3.5 pt-2 border-t border-[var(--color-border)] space-y-2.5">
+                <p className="text-[11px] text-[var(--color-text-muted)]">
+                  Pilih jumlah baris praktikan untuk sesi ini agar pembagian baris otomatis disesuaikan.
+                </p>
+                <div className="grid grid-cols-6 gap-2">
+                  {[1, 2, 3, 4, 5, 6].map((n) => {
+                    const selected = rowsCount === n;
+                    return (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => {
+                          setRowsCount(n);
+                          setDraftMembers((prev) => applyRowDistribution(prev, n));
+                          setSection1Open(false);
+                          setSection2Open(true);
+                        }}
+                        className={`h-10 rounded-[var(--radius-sm)] border text-sm font-mono font-bold transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] border-[var(--color-accent)]'
+                            : 'bg-[var(--color-surface)] text-[var(--color-text)] border-[var(--color-border-strong)]/40 hover:border-[var(--color-accent)]'
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </div>
 
-          {/* Expandable Asisten Cadangan List (ONLY Nama + Plus icon) */}
-          {showReserveList && reserveCandidates.length > 0 && (
-            <div className="shrink-0 max-h-28 overflow-y-auto rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] divide-y divide-[var(--color-border)]">
-              {reserveCandidates.map((cand) => (
-                <div
-                  key={cand.memberId}
-                  className="flex items-center justify-between gap-2 px-3 py-1.5"
-                >
-                  <span className="text-xs font-medium text-[var(--color-text)] truncate">
-                    {cand.name}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleAddFromReserve(cand)}
-                    title={`Tambahkan ${cand.name}`}
-                    aria-label={`Tambahkan ${cand.name}`}
-                    className="inline-flex items-center justify-center w-6 h-6 rounded-[var(--radius-sm)] bg-[var(--color-accent)] text-[var(--color-accent-text)] hover:opacity-90 transition-opacity cursor-pointer shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* ONLY Scrollable Container: Susunan Penugasan (Active + Late Disabled Rows) */}
-          <div className="flex-1 min-h-0 max-h-[42vh] overflow-y-auto space-y-2 pr-0.5">
-            {draftMembers.length === 0 && lateAttendees.length === 0 ? (
-              <div className="py-6 px-3 text-center text-xs text-[var(--color-text-subtle)] rounded-[var(--radius-md)] border border-dashed border-[var(--color-border)]">
-                Belum ada asisten di susunan.
-                {reserveCandidates.length > 0
-                  ? ' Klik Tambah Asisten untuk memilih dari cadangan.'
-                  : ''}
+          {/* SECTION 2: Susunan Penugasan (Collapsible, expands automatically after Section 1) */}
+          <div className="flex flex-col flex-1 min-h-0 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setSection2Open((prev) => !prev)}
+              aria-expanded={section2Open}
+              className="shrink-0 w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--color-surface-muted)]/60 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-[var(--color-accent)] text-[var(--color-accent-text)] text-[10px] font-bold shrink-0">
+                  2
+                </span>
+                <span className="text-xs font-semibold text-[var(--color-text)] truncate">
+                  Susunan Penugasan ({draftMembers.length}/{maxAssign})
+                </span>
               </div>
-            ) : (
-              <>
-                {draftMembers.map((m) => {
-                  const pjlBlocked = usedPjlElsewhereSet.has(m.memberId);
-                  return (
-                    <div
-                      key={m.memberId}
-                      className="p-2.5 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] space-y-2"
+              <div className="flex items-center gap-2 shrink-0">
+                {section2Open ? (
+                  <ChevronUp className="w-4 h-4 text-[var(--color-text-subtle)]" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-[var(--color-text-subtle)]" aria-hidden="true" />
+                )}
+              </div>
+            </button>
+
+            {section2Open && (
+              <div className="flex flex-col flex-1 min-h-0 px-3.5 pb-3.5 pt-2.5 border-t border-[var(--color-border)] gap-2.5">
+                {reserveCandidates.length > 0 && (
+                  <div className="shrink-0 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setShowReserveList((v) => !v)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-[var(--radius-sm)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="text-xs font-semibold text-[var(--color-text)] truncate">
-                            {m.name}
-                          </span>
-                          {m.isBackup && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setBackupModalMember(m);
-                                setBackupTargetName(m.note.replace(/^Backup\s+/i, '').trim());
-                              }}
-                              title="Klik untuk ubah nama yang di-backup"
-                              className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded bg-[var(--color-warning-soft)] text-[var(--color-warning)] border border-[var(--color-warning-border)] cursor-pointer"
-                            >
-                              {m.note || 'Backup'}
-                            </button>
-                          )}
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {/* Role dropdown with "PILIH ROLE" placeholder */}
-                          <select
-                            aria-label={`Role untuk ${m.name}`}
-                            value={m.role}
-                            onChange={(e) =>
-                              updateMemberRole(m.memberId, e.target.value as DraftRole)
-                            }
-                            className={`h-7 px-2 text-xs bg-[var(--color-surface)] border border-[var(--color-border-strong)] rounded-[var(--radius-sm)] ${
-                              m.role
-                                ? 'text-[var(--color-text)] font-medium'
-                                : 'text-[var(--color-text-subtle)]'
-                            }`}
-                          >
-                            <option value="">PILIH ROLE</option>
-                            <option value="PJ">PJ</option>
-                            <option value="PJL" disabled={pjlBlocked}>
-                              {pjlBlocked ? 'PJL (Sudah)' : 'PJL'}
-                            </option>
-                            <option value="PENILAI">Penilai</option>
-                          </select>
-
-                          {m.role === 'PENILAI' && (
-                            <input
-                              type="text"
-                              value={m.rowLabel}
-                              onChange={(e) =>
-                                updateMemberRowLabel(m.memberId, e.target.value.toUpperCase())
-                              }
-                              placeholder="A, B, E1"
-                              aria-label={`Baris untuk ${m.name}`}
-                              className="w-24 h-7 px-2 text-xs font-mono font-semibold bg-[var(--color-surface)] border border-[var(--color-border-strong)] rounded-[var(--radius-sm)] text-[var(--color-text)]"
-                            />
-                          )}
-
-                          {/* Backup Switch */}
-                          <div className="inline-flex items-center gap-1.5 pl-1">
-                            <span className="text-[11px] text-[var(--color-text-muted)] select-none">
-                              Backup
-                            </span>
-                            <button
-                              type="button"
-                              role="switch"
-                              aria-checked={m.isBackup}
-                              aria-label={`Mode backup untuk ${m.name}`}
-                              onClick={() => handleToggleMemberBackup(m)}
-                              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
-                                m.isBackup
-                                  ? 'bg-[var(--color-accent)] border-[var(--color-accent)]'
-                                  : 'bg-slate-200 dark:bg-slate-700 border-slate-300 dark:border-slate-600'
-                              }`}
-                            >
-                              <span
-                                className={`inline-block h-2.5 w-2.5 transform rounded-full shadow-xs transition-transform ${
-                                  m.isBackup
-                                    ? 'translate-x-[13px] bg-[var(--color-accent-text)]'
-                                    : 'translate-x-[2px] bg-white dark:bg-slate-300'
-                                }`}
-                              />
-                            </button>
-                          </div>
-
-                          {/* Remove -> moves to Cadangan */}
-                          <button
-                            type="button"
-                            onClick={() => handleMoveToStandby(m.memberId)}
-                            title="Pindahkan ke cadangan"
-                            aria-label={`Pindahkan ${m.name} ke cadangan`}
-                            className="inline-flex items-center justify-center w-7 h-7 rounded-[var(--radius-sm)] text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-
-                {/* Late attendees shown disabled directly inside Susunan Penugasan */}
-                {lateAttendees.map((late) => (
-                  <div
-                    key={late.memberId}
-                    aria-disabled="true"
-                    className="p-2.5 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-muted)] opacity-55 select-none"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-xs font-medium text-[var(--color-text-muted)] truncate">
-                          {late.name}
-                        </span>
-                        <span className="text-[10px] font-mono text-[var(--color-text-subtle)]">
-                          {late.checkInTime}
-                        </span>
-                      </div>
-                      <Badge variant="danger" label={`Terlambat +${late.lateByMinutes}m`} />
-                    </div>
+                      <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Tambah Asisten</span>
+                      {showReserveList ? (
+                        <ChevronUp className="w-3.5 h-3.5 shrink-0 opacity-70" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-70" aria-hidden="true" />
+                      )}
+                    </button>
                   </div>
-                ))}
-              </>
+                )}
+
+                {/* Expandable Asisten Cadangan List (ONLY Nama + Plus icon) */}
+                {showReserveList && reserveCandidates.length > 0 && (
+                  <div className="shrink-0 max-h-28 overflow-y-auto rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] divide-y divide-[var(--color-border)]">
+                    {reserveCandidates.map((cand) => (
+                      <div
+                        key={cand.memberId}
+                        className="flex items-center justify-between gap-2 px-3 py-1.5"
+                      >
+                        <span className="text-xs font-medium text-[var(--color-text)] truncate">
+                          {cand.name}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleAddFromReserve(cand)}
+                          title={`Tambahkan ${cand.name}`}
+                          aria-label={`Tambahkan ${cand.name}`}
+                          className="inline-flex items-center justify-center w-6 h-6 rounded-[var(--radius-sm)] bg-[var(--color-accent)] text-[var(--color-accent-text)] hover:opacity-90 transition-opacity cursor-pointer shrink-0"
+                        >
+                          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* ONLY Scrollable Container: Susunan Penugasan (Active + Late Disabled Rows) */}
+                <div className="flex-1 min-h-0 max-h-[40vh] overflow-y-auto space-y-2 pr-0.5">
+                  {draftMembers.length === 0 && lateAttendees.length === 0 ? (
+                    <div className="py-5 px-3 flex flex-col items-center text-center gap-2 rounded-[var(--radius-md)] border border-dashed border-[var(--color-border)]">
+                      <StoryIllustration variant="empty" className="w-24" />
+                      <p className="text-xs text-[var(--color-text-subtle)]">
+                        Belum ada asisten di susunan.
+                        {reserveCandidates.length > 0
+                          ? ' Klik Tambah Asisten untuk memilih dari cadangan.'
+                          : ''}
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      {draftMembers.map((m) => {
+                        const pjlBlocked = usedPjlElsewhereSet.has(m.memberId);
+                        return (
+                          <div
+                            key={m.memberId}
+                            className="p-2.5 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] space-y-2"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="text-xs font-semibold text-[var(--color-text)] truncate">
+                                  {m.name}
+                                </span>
+                                {m.isBackup && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setBackupModalMember(m);
+                                      setBackupTargetName(m.note.replace(/^Backup\s+/i, '').trim());
+                                    }}
+                                    title="Klik untuk ubah nama yang di-backup"
+                                    className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded bg-[var(--color-warning-soft)] text-[var(--color-warning)] border border-[var(--color-warning-border)] cursor-pointer"
+                                  >
+                                    {m.note || 'Backup'}
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <select
+                                  aria-label={`Role untuk ${m.name}`}
+                                  value={m.role}
+                                  onChange={(e) =>
+                                    updateMemberRole(m.memberId, e.target.value as DraftRole)
+                                  }
+                                  className={`h-7 px-2 text-xs bg-[var(--color-bg)] border border-[var(--color-border-strong)] rounded-[var(--radius-sm)] ${
+                                    m.role
+                                      ? 'text-[var(--color-text)] font-medium'
+                                      : 'text-[var(--color-text-subtle)]'
+                                  }`}
+                                >
+                                  <option value="">PILIH ROLE</option>
+                                  <option value="PJ">PJ</option>
+                                  <option value="PJL" disabled={pjlBlocked}>
+                                    {pjlBlocked ? 'PJL (Sudah)' : 'PJL'}
+                                  </option>
+                                  <option value="PENILAI">Penilai</option>
+                                </select>
+
+                                {m.role === 'PENILAI' && (
+                                  <input
+                                    type="text"
+                                    value={m.rowLabel}
+                                    onChange={(e) =>
+                                      updateMemberRowLabel(m.memberId, e.target.value.toUpperCase())
+                                    }
+                                    placeholder="A, B, E1"
+                                    aria-label={`Baris untuk ${m.name}`}
+                                    className="w-24 h-7 px-2 text-xs font-mono font-semibold bg-[var(--color-bg)] border border-[var(--color-border-strong)] rounded-[var(--radius-sm)] text-[var(--color-text)]"
+                                  />
+                                )}
+
+                                {/* Backup Switch */}
+                                <div className="inline-flex items-center gap-1.5 pl-1">
+                                  <span className="text-[11px] text-[var(--color-text-muted)] select-none">
+                                    Backup
+                                  </span>
+                                  <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={m.isBackup}
+                                    aria-label={`Mode backup untuk ${m.name}`}
+                                    onClick={() => handleToggleMemberBackup(m)}
+                                    className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                                      m.isBackup
+                                        ? 'bg-[var(--color-accent)] border-[var(--color-accent)]'
+                                        : 'bg-slate-200 dark:bg-slate-700 border-slate-300 dark:border-slate-600'
+                                    }`}
+                                  >
+                                    <span
+                                      className={`inline-block h-2.5 w-2.5 transform rounded-full shadow-xs transition-transform ${
+                                        m.isBackup
+                                          ? 'translate-x-[13px] bg-[var(--color-accent-text)]'
+                                          : 'translate-x-[2px] bg-white dark:bg-slate-300'
+                                      }`}
+                                    />
+                                  </button>
+                                </div>
+
+                                {/* Remove -> moves to Cadangan */}
+                                <button
+                                  type="button"
+                                  onClick={() => handleMoveToStandby(m.memberId)}
+                                  title="Pindahkan ke cadangan"
+                                  aria-label={`Pindahkan ${m.name} ke cadangan`}
+                                  className="inline-flex items-center justify-center w-7 h-7 rounded-[var(--radius-sm)] text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {/* Late attendees (only for THIS shift) shown disabled directly inside Susunan Penugasan */}
+                      {lateAttendees.map((late) => (
+                        <div
+                          key={late.memberId}
+                          aria-disabled="true"
+                          className="p-2.5 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-muted)] opacity-55 select-none"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="text-xs font-medium text-[var(--color-text-muted)] truncate">
+                                {late.name}
+                              </span>
+                              <span className="text-[10px] font-mono text-[var(--color-text-subtle)]">
+                                {late.checkInTime}
+                              </span>
+                            </div>
+                            <Badge variant="danger" label={`Terlambat +${late.lateByMinutes}m`} />
+                          </div>
+                        </div>
+                      ))}
+                    </>
+                  )}
+                </div>
+              </div>
             )}
           </div>
         </div>
@@ -1892,6 +1975,62 @@ export function AslabAssignPage() {
             }
           />
         </form>
+      </Modal>
+
+      {/* CONFIRM SHIFT TAMAT (PERMANENT JAM KOS) MODAL */}
+      <Modal
+        open={Boolean(pendingCompleteShift)}
+        variant="warning"
+        mode="dialog"
+        onClose={() => {
+          if (!savingCompleteShift) setPendingCompleteShift(null);
+        }}
+        title={
+          pendingCompleteShift?.nextCompleted
+            ? `Konfirmasi Shift ${pendingCompleteShift.shiftNumber} Tamat`
+            : `Aktifkan Kembali Shift ${pendingCompleteShift?.shiftNumber ?? ''}`
+        }
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={savingCompleteShift}
+              onClick={() => setPendingCompleteShift(null)}
+            >
+              Batal
+            </Button>
+            <Button
+              size="sm"
+              loading={savingCompleteShift}
+              onClick={() => void handleConfirmCompleteShift()}
+            >
+              {pendingCompleteShift?.nextCompleted
+                ? 'Ya, Jadikan Jam Kos'
+                : 'Ya, Aktifkan Kembali'}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-2 text-left text-xs text-[var(--color-text-muted)] leading-relaxed">
+          {pendingCompleteShift?.nextCompleted ? (
+            <>
+              <p className="text-sm font-medium text-[var(--color-text)]">
+                Apakah Anda yakin Shift {pendingCompleteShift.shiftNumber} ({scheduleInfo.weekdayName}) ini sudah tidak ada pertemuan lagi ke depannya?
+              </p>
+              <p>
+                Jika dikonfirmasi, sesi ini akan otomatis menjadi <strong>Jam Kos</strong> (seperti
+                sesi istirahat) dan tombol Assign akan dinonaktifkan pada minggu-minggu berikutnya.
+              </p>
+            </>
+          ) : (
+            <p className="text-sm text-[var(--color-text)]">
+              Apakah Anda yakin ingin mengaktifkan kembali Shift{' '}
+              {pendingCompleteShift?.shiftNumber} ({scheduleInfo.weekdayName}) agar dapat di-assign
+              kembali?
+            </p>
+          )}
+        </div>
       </Modal>
     </div>
   );

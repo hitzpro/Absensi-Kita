@@ -19,6 +19,15 @@ import {
   type ThemeConfig,
 } from './themeConfig';
 
+import { getCachedData, setCachedData } from '../services/clientCache';
+
+interface BootstrapThemePayload {
+  bundle: ThemeBundle | null;
+  legacyTheme: Partial<ThemeConfig> | null;
+  organizationName: string;
+  organizationLogo?: string;
+}
+
 interface EditorSession {
   versionId: string;
   isNew: boolean;
@@ -51,6 +60,7 @@ interface ThemeContextValue {
   duplicateSavedVersion: (versionId: string) => Promise<void>;
   deleteSavedVersion: (versionId: string) => Promise<void>;
   updateActiveDataView: (page: 'members' | 'logs' | 'reports', mode: 'table' | 'cards' | 'list') => void;
+  hydrateThemePayload: (payload: BootstrapThemePayload) => void;
   refreshThemeFromServer: () => Promise<void>;
 }
 
@@ -128,60 +138,63 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const hydrateThemePayload = useCallback((payload: BootstrapThemePayload) => {
+    setCachedData('theme_payload', payload);
+    setOrgName(payload.organizationName || 'Open Attendance');
+    setOrgLogo(sanitizeLogoUrl(payload.organizationLogo));
+
+    if (payload.bundle && Array.isArray(payload.bundle.versions) && payload.bundle.versions.length > 0) {
+      const normalized: ThemeBundle = {
+        activeVersionId: payload.bundle.activeVersionId || payload.bundle.versions[0].id,
+        versions: payload.bundle.versions.map((v) => ({
+          ...v,
+          config: mergeThemeConfig(v.config),
+        })),
+      };
+      setBundle(normalized);
+      const cur =
+        normalized.versions.find((v) => v.id === normalized.activeVersionId) ||
+        normalized.versions[0];
+      applyThemeToDocument(cur.config);
+      return;
+    }
+
+    const migrated = mergeThemeConfig({
+      ...(payload.legacyTheme || {}),
+      orgTitle: payload.organizationName || 'Open Attendance',
+    });
+    const initialBundle: ThemeBundle = {
+      activeVersionId: 'ver-default',
+      versions: [
+        {
+          id: 'ver-default',
+          name: 'Bawaan Monokrom (Wireframe)',
+          updatedAt: new Date().toISOString(),
+          note: 'Tema awal hitam-putih sesuai PRD',
+          config: migrated,
+        },
+      ],
+    };
+    setBundle(initialBundle);
+    applyThemeToDocument(migrated);
+  }, []);
+
   const refreshThemeFromServer = useCallback(async () => {
     try {
-      const res = await apiRequest<{
-        bundle: ThemeBundle | null;
-        legacyTheme: Partial<ThemeConfig> | null;
-        organizationName: string;
-        organizationLogo?: string;
-      }>('/theme');
-
-      setOrgName(res.data.organizationName || 'Open Attendance');
-      setOrgLogo(sanitizeLogoUrl(res.data.organizationLogo));
-
-      if (res.data.bundle && Array.isArray(res.data.bundle.versions) && res.data.bundle.versions.length > 0) {
-        const normalized: ThemeBundle = {
-          activeVersionId: res.data.bundle.activeVersionId || res.data.bundle.versions[0].id,
-          versions: res.data.bundle.versions.map((v) => ({
-            ...v,
-            config: mergeThemeConfig(v.config),
-          })),
-        };
-        setBundle(normalized);
-        const cur =
-          normalized.versions.find((v) => v.id === normalized.activeVersionId) ||
-          normalized.versions[0];
-        applyThemeToDocument(cur.config);
-        return;
-      }
-
-      const migrated = mergeThemeConfig({
-        ...(res.data.legacyTheme || {}),
-        orgTitle: res.data.organizationName || 'Open Attendance',
-      });
-      const initialBundle: ThemeBundle = {
-        activeVersionId: 'ver-default',
-        versions: [
-          {
-            id: 'ver-default',
-            name: 'Bawaan Monokrom (Wireframe)',
-            updatedAt: new Date().toISOString(),
-            note: 'Tema awal hitam-putih sesuai PRD',
-            config: migrated,
-          },
-        ],
-      };
-      setBundle(initialBundle);
-      applyThemeToDocument(migrated);
+      const res = await apiRequest<BootstrapThemePayload>('/theme', { retries: 0 });
+      hydrateThemePayload(res.data);
     } catch {
       applyThemeToDocument(DEFAULT_THEME_CONFIG);
     }
-  }, []);
+  }, [hydrateThemePayload]);
 
+  // Hydrate immediately from session cache if available (zero flicker, no extra request on startup)
   useEffect(() => {
-    void refreshThemeFromServer();
-  }, [refreshThemeFromServer]);
+    const cached = getCachedData<BootstrapThemePayload>('theme_payload', 30 * 60_000);
+    if (cached) {
+      hydrateThemePayload(cached);
+    }
+  }, [hydrateThemePayload]);
 
   const openEditorForVersion = useCallback(
     (versionId: string) => {
@@ -371,6 +384,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         duplicateSavedVersion,
         deleteSavedVersion,
         updateActiveDataView,
+        hydrateThemePayload,
         refreshThemeFromServer,
       }}
     >

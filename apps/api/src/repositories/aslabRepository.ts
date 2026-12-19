@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { env } from '../config/env.js';
 import { getDb } from '../db/connection.js';
 import { hashPassword } from '../utils/crypto.js';
+import { systemRepository } from './systemRepository.js';
 
 export type AslabRole = 'PJ' | 'PJL' | 'PENILAI';
 
@@ -8,6 +10,7 @@ export interface AslabSettings {
   lateLimitMinutes: number;
   defaultRowsCount: number;
   maxAssignPerShift: number;
+  completedShifts: Record<string, boolean>;
 }
 
 export interface AslabShiftMember {
@@ -55,11 +58,70 @@ export interface AslabArchiveSummary {
   updatedAt: string;
 }
 
+export interface PasswordResetRequestItem {
+  id: string;
+  name: string;
+  phone: string;
+  status: 'pending' | 'resolved';
+  matchedMemberId: number | null;
+  matchedMemberName: string | null;
+  matchedUsername: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+const PASSWORD_RESET_SETTINGS_KEY = 'aslab_password_reset_requests';
+const MAX_STORED_RESET_REQUESTS = 50;
+
+async function readPasswordResetRequests(): Promise<PasswordResetRequestItem[]> {
+  const raw = await systemRepository.getSetting(PASSWORD_RESET_SETTINGS_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((item) => ({
+        id: typeof item.id === 'string' && item.id ? item.id : randomUUID(),
+        name: typeof item.name === 'string' ? item.name.trim().slice(0, 100) : '',
+        phone: typeof item.phone === 'string' ? item.phone.trim().slice(0, 32) : '',
+        status: (item.status === 'resolved' ? 'resolved' : 'pending') as 'pending' | 'resolved',
+        matchedMemberId:
+          typeof item.matchedMemberId === 'number' && Number.isSafeInteger(item.matchedMemberId)
+            ? item.matchedMemberId
+            : null,
+        matchedMemberName: typeof item.matchedMemberName === 'string' ? item.matchedMemberName : null,
+        matchedUsername: typeof item.matchedUsername === 'string' ? item.matchedUsername : null,
+        createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
+        resolvedAt: typeof item.resolvedAt === 'string' ? item.resolvedAt : null,
+      }))
+      .filter((item) => Boolean(item.name && item.phone));
+  } catch {
+    return [];
+  }
+}
+
+async function writePasswordResetRequests(items: PasswordResetRequestItem[]): Promise<void> {
+  const trimmed = items.slice(0, MAX_STORED_RESET_REQUESTS);
+  await systemRepository.upsertSetting(PASSWORD_RESET_SETTINGS_KEY, JSON.stringify(trimmed));
+}
+
 const DEFAULT_ASLAB_SETTINGS: AslabSettings = {
   lateLimitMinutes: 10,
   defaultRowsCount: 5,
   maxAssignPerShift: 6,
+  completedShifts: {},
 };
+
+const WEEKDAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
+const COMPLETED_SHIFT_KEY_RE = /^(mon|tue|wed|thu|fri|sat):[1-5]$/;
+
+function getWeekdayKeyFromIso(isoDate: string): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  if (!y || !m || !d) return 'mon';
+  const dow = new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).getUTCDay();
+  return WEEKDAY_KEYS[dow] || 'mon';
+}
 
 function getTodayIsoInAppTz(now = new Date()): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -76,7 +138,8 @@ function getServerClockInfo(now = new Date()): {
   isoDate: string;
   timeLabel: string;
   nowMinutes: number;
-  currentShiftNumber: number;
+  currentShiftNumber: number | null;
+  isOutsideShiftHours: boolean;
 } {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: env.tz,
@@ -94,19 +157,23 @@ function getServerClockInfo(now = new Date()): {
   const hh = String(hourNum).padStart(2, '0');
   const mm = String(minNum).padStart(2, '0');
   const nowMinutes = hourNum * 60 + minNum;
+  const weekdayKey = getWeekdayKeyFromIso(isoDate);
 
-  // Keep Shift 3 (11:30–13:30) active as the current slot even on Friday so the UI displays "Jam Kos / Istirahat" instead of jumping to Shift 4
-  let currentShiftNumber = 1;
-  if (nowMinutes < 9 * 60 + 30) {
-    currentShiftNumber = 1;
-  } else if (nowMinutes < 11 * 60 + 30) {
-    currentShiftNumber = 2;
-  } else if (nowMinutes < 13 * 60 + 30) {
-    currentShiftNumber = 3;
-  } else if (nowMinutes < 15 * 60 + 30) {
-    currentShiftNumber = 4;
-  } else {
-    currentShiftNumber = 5;
+  // Active shift hours: 07:30 (450) to 17:30 (1050), Monday–Saturday.
+  // Outside these hours (or on Sunday), no shift is active (currentShiftNumber = null).
+  let currentShiftNumber: number | null = null;
+  if (weekdayKey !== 'sun' && nowMinutes >= 7 * 60 + 30 && nowMinutes < 17 * 60 + 30) {
+    if (nowMinutes < 9 * 60 + 30) {
+      currentShiftNumber = 1;
+    } else if (nowMinutes < 11 * 60 + 30) {
+      currentShiftNumber = 2;
+    } else if (nowMinutes < 13 * 60 + 30) {
+      currentShiftNumber = 3;
+    } else if (nowMinutes < 15 * 60 + 30) {
+      currentShiftNumber = 4;
+    } else {
+      currentShiftNumber = 5;
+    }
   }
 
   return {
@@ -114,6 +181,7 @@ function getServerClockInfo(now = new Date()): {
     timeLabel: `${hh}:${mm}`,
     nowMinutes,
     currentShiftNumber,
+    isOutsideShiftHours: currentShiftNumber === null,
   };
 }
 
@@ -149,6 +217,14 @@ function sanitizeSettings(raw: Partial<AslabSettings> | null | undefined): Aslab
   const late = Number(raw?.lateLimitMinutes);
   const rows = Number(raw?.defaultRowsCount);
   const maxAssign = Number(raw?.maxAssignPerShift);
+  const completedShifts: Record<string, boolean> = {};
+  if (raw?.completedShifts && typeof raw.completedShifts === 'object' && !Array.isArray(raw.completedShifts)) {
+    for (const [k, v] of Object.entries(raw.completedShifts)) {
+      if (COMPLETED_SHIFT_KEY_RE.test(k) && Boolean(v)) {
+        completedShifts[k] = true;
+      }
+    }
+  }
   return {
     lateLimitMinutes:
       Number.isFinite(late) && late >= 0 && late <= 120
@@ -162,17 +238,8 @@ function sanitizeSettings(raw: Partial<AslabSettings> | null | undefined): Aslab
       Number.isFinite(maxAssign) && maxAssign >= 1 && maxAssign <= 10
         ? Math.floor(maxAssign)
         : DEFAULT_ASLAB_SETTINGS.maxAssignPerShift,
+    completedShifts,
   };
-}
-
-async function upsertSetting(key: string, value: string): Promise<void> {
-  const db = getDb();
-  const existing = await db.query<{ key: string }>('SELECT key FROM settings WHERE key = ?', [key]);
-  if (existing.length === 0) {
-    await db.execute('INSERT INTO settings (key, value) VALUES (?, ?)', [key, value]);
-  } else {
-    await db.execute('UPDATE settings SET value = ? WHERE key = ?', [value, key]);
-  }
 }
 
 async function getAttendancesForDate(isoDate: string): Promise<AslabAttendanceEntry[]> {
@@ -231,27 +298,21 @@ export const aslabRepository = {
   },
 
   async getAslabMode(): Promise<boolean> {
-    const db = getDb();
-    const rows = await db.query<{ value: string }>(
-      "SELECT value FROM settings WHERE key = 'aslab_mode' LIMIT 1"
-    );
-    if (!rows[0]) return true;
-    return rows[0].value !== 'false';
+    const val = await systemRepository.getSetting('aslab_mode');
+    if (val === null) return true;
+    return val !== 'false';
   },
 
   async setAslabMode(enabled: boolean): Promise<boolean> {
-    await upsertSetting('aslab_mode', enabled ? 'true' : 'false');
+    await systemRepository.upsertSetting('aslab_mode', enabled ? 'true' : 'false');
     return enabled;
   },
 
   async getSettings(): Promise<AslabSettings> {
-    const db = getDb();
-    const rows = await db.query<{ value: string }>(
-      "SELECT value FROM settings WHERE key = 'aslab_settings' LIMIT 1"
-    );
-    if (!rows[0]) return { ...DEFAULT_ASLAB_SETTINGS };
+    const raw = await systemRepository.getSetting('aslab_settings');
+    if (!raw) return { ...DEFAULT_ASLAB_SETTINGS };
     try {
-      const parsed = JSON.parse(rows[0].value) as Partial<AslabSettings>;
+      const parsed = JSON.parse(raw) as Partial<AslabSettings>;
       return sanitizeSettings(parsed);
     } catch {
       return { ...DEFAULT_ASLAB_SETTINGS };
@@ -261,7 +322,7 @@ export const aslabRepository = {
   async saveSettings(input: Partial<AslabSettings>): Promise<AslabSettings> {
     const current = await this.getSettings();
     const merged = sanitizeSettings({ ...current, ...input });
-    await upsertSetting('aslab_settings', JSON.stringify(merged));
+    await systemRepository.upsertSetting('aslab_settings', JSON.stringify(merged));
     return merged;
   },
 
@@ -315,7 +376,8 @@ export const aslabRepository = {
     isToday: boolean;
     serverTimeLabel: string;
     serverNowMinutes: number;
-    currentServerShiftNumber: number;
+    currentServerShiftNumber: number | null;
+    isOutsideShiftHours: boolean;
     settings: AslabSettings;
     allMembers: Array<{
       id: number;
@@ -388,6 +450,7 @@ export const aslabRepository = {
       serverTimeLabel: clock.timeLabel,
       serverNowMinutes: clock.nowMinutes,
       currentServerShiftNumber: clock.currentShiftNumber,
+      isOutsideShiftHours: clock.isOutsideShiftHours,
       settings,
       allMembers: memberRows.map((m) => {
         const uname = m.username || '';
@@ -594,6 +657,14 @@ export const aslabRepository = {
     standbyMemberIds?: number[];
   }): Promise<AslabDailyArchive> {
     const settings = await this.getSettings();
+    const weekdayKey = getWeekdayKeyFromIso(input.date);
+    if (
+      (weekdayKey === 'fri' && input.shiftNumber === 3) ||
+      Boolean(settings.completedShifts?.[`${weekdayKey}:${input.shiftNumber}`])
+    ) {
+      throw new Error('SHIFT_IS_JAM_KOS');
+    }
+
     const existing = await this.getArchive(input.date);
     const attendances = await getAttendancesForDate(input.date);
 
@@ -724,5 +795,148 @@ export const aslabRepository = {
 
     await upsertArchiveRecord(archive);
     return archive;
+  },
+
+  async listPasswordResetRequests(): Promise<{
+    items: PasswordResetRequestItem[];
+    pendingCount: number;
+    assistants: Array<{ id: number; name: string; code: string; username: string }>;
+  }> {
+    const db = getDb();
+    const activeVal = db.dialect === 'postgres' ? true : 1;
+    const [items, memberRows] = await Promise.all([
+      readPasswordResetRequests(),
+      db.query<{ id: number; name: string; code: string; username: string | null }>(
+        `SELECT m.id, m.name, m.code, ma.username
+         FROM members m
+         LEFT JOIN member_accounts ma ON ma.member_id = m.id
+         WHERE m.is_active = ?
+         ORDER BY m.name ASC`,
+        [activeVal]
+      ),
+    ]);
+
+    const sorted = [...items].sort((a, b) => {
+      if (a.status !== b.status) return a.status === 'pending' ? -1 : 1;
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+
+    const pendingCount = sorted.filter((i) => i.status === 'pending').length;
+
+    return {
+      items: sorted,
+      pendingCount,
+      assistants: memberRows.map((m) => ({
+        id: Number(m.id),
+        name: m.name,
+        code: m.code,
+        username: m.username || '',
+      })),
+    };
+  },
+
+  async createPasswordResetRequest(input: {
+    name: string;
+    phone: string;
+  }): Promise<{ id: string; createdAt: string }> {
+    const db = getDb();
+    const cleanName = input.name.trim().replace(/\s+/g, ' ').slice(0, 100);
+    const cleanPhone = input.phone.trim().replace(/[^0-9+\-\s()]/g, '').slice(0, 24);
+    const activeVal = db.dialect === 'postgres' ? true : 1;
+
+    const memberRows = await db.query<{
+      id: number;
+      name: string;
+      username: string | null;
+    }>(
+      `SELECT m.id, m.name, ma.username
+       FROM members m
+       LEFT JOIN member_accounts ma ON ma.member_id = m.id
+       WHERE m.is_active = ?`,
+      [activeVal]
+    );
+
+    const needle = cleanName.toLowerCase();
+    let matched =
+      memberRows.find(
+        (m) =>
+          m.name.trim().toLowerCase() === needle ||
+          (m.username && m.username.trim().toLowerCase() === needle)
+      ) || null;
+
+    if (!matched && needle.length >= 3) {
+      const partialMatches = memberRows.filter(
+        (m) =>
+          m.name.trim().toLowerCase().includes(needle) ||
+          (m.username && m.username.trim().toLowerCase().includes(needle))
+      );
+      if (partialMatches.length === 1) {
+        matched = partialMatches[0];
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const newItem: PasswordResetRequestItem = {
+      id: randomUUID(),
+      name: cleanName,
+      phone: cleanPhone,
+      status: 'pending',
+      matchedMemberId: matched ? Number(matched.id) : null,
+      matchedMemberName: matched ? matched.name : null,
+      matchedUsername: matched?.username || null,
+      createdAt: nowIso,
+      resolvedAt: null,
+    };
+
+    const existing = await readPasswordResetRequests();
+    await writePasswordResetRequests([newItem, ...existing]);
+
+    return { id: newItem.id, createdAt: nowIso };
+  },
+
+  async resolvePasswordResetRequest(input: {
+    requestId: string;
+    memberId: number;
+    newPassword: string;
+  }): Promise<{
+    request: PasswordResetRequestItem;
+    member: { id: number; name: string; code: string; username: string };
+  }> {
+    const existing = await readPasswordResetRequests();
+    const idx = existing.findIndex((item) => item.id === input.requestId);
+    if (idx === -1) {
+      throw new Error('RESET_REQUEST_NOT_FOUND');
+    }
+
+    const updatedMember = await this.updateAssistantPassword(input.memberId, input.newPassword);
+    const db = getDb();
+    const accRows = await db.query<{ username: string }>(
+      'SELECT username FROM member_accounts WHERE member_id = ? LIMIT 1',
+      [updatedMember.id]
+    );
+    const username = accRows[0]?.username || updatedMember.code;
+
+    const resolvedItem: PasswordResetRequestItem = {
+      ...existing[idx],
+      status: 'resolved',
+      matchedMemberId: updatedMember.id,
+      matchedMemberName: updatedMember.name,
+      matchedUsername: username,
+      resolvedAt: new Date().toISOString(),
+    };
+
+    const nextItems = [...existing];
+    nextItems[idx] = resolvedItem;
+    await writePasswordResetRequests(nextItems);
+
+    return {
+      request: resolvedItem,
+      member: {
+        id: updatedMember.id,
+        name: updatedMember.name,
+        code: updatedMember.code,
+        username,
+      },
+    };
   },
 };

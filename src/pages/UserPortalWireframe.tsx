@@ -6,7 +6,6 @@ import {
   Bell,
   BookOpen,
   Calendar,
-  CalendarOff,
   Camera,
   Check,
   CheckCircle2,
@@ -37,6 +36,7 @@ import { LiveClock } from '../components/ui/LiveClock';
 import { Modal } from '../components/ui/Modal';
 import { OfflineIndicator } from '../components/ui/OfflineIndicator';
 import { PWAInstallButton } from '../components/ui/PWAInstallButton';
+import { StoryIllustration } from '../components/ui/StoryIllustration';
 import { Table } from '../components/ui/Table';
 import { useToast } from '../components/ui/Toast';
 import {
@@ -46,6 +46,7 @@ import {
 } from '../config/scheduleSopConfig';
 import type { UserPortalConfig } from '../config/userPortalConfig';
 import { apiDownload, apiRequest, ApiError } from '../services/api';
+import { fetchAndCache, getCachedData } from '../services/clientCache';
 import { useTheme } from '../theme/ThemeContext';
 import { getOrCreateDeviceId } from '../utils/deviceId';
 
@@ -459,17 +460,28 @@ export function UserPortalWireframe({
 
   const loadSnapshot = useCallback(
     async (targetMonth: string, silent = false) => {
-      if (!silent) setLoading(true);
+      const cacheKey = `user_portal:${isAdminPreview ? 'preview' : 'user'}:${targetMonth}`;
+      const cached = !silent ? getCachedData<UserPortalSnapshot>(cacheKey) : null;
+      if (cached) {
+        setSnapshot(cached);
+        setNewUsername((prev) => prev || cached.profile.username || '');
+        setLoading(false);
+      } else if (!silent) {
+        setLoading(true);
+      }
       try {
         const endpoint = isAdminPreview
           ? `/user/preview?month=${encodeURIComponent(targetMonth)}`
           : `/user/portal?month=${encodeURIComponent(targetMonth)}`;
         const authScope = isAdminPreview ? 'admin' : 'user';
-        const res = await apiRequest<UserPortalSnapshot>(endpoint, { authScope });
+        const res = await fetchAndCache<UserPortalSnapshot>(cacheKey, endpoint, {
+          authScope,
+          force: silent,
+        });
         setSnapshot(res.data);
         setNewUsername((prev) => prev || res.data.profile.username || '');
       } catch (err) {
-        if (!silent) {
+        if (!silent && !cached) {
           pushToast({
             type: 'error',
             title: 'Gagal memuat data portal',
@@ -503,10 +515,31 @@ export function UserPortalWireframe({
     return () => window.clearInterval(timer);
   }, [loadSnapshot, monthFilter, snapshot?.today.isoDate]);
 
+  const todayWeekdayKey = getCurrentWeekdayKey();
+  const isSundayHoliday = todayWeekdayKey === 'sun';
+  const isCustomHoliday = Boolean(scheduleConfig?.schedule.isHolidayOverride);
+  const isNonOperationalDay = Boolean(
+    !aslabMode &&
+      scheduleConfig?.schedule.enforceClosedState &&
+      !scheduleConfig.schedule.activeDays[todayWeekdayKey]
+  );
+  const isHolidayDay = isSundayHoliday || isCustomHoliday || isNonOperationalDay;
+  const holidayMessage = isSundayHoliday
+    ? 'Ups, sepertinya kamu terlalu rajin sampai harus membuka absen di hari Minggu.'
+    : 'Ups, sepertinya kamu terlalu rajin sampai harus membuka absen di hari libur.';
+
   const aslabAlreadyAttendedToday =
     aslabMode && Boolean(snapshot?.today && snapshot.today.state !== 'not_checked_in');
 
   const openQrScanner = useCallback(() => {
+    if (isHolidayDay) {
+      pushToast({
+        type: 'info',
+        title: isSundayHoliday ? 'Hari Minggu · Libur' : 'Hari Libur',
+        message: holidayMessage,
+      });
+      return;
+    }
     if (aslabAlreadyAttendedToday) {
       pushToast({
         type: 'info',
@@ -521,7 +554,7 @@ export function UserPortalWireframe({
     setQrAttendResult(null);
     setManualQrToken('');
     setScannerOpen(true);
-  }, [aslabAlreadyAttendedToday, pushToast]);
+  }, [aslabAlreadyAttendedToday, holidayMessage, isHolidayDay, isSundayHoliday, pushToast]);
 
   useEffect(() => {
     if (initialOpenScanner && !isAdminPreview) {
@@ -1084,91 +1117,113 @@ export function UserPortalWireframe({
           </header>
 
           <main className="flex-1 flex items-center justify-center px-4 py-8">
-            <Card className="w-full max-w-md text-center" layoutPreset="centered">
-              <div className="flex flex-col items-center gap-5 py-4">
-                <div className="w-14 h-14 rounded-2xl bg-[var(--color-surface-muted)] border border-[var(--color-border)] flex items-center justify-center text-[var(--color-accent)]">
-                  <QrCode className="w-7 h-7" aria-hidden="true" />
-                </div>
-
-                <div className="space-y-1">
-                  <h1 className="text-lg font-bold text-[var(--color-text)]">{displayName}</h1>
-                  <p className="text-xs font-mono text-[var(--color-text-subtle)]">
-                    ID #{displayCode} · {displayUsername}
-                  </p>
-                </div>
-
-                <div className="w-full p-3.5 rounded-[var(--radius-md)] bg-[var(--color-surface)] border border-[var(--color-border)] space-y-1.5">
-                  {snapshot?.today && snapshot.today.state !== 'not_checked_in' ? (
-                    <>
-                      <div className="flex items-center justify-center gap-2">
-                        <CheckCircle2 className="w-4 h-4 text-[var(--color-success)]" aria-hidden="true" />
-                        <span className="text-sm font-semibold text-[var(--color-text)]">
-                          Sudah Absen Hari Ini
-                        </span>
-                      </div>
-                      <p className="text-xs font-mono tabular-nums text-[var(--color-text-muted)]">
-                        Masuk: {snapshot.today.checkInTime}
-                        {snapshot.today.checkOutTime !== '—'
-                          ? ` · Pulang: ${snapshot.today.checkOutTime}`
-                          : ''}
-                      </p>
-                      {snapshot.today.attendanceStatus && (
-                        <div className="pt-1">
-                          <Badge
-                            variant={
-                              snapshot.today.attendanceStatus === 'on_time' ? 'success' : 'warning'
-                            }
-                            label={
-                              snapshot.today.attendanceStatus === 'on_time'
-                                ? 'Tepat waktu'
-                                : 'Terlambat'
-                            }
-                          />
-                        </div>
-                      )}
-                      <p className="text-[11px] text-[var(--color-text-subtle)] pt-1">
-                        Anda baru bisa absen kembali setelah berganti hari.
-                      </p>
-                    </>
-                  ) : (
-                    <p className="text-sm font-medium text-[var(--color-text-muted)]">
-                      Hari ini belum absen. Silakan scan QR di layar Kiosk.
+            {isHolidayDay ? (
+              <Card className="w-full max-w-md text-center" layoutPreset="centered">
+                <div className="flex flex-col items-center gap-4 py-6">
+                  <StoryIllustration variant="holiday" className="w-40" />
+                  <div className="space-y-1.5">
+                    <h1 className="text-lg font-bold text-[var(--color-text)]">
+                      {isSundayHoliday ? 'Hari Minggu · Libur' : 'Hari Libur'}
+                    </h1>
+                    <p className="text-sm text-[var(--color-text-muted)] leading-relaxed">
+                      {holidayMessage}
                     </p>
-                  )}
+                    {isCustomHoliday && scheduleConfig?.schedule.holidayNote && (
+                      <p className="text-xs text-[var(--color-text-subtle)] pt-0.5">
+                        {scheduleConfig.schedule.holidayNote}
+                      </p>
+                    )}
+                  </div>
+                  <Badge variant="warning" label="Selamat Beristirahat" />
                 </div>
+              </Card>
+            ) : (
+              <Card className="w-full max-w-md text-center" layoutPreset="centered">
+                <div className="flex flex-col items-center gap-5 py-4">
+                  <div className="w-14 h-14 rounded-2xl bg-[var(--color-surface-muted)] border border-[var(--color-border)] flex items-center justify-center text-[var(--color-accent)]">
+                    <QrCode className="w-7 h-7" aria-hidden="true" />
+                  </div>
 
-                <div className="w-full flex items-center gap-2">
-                  <Button
-                    size="lg"
-                    className="flex-1"
-                    disabled={aslabAlreadyAttendedToday}
-                    onClick={openQrScanner}
-                  >
-                    {aslabAlreadyAttendedToday ? (
+                  <div className="space-y-1">
+                    <h1 className="text-lg font-bold text-[var(--color-text)]">{displayName}</h1>
+                    <p className="text-xs font-mono text-[var(--color-text-subtle)]">
+                      ID #{displayCode} · {displayUsername}
+                    </p>
+                  </div>
+
+                  <div className="w-full p-3.5 rounded-[var(--radius-md)] bg-[var(--color-surface)] border border-[var(--color-border)] space-y-1.5">
+                    {snapshot?.today && snapshot.today.state !== 'not_checked_in' ? (
                       <>
-                        <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                        Sudah Absen Hari Ini
+                        <div className="flex items-center justify-center gap-2">
+                          <CheckCircle2 className="w-4 h-4 text-[var(--color-success)]" aria-hidden="true" />
+                          <span className="text-sm font-semibold text-[var(--color-text)]">
+                            Sudah Absen Hari Ini
+                          </span>
+                        </div>
+                        <p className="text-xs font-mono tabular-nums text-[var(--color-text-muted)]">
+                          Masuk: {snapshot.today.checkInTime}
+                          {snapshot.today.checkOutTime !== '—'
+                            ? ` · Pulang: ${snapshot.today.checkOutTime}`
+                            : ''}
+                        </p>
+                        {snapshot.today.attendanceStatus && (
+                          <div className="pt-1">
+                            <Badge
+                              variant={
+                                snapshot.today.attendanceStatus === 'on_time' ? 'success' : 'warning'
+                              }
+                              label={
+                                snapshot.today.attendanceStatus === 'on_time'
+                                  ? 'Tepat waktu'
+                                  : 'Terlambat'
+                              }
+                            />
+                          </div>
+                        )}
+                        <p className="text-[11px] text-[var(--color-text-subtle)] pt-1">
+                          Anda baru bisa absen kembali setelah berganti hari.
+                        </p>
                       </>
                     ) : (
-                      <>
-                        <ScanLine className="w-4 h-4 shrink-0" aria-hidden="true" />
-                        Scan QR Absensi
-                      </>
+                      <p className="text-sm font-medium text-[var(--color-text-muted)]">
+                        Hari ini belum absen. Silakan scan QR di layar Kiosk.
+                      </p>
                     )}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="lg"
-                    loading={loading}
-                    onClick={() => void loadSnapshot(monthFilter)}
-                    aria-label="Segarkan status absensi"
-                    title="Segarkan status absensi"
-                  >
-                    <RefreshCw className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  </Button>
+                  </div>
+
+                  <div className="w-full flex items-center gap-2">
+                    <Button
+                      size="lg"
+                      className="flex-1"
+                      disabled={aslabAlreadyAttendedToday}
+                      onClick={openQrScanner}
+                    >
+                      {aslabAlreadyAttendedToday ? (
+                        <>
+                          <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          Sudah Absen Hari Ini
+                        </>
+                      ) : (
+                        <>
+                          <ScanLine className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          Scan QR Absensi
+                        </>
+                      )}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="lg"
+                      loading={loading}
+                      onClick={() => void loadSnapshot(monthFilter)}
+                      aria-label="Segarkan status absensi"
+                      title="Segarkan status absensi"
+                    >
+                      <RefreshCw className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            </Card>
+              </Card>
+            )}
           </main>
         </div>
       ) : (
@@ -1367,20 +1422,28 @@ export function UserPortalWireframe({
         >
           {safeActivePage === 'home' && (
             <div className="space-y-4">
-              {scheduleConfig &&
-                (scheduleConfig.schedule.isHolidayOverride ||
-                  !scheduleConfig.schedule.activeDays[getCurrentWeekdayKey()]) && (
-                  <div className="p-3.5 rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-[var(--color-bg)] flex items-center gap-3 text-sm">
-                    <CalendarOff className="w-4 h-4 text-[var(--color-warning)] shrink-0" aria-hidden="true" />
-                    <span>
-                      {scheduleConfig.schedule.isHolidayOverride
-                        ? `Hari Libur: ${scheduleConfig.schedule.holidayNote || 'Operasional tutup'}`
-                        : 'Hari ini bukan hari operasional aktif.'}
-                    </span>
+              {isHolidayDay ? (
+                <Card className="w-full text-center" layoutPreset="centered">
+                  <div className="flex flex-col items-center gap-3.5 py-5">
+                    <StoryIllustration variant="holiday" className="w-36" />
+                    <div className="space-y-1">
+                      <h1 className="text-base sm:text-lg font-bold text-[var(--color-text)]">
+                        {isSundayHoliday ? 'Hari Minggu · Libur' : 'Hari Libur'}
+                      </h1>
+                      <p className="text-sm text-[var(--color-text-muted)] max-w-md leading-relaxed">
+                        {holidayMessage}
+                      </p>
+                      {isCustomHoliday && scheduleConfig?.schedule.holidayNote && (
+                        <p className="text-xs text-[var(--color-text-subtle)] pt-0.5">
+                          {scheduleConfig.schedule.holidayNote}
+                        </p>
+                      )}
+                    </div>
+                    <Badge variant="warning" label="Selamat Beristirahat" />
                   </div>
-                )}
-
-              {/* Highlighted Today Attendance Status */}
+                </Card>
+              ) : (
+              /* Highlighted Today Attendance Status */
               <section
                 className={`p-4 sm:p-5 rounded-[var(--radius-lg)] border transition-colors ${
                   hasCheckedIn
@@ -1451,6 +1514,7 @@ export function UserPortalWireframe({
                   </div>
                 </div>
               </section>
+              )}
 
               <SubTabBar
                 tabs={homeTabs}

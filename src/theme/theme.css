@@ -3,6 +3,7 @@
  * OPEN ATTENDANCE — CENTRALIZED THEME FILE
  * Edit this single file (or use the built-in Live Theme Editor) to control
  * colors, typography, H1-H6 colors, radii, borders, and dark mode tokens.
+ * Includes the official DESIGN.md Mode Aslab palette (#F4F0EB / #D5B0B0 / #3B3B5E / #1A1D46).
  * ============================================================================
  */
 
@@ -12,11 +13,13 @@
   --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-  /* 60-30-10 Surface & Neutral Palette (Light Mode) */
+  /* 60-30-10 Surface & Neutral Palette (Light Mode Default) */
   --color-bg: #ffffff;
   --color-surface: #f8fafc;
   --color-surface-elevated: #ffffff;
   --color-surface-muted: #f1f5f9;
+  --color-blush: #d5b0b0;
+  --color-secondary: #3b3b5e;
 
   /* Ink & Borders */
   --color-text: #0f172a;
@@ -41,18 +44,22 @@
   /* Semantic Status Colors (always paired with explicit text/icon) */
   --color-success: #16a34a;
   --color-success-bg: #f0fdf4;
+  --color-success-soft: #f0fdf4;
   --color-success-border: #bbf7d0;
 
   --color-warning: #d97706;
   --color-warning-bg: #fffbeb;
+  --color-warning-soft: #fffbeb;
   --color-warning-border: #fde68a;
 
   --color-danger: #dc2626;
   --color-danger-bg: #fef2f2;
+  --color-danger-soft: #fef2f2;
   --color-danger-border: #fecaca;
 
   --color-info: #2563eb;
   --color-info-bg: #eff6ff;
+  --color-info-soft: #eff6ff;
   --color-info-border: #bfdbfe;
 
   /* Geometry & Motion */
@@ -65,7 +72,67 @@
   --transition-fast: 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.dark {
+/* ============================================================================
+ * OFFICIAL DESIGN.MD PALETTE — ACTIVE WHEN MODE ASLAB IS ENABLED
+ * Palette: #F4F0EB (Warm Linen) · #D5B0B0 (Dusty Rose) · #3B3B5E (Indigo) · #1A1D46 (Midnight Navy)
+ * ============================================================================ */
+:root[data-aslab-theme="true"] {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-surface: #f4f0eb;
+  --color-bg: #fcfbf9;
+  --color-surface-elevated: #fcfbf9;
+  --color-surface-muted: #ebe4dc;
+  --color-blush: #d5b0b0;
+  --color-secondary: #3b3b5e;
+
+  --color-text: #1a1d46;
+  --color-text-muted: #3b3b5e;
+  --color-text-subtle: #686884;
+  --color-border: #e2d7cf;
+  --color-border-strong: #3b3b5e;
+
+  --color-h1: #1a1d46;
+  --color-h2: #1a1d46;
+  --color-h3: #2a2c54;
+  --color-h4: #3b3b5e;
+  --color-h5: #3b3b5e;
+  --color-h6: #686884;
+
+  --color-accent: #1a1d46;
+  --color-accent-hover: #3b3b5e;
+  --color-accent-text: #f4f0eb;
+
+  --color-success: #1e7e4d;
+  --color-success-bg: #ecf7f0;
+  --color-success-soft: #ecf7f0;
+  --color-success-border: #b9e3ca;
+
+  --color-warning: #a66318;
+  --color-warning-bg: #fdf5e8;
+  --color-warning-soft: #fdf5e8;
+  --color-warning-border: #ebd1a7;
+
+  --color-danger: #b83b48;
+  --color-danger-bg: #fbeff0;
+  --color-danger-soft: #fbeff0;
+  --color-danger-border: #ebc2c6;
+
+  --color-info: #3b3b5e;
+  --color-info-bg: #efeff6;
+  --color-info-soft: #efeff6;
+  --color-info-border: #cfcfe3;
+
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
+  --border-width: 1px;
+  --focus-ring: 0 0 0 2px #f4f0eb, 0 0 0 4px #1a1d46;
+}
+
+.dark:not([data-aslab-theme="true"]) {
   --color-bg: #0b1120;
   --color-surface: #0f172a;
   --color-surface-elevated: #111a2e;
@@ -90,19 +157,34 @@
 
   --color-success: #4ade80;
   --color-success-bg: #052e16;
+  --color-success-soft: #052e16;
   --color-success-border: #166534;
 
   --color-warning: #fbbf24;
   --color-warning-bg: #2e1d05;
+  --color-warning-soft: #2e1d05;
   --color-warning-border: #92400e;
 
   --color-danger: #f87171;
   --color-danger-bg: #2c0b0e;
+  --color-danger-soft: #2c0b0e;
   --color-danger-border: #991b1b;
 
   --color-info: #60a5fa;
   --color-info-bg: #0c1d3d;
+  --color-info-soft: #0c1d3d;
   --color-info-border: #1e40af;
 
   --focus-ring: 0 0 0 2px #0f172a, 0 0 0 4px #f8fafc;
+}
+
+/* Modern subtle textured login backdrop (architectural dot matrix + soft dusty-rose/indigo atmospheric washes) */
+.login-textured-bg {
+  background-color: var(--color-surface);
+  background-image:
+    radial-gradient(circle at 14% 16%, rgba(213, 176, 176, 0.34) 0%, rgba(213, 176, 176, 0) 42%),
+    radial-gradient(circle at 86% 84%, rgba(59, 59, 94, 0.14) 0%, rgba(59, 59, 94, 0) 46%),
+    radial-gradient(rgba(59, 59, 94, 0.13) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 22px 22px;
+  background-position: 0 0, 0 0, 0 0;
 }

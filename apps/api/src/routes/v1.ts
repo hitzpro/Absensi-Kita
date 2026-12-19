@@ -114,6 +114,13 @@ const probeLimiter = createRateLimiter({
   message: 'Batas uji rate limit tercapai (maks 5 permintaan / 20 detik).',
 });
 
+const resetRequestLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  maxRequests: 8,
+  keyPrefix: 'pwreset',
+  message: 'Terlalu banyak permintaan reset password. Tunggu beberapa menit sebelum mencoba lagi.',
+});
+
 // Fast liveness probe for load balancers (no DB query)
 v1Router.get('/health/live', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -176,28 +183,173 @@ v1Router.get('/system/rate-probe', probeLimiter, (_req, res) => {
   });
 });
 
+function safeJsonParse<T>(raw: string | undefined | null): T | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+// Fast combined startup bootstrap: replaces 6 separate startup API calls with 1 lightweight request
+v1Router.get('/bootstrap', async (req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const deviceId =
+      typeof req.query.deviceId === 'string' ? req.query.deviceId.trim().slice(0, 128) : '';
+    const { token: adminToken } = extractAdminToken(req);
+    const adminSession = adminToken ? verifySessionToken(adminToken) : null;
+    const memberCookieToken = parseCookieValue(req.headers.cookie, MEMBER_COOKIE_NAME);
+    const memberPayload =
+      memberCookieToken && deviceId ? verifySessionToken(memberCookieToken) : null;
+    const validMemberSession =
+      memberPayload && memberPayload.role === 'member' && memberPayload.deviceId === deviceId
+        ? memberPayload
+        : null;
+
+    const [hasAdmin, settingsMap, dbAdmin, restoredMember] = await Promise.all([
+      systemRepository.hasAnyAdmin(),
+      systemRepository.getSettingsMap(),
+      adminSession && adminSession.role === 'admin'
+        ? systemRepository.findAdminById(adminSession.sub)
+        : Promise.resolve(null),
+      validMemberSession
+        ? userPortalRepository.restorePortalUserSession(validMemberSession.sub, deviceId)
+        : Promise.resolve(null),
+    ]);
+
+    const showDefaultAdminHint = settingsMap.admin_force_credential_update === 'true';
+
+    let authData: {
+      needsSetup: boolean;
+      showDefaultAdminHint: boolean;
+      authenticated: boolean;
+      token: string | null;
+      admin: { id: number; username: string; mustChangeCredentials: boolean } | null;
+      adminLock: Awaited<ReturnType<typeof systemRepository.getAdminLockState>> | null;
+      lockBlocked?: boolean;
+    } = {
+      needsSetup: !hasAdmin,
+      showDefaultAdminHint,
+      authenticated: false,
+      token: null,
+      admin: null,
+      adminLock: null,
+    };
+
+    if (dbAdmin) {
+      const adminLock = await systemRepository.getAdminLockState(dbAdmin.id, deviceId, dbAdmin);
+      if (adminLock.isLocked && !adminLock.isOwnDevice) {
+        clearAdminSessionCookie(req, res);
+        authData = {
+          needsSetup: !hasAdmin,
+          showDefaultAdminHint,
+          authenticated: false,
+          token: null,
+          admin: null,
+          adminLock,
+          lockBlocked: true,
+        };
+      } else {
+        const defaultUser = (process.env.SEED_ADMIN_USER || 'admin').trim().toLowerCase();
+        const mustChangeCredentials =
+          showDefaultAdminHint && dbAdmin.username.trim().toLowerCase() === defaultUser;
+        const freshToken = signSessionToken({ id: dbAdmin.id, username: dbAdmin.username });
+        setAdminSessionCookie(req, res, freshToken);
+        authData = {
+          needsSetup: !hasAdmin,
+          showDefaultAdminHint,
+          authenticated: true,
+          token: freshToken,
+          admin: { id: dbAdmin.id, username: dbAdmin.username, mustChangeCredentials },
+          adminLock,
+        };
+      }
+    }
+
+    let userSession: {
+      authenticated: boolean;
+      token: string | null;
+      user: typeof restoredMember;
+    } = { authenticated: false, token: null, user: null };
+
+    if (restoredMember && deviceId) {
+      const freshUserToken = signSessionToken(
+        { id: restoredMember.memberId, username: restoredMember.username },
+        'member',
+        deviceId
+      );
+      const refreshedCookie = signSessionToken(
+        { id: restoredMember.memberId, username: restoredMember.username },
+        'member',
+        deviceId,
+        MEMBER_COOKIE_TTL_SECONDS
+      );
+      setMemberSessionCookie(req, res, refreshedCookie);
+      userSession = {
+        authenticated: true,
+        token: freshUserToken,
+        user: restoredMember,
+      };
+    } else if (memberCookieToken && deviceId && (!validMemberSession || !restoredMember)) {
+      clearMemberSessionCookie(req, res);
+    }
+
+    const rawBundle = settingsMap.ui_theme_bundle;
+    const rawLegacyTheme = settingsMap.ui_theme_config;
+    const rawOrgLogo = settingsMap.organization_logo || '';
+    const bundle = safeJsonParse<Record<string, unknown>>(rawBundle);
+    const legacyTheme = !bundle ? safeJsonParse<Record<string, unknown>>(rawLegacyTheme) : null;
+
+    res.json({
+      ok: true,
+      data: {
+        auth: authData,
+        userSession,
+        aslabMode: settingsMap.aslab_mode !== 'false',
+        userPortalConfig: safeJsonParse<Record<string, unknown>>(settingsMap.user_portal_config),
+        scheduleSopConfig: safeJsonParse<Record<string, unknown>>(settingsMap.schedule_sop_config),
+        theme: {
+          bundle,
+          legacyTheme,
+          organizationName: settingsMap.organization_name || 'Open Attendance',
+          organizationLogo: isValidLogoDataUrl(rawOrgLogo) ? rawOrgLogo : '',
+        },
+      },
+      error: null,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Check whether initial admin setup is needed and verify current session (Bearer or HttpOnly cookie)
 v1Router.get('/auth/status', async (req, res, next) => {
   try {
     res.setHeader('Cache-Control', 'no-store');
-    const hasAdmin = await systemRepository.hasAnyAdmin();
     const deviceId =
       typeof req.query.deviceId === 'string' ? req.query.deviceId.trim().slice(0, 128) : '';
     const { token } = extractAdminToken(req);
     const session = token ? verifySessionToken(token) : null;
-    const dbAdmin =
+
+    const [hasAdmin, showDefaultAdminHint, dbAdmin] = await Promise.all([
+      systemRepository.hasAnyAdmin(),
+      systemRepository.shouldShowDefaultAdminHint(),
       session && session.role === 'admin'
-        ? await systemRepository.findAdminById(session.sub)
-        : null;
+        ? systemRepository.findAdminById(session.sub)
+        : Promise.resolve(null),
+    ]);
 
     if (dbAdmin) {
-      const adminLock = await systemRepository.getAdminLockState(dbAdmin.id, deviceId);
+      const adminLock = await systemRepository.getAdminLockState(dbAdmin.id, deviceId, dbAdmin);
       if (adminLock.isLocked && !adminLock.isOwnDevice) {
         clearAdminSessionCookie(req, res);
         res.json({
           ok: true,
           data: {
             needsSetup: !hasAdmin,
+            showDefaultAdminHint,
             authenticated: false,
             token: null,
             admin: null,
@@ -209,9 +361,9 @@ v1Router.get('/auth/status', async (req, res, next) => {
         return;
       }
 
-      const mustChangeCredentials = await systemRepository.mustChangeInitialAdminCredentials(
-        dbAdmin.username
-      );
+      const defaultUser = (process.env.SEED_ADMIN_USER || 'admin').trim().toLowerCase();
+      const mustChangeCredentials =
+        showDefaultAdminHint && dbAdmin.username.trim().toLowerCase() === defaultUser;
       const freshToken = signSessionToken({ id: dbAdmin.id, username: dbAdmin.username });
       setAdminSessionCookie(req, res, freshToken);
 
@@ -219,6 +371,7 @@ v1Router.get('/auth/status', async (req, res, next) => {
         ok: true,
         data: {
           needsSetup: !hasAdmin,
+          showDefaultAdminHint,
           authenticated: true,
           token: freshToken,
           admin: { id: dbAdmin.id, username: dbAdmin.username, mustChangeCredentials },
@@ -233,6 +386,7 @@ v1Router.get('/auth/status', async (req, res, next) => {
       ok: true,
       data: {
         needsSetup: !hasAdmin,
+        showDefaultAdminHint,
         authenticated: false,
         token: null,
         admin: null,
@@ -359,8 +513,8 @@ v1Router.post('/auth/login', authLimiter, async (req, res, next) => {
       return;
     }
 
-    // Check DB-backed Admin Lock (auto-unlocks at 18:00 WIB or next day)
-    const existingLock = await systemRepository.getAdminLockState(admin.id, deviceId);
+    // Check DB-backed Admin Lock (auto-unlocks at 18:00 WIB or next day) using prefetched row
+    const existingLock = await systemRepository.getAdminLockState(admin.id, deviceId, admin);
     if (existingLock.isLocked && !existingLock.isOwnDevice) {
       res.status(403).json({
         ok: false,
@@ -375,21 +529,26 @@ v1Router.post('/auth/login', authLimiter, async (req, res, next) => {
     }
 
     // Default auto-lock when Admin first logs in during Shift 1 (07:00 - 09:30 WIB)
-    const adminLock = await systemRepository.applyShift1AutoLockIfEligible(admin.id, deviceId);
-    if (adminLock.isLocked && !existingLock.isLocked) {
-      await systemRepository.logAudit(
-        admin.id,
-        'ADMIN_LOCK_AUTO_SHIFT1',
-        `device:${deviceId.slice(0, 16)}`
-      );
-    }
+    const adminLock =
+      !existingLock.isLocked && existingLock.isShift1Window && deviceId
+        ? await systemRepository.setAdminLock(admin.id, true, deviceId)
+        : existingLock;
 
-    await systemRepository.logAudit(admin.id, 'ADMIN_LOGIN', `admin:${admin.username}`);
     const token = signSessionToken({ id: admin.id, username: admin.username });
     setAdminSessionCookie(req, res, token);
     const mustChangeCredentials = await systemRepository.mustChangeInitialAdminCredentials(
       admin.username
     );
+
+    // Fire audit logs without blocking login response
+    void systemRepository
+      .logAudit(admin.id, 'ADMIN_LOGIN', `admin:${admin.username}`)
+      .catch(() => {});
+    if (adminLock.isLocked && !existingLock.isLocked) {
+      void systemRepository
+        .logAudit(admin.id, 'ADMIN_LOCK_AUTO_SHIFT1', `device:${deviceId.slice(0, 16)}`)
+        .catch(() => {});
+    }
 
     res.json({
       ok: true,
@@ -2815,7 +2974,12 @@ v1Router.put('/aslab/settings', requireAdminAuth, async (req: AuthenticatedReque
   try {
     res.setHeader('Cache-Control', 'no-store');
     const body = req.body as
-      | { lateLimitMinutes?: unknown; defaultRowsCount?: unknown; maxAssignPerShift?: unknown }
+      | {
+          lateLimitMinutes?: unknown;
+          defaultRowsCount?: unknown;
+          maxAssignPerShift?: unknown;
+          completedShifts?: unknown;
+        }
       | undefined;
     const saved = await aslabRepository.saveSettings({
       lateLimitMinutes:
@@ -2824,12 +2988,19 @@ v1Router.put('/aslab/settings', requireAdminAuth, async (req: AuthenticatedReque
         body?.defaultRowsCount !== undefined ? Number(body.defaultRowsCount) : undefined,
       maxAssignPerShift:
         body?.maxAssignPerShift !== undefined ? Number(body.maxAssignPerShift) : undefined,
+      completedShifts:
+        body?.completedShifts &&
+        typeof body.completedShifts === 'object' &&
+        !Array.isArray(body.completedShifts)
+          ? (body.completedShifts as Record<string, boolean>)
+          : undefined,
     });
     if (req.admin) {
+      const completedCount = Object.keys(saved.completedShifts || {}).length;
       await systemRepository.logAudit(
         req.admin.sub,
         'ASLAB_SETTINGS_UPDATED',
-        `late=${saved.lateLimitMinutes}m,rows=${saved.defaultRowsCount},max=${saved.maxAssignPerShift}`
+        `late=${saved.lateLimitMinutes}m,rows=${saved.defaultRowsCount},max=${saved.maxAssignPerShift},jamkos=${completedCount}`
       );
     }
     res.json({ ok: true, data: { settings: saved }, error: null });
@@ -2883,6 +3054,17 @@ v1Router.put('/aslab/shifts/:shiftNumber', requireAdminAuth, async (req: Authent
     res.json({ ok: true, data: { archive }, error: null });
   } catch (err) {
     const msg = (err as Error).message;
+    if (msg === 'SHIFT_IS_JAM_KOS') {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: {
+          code: 'SHIFT_IS_JAM_KOS',
+          message: 'Shift ini berstatus Jam Kos / sudah tidak memiliki pertemuan lagi.',
+        },
+      });
+      return;
+    }
     if (msg === 'MAX_ONE_PJ') {
       res.status(400).json({
         ok: false,
@@ -3081,6 +3263,139 @@ v1Router.put(
     });
   }
 );
+
+// Public endpoint: Assistant submits a password reset request (Nama + Nomor Telepon)
+v1Router.post(
+  '/aslab/password-reset-requests',
+  resetRequestLimiter,
+  async (req, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const body = req.body as { name?: unknown; phone?: unknown } | undefined;
+      const name = typeof body?.name === 'string' ? body.name.trim().slice(0, 100) : '';
+      const phone = typeof body?.phone === 'string' ? body.phone.trim().slice(0, 24) : '';
+      const phoneDigits = phone.replace(/\D+/g, '');
+
+      if (name.length < 2) {
+        res.status(400).json({
+          ok: false,
+          data: null,
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Nama minimal 2 karakter wajib diisi.',
+          },
+        });
+        return;
+      }
+
+      if (phoneDigits.length < 8 || phoneDigits.length > 15) {
+        res.status(400).json({
+          ok: false,
+          data: null,
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Masukkan nomor telepon yang valid (8–15 digit angka).',
+          },
+        });
+        return;
+      }
+
+      await aslabRepository.createPasswordResetRequest({ name, phone });
+      res.status(201).json({
+        ok: true,
+        data: { submitted: true },
+        error: null,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// Admin endpoint: List incoming password reset requests for Dashboard Notification Bell
+v1Router.get(
+  '/aslab/password-reset-requests',
+  requireAdminAuth,
+  async (_req: AuthenticatedRequest, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const data = await aslabRepository.listPasswordResetRequests();
+      res.json({ ok: true, data, error: null });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// Admin endpoint: Reset assistant password and mark notification request resolved
+v1Router.post(
+  '/aslab/password-reset-requests/:id/resolve',
+  requireAdminAuth,
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const requestId = String(req.params.id || '').trim();
+      const body = req.body as { memberId?: unknown; password?: unknown } | undefined;
+      const memberId = Number(body?.memberId);
+      const password = typeof body?.password === 'string' ? body.password : '';
+
+      if (
+        !requestId ||
+        requestId.length > 80 ||
+        !Number.isSafeInteger(memberId) ||
+        memberId <= 0 ||
+        password.length < 4 ||
+        password.length > 128
+      ) {
+        res.status(400).json({
+          ok: false,
+          data: null,
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Pilih asisten yang valid dan masukkan password baru (min. 4 karakter).',
+          },
+        });
+        return;
+      }
+
+      const result = await aslabRepository.resolvePasswordResetRequest({
+        requestId,
+        memberId,
+        newPassword: password,
+      });
+
+      if (req.admin) {
+        await systemRepository.logAudit(
+          req.admin.sub,
+          'ASLAB_PASSWORD_RESET_RESOLVED',
+          `${result.member.code}:${result.member.name}`
+        );
+      }
+
+      res.json({ ok: true, data: result, error: null });
+    } catch (err) {
+      const msg = (err as Error).message;
+      if (msg === 'RESET_REQUEST_NOT_FOUND') {
+        res.status(404).json({
+          ok: false,
+          data: null,
+          error: { code: 'NOT_FOUND', message: 'Permintaan reset password tidak ditemukan.' },
+        });
+        return;
+      }
+      if (msg === 'ASSISTANT_NOT_FOUND') {
+        res.status(404).json({
+          ok: false,
+          data: null,
+          error: { code: 'NOT_FOUND', message: 'Asisten tidak ditemukan.' },
+        });
+        return;
+      }
+      next(err);
+    }
+  }
+);
+
 
 
 

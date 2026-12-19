@@ -1,5 +1,6 @@
 import { env } from '../config/env.js';
 import { getDb } from '../db/connection.js';
+import { serverCache } from '../utils/serverCache.js';
 
 export interface AdminRecord {
   id: number;
@@ -98,9 +99,15 @@ export const systemRepository = {
   },
 
   async hasAnyAdmin(): Promise<boolean> {
+    const cached = serverCache.get<boolean>('has_any_admin');
+    if (cached === true) return true;
     const db = getDb();
     const rows = await db.query<{ total: number | string }>('SELECT COUNT(*) AS total FROM admins');
-    return Number(rows[0]?.total ?? 0) > 0;
+    const exists = Number(rows[0]?.total ?? 0) > 0;
+    if (exists) {
+      serverCache.set('has_any_admin', true, 120_000);
+    }
+    return exists;
   },
 
   async findAdminByUsername(identifier: string): Promise<AdminRecord | null> {
@@ -136,7 +143,14 @@ export const systemRepository = {
     return rows[0] ?? null;
   },
 
-  async getAdminLockState(adminId: number, currentDeviceId = ''): Promise<AdminLockState> {
+  async getAdminLockState(
+    adminId: number,
+    currentDeviceId = '',
+    prefetchedRow?: Pick<
+      AdminRecord,
+      'id' | 'is_locked' | 'locked_device_id' | 'locked_date' | 'locked_at'
+    >
+  ): Promise<AdminLockState> {
     const db = getDb();
     const cleanDeviceId = currentDeviceId.trim().slice(0, 128);
     const nowClock = getAppClockParts();
@@ -144,17 +158,20 @@ export const systemRepository = {
       nowClock.minutesSinceMidnight >= SHIFT1_AUTO_LOCK_START_MIN &&
       nowClock.minutesSinceMidnight < SHIFT1_AUTO_LOCK_END_MIN;
 
-    const rows = await db.query<{
-      id: number;
-      is_locked: boolean | number;
-      locked_device_id: string;
-      locked_date: string;
-      locked_at: string | null;
-    }>(
-      'SELECT id, is_locked, locked_device_id, locked_date, locked_at FROM admins WHERE id = ? LIMIT 1',
-      [adminId]
-    );
-    const row = rows[0];
+    const row =
+      prefetchedRow ??
+      (
+        await db.query<{
+          id: number;
+          is_locked: boolean | number;
+          locked_device_id: string;
+          locked_date: string;
+          locked_at: string | null;
+        }>(
+          'SELECT id, is_locked, locked_device_id, locked_date, locked_at FROM admins WHERE id = ? LIMIT 1',
+          [adminId]
+        )
+      )[0];
     if (!row) {
       return {
         isLocked: false,
@@ -269,6 +286,11 @@ export const systemRepository = {
     return adminUsername.trim().toLowerCase() === defaultUser;
   },
 
+  async shouldShowDefaultAdminHint(): Promise<boolean> {
+    const flag = await this.getSetting('admin_force_credential_update');
+    return flag === 'true';
+  },
+
   async updateAdminCredentials(
     adminId: number,
     newUsername: string,
@@ -311,6 +333,8 @@ export const systemRepository = {
         : 'INSERT INTO admins (username, password_hash) VALUES (?, ?)';
 
     const result = await db.execute(sql, [username, passwordHash]);
+    serverCache.set('has_any_admin', true, 120_000);
+    await this.upsertSetting('admin_force_credential_update', 'false');
     const created = await this.findAdminByUsername(username);
     return {
       id: result.lastInsertId ?? created?.id ?? 1,
@@ -337,26 +361,32 @@ export const systemRepository = {
   },
 
   async getSettingsMap(): Promise<Record<string, string>> {
+    const cached = serverCache.get<Record<string, string>>('settings_map');
+    if (cached) return { ...cached };
     const db = getDb();
     const rows = await db.query<{ key: string; value: string }>('SELECT key, value FROM settings');
-    return Object.fromEntries(rows.map((r) => [r.key, r.value]));
+    const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+    serverCache.set('settings_map', map, 30_000);
+    return { ...map };
   },
 
   async getSetting(key: string): Promise<string | null> {
-    const db = getDb();
-    const rows = await db.query<{ value: string }>('SELECT value FROM settings WHERE key = ? LIMIT 1', [
-      key,
-    ]);
-    return rows[0]?.value ?? null;
+    const map = await this.getSettingsMap();
+    return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : null;
   },
 
   async upsertSetting(key: string, value: string): Promise<void> {
     const db = getDb();
-    const existing = await this.getSetting(key);
-    if (existing === null) {
-      await db.execute('INSERT INTO settings (key, value) VALUES (?, ?)', [key, value]);
+    await db.execute(
+      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
+      [key, value]
+    );
+    const cached = serverCache.get<Record<string, string>>('settings_map');
+    if (cached) {
+      cached[key] = value;
+      serverCache.set('settings_map', cached, 30_000);
     } else {
-      await db.execute('UPDATE settings SET value = ? WHERE key = ?', [value, key]);
+      serverCache.del('settings_map');
     }
   },
 };

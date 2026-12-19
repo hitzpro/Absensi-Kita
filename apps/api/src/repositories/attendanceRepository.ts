@@ -685,6 +685,13 @@ export const attendanceRepository = {
     const enforceTimeWindow = settingsMap['enforce_time_window'] === 'true';
     const checkInCutoffTime = settingsMap['check_in_cutoff_time'] || '12:00';
 
+    const isAslabMode = settingsMap['aslab_mode'] !== 'false';
+    if (isAslabMode && nowInfo.weekdayKey === 'sun') {
+      const err = new Error('Hari Minggu adalah hari libur. Absensi tidak aktif.');
+      (err as Error & { code?: string }).code = 'KIOSK_CLOSED';
+      throw err;
+    }
+
     if (rawScheduleSop) {
       try {
         const parsed = JSON.parse(rawScheduleSop) as {
@@ -706,7 +713,11 @@ export const attendanceRepository = {
             lateTolerance = sch.lateToleranceMinutes;
           }
           if (sch.enforceClosedState) {
-            const isActiveDay = sch.activeDays ? Boolean(sch.activeDays[nowInfo.weekdayKey]) : true;
+            const isActiveDay = isAslabMode
+              ? nowInfo.weekdayKey !== 'sun'
+              : sch.activeDays
+                ? Boolean(sch.activeDays[nowInfo.weekdayKey])
+                : true;
             if (sch.isHolidayOverride || !isActiveDay) {
               const err = new Error(
                 sch.isHolidayOverride
@@ -792,7 +803,6 @@ export const attendanceRepository = {
       };
     }
 
-    const isAslabMode = settingsMap['aslab_mode'] !== 'false';
     if (existing && isAslabMode) {
       const err = new Error(
         `${identified.name} sudah absen hari ini. Anda baru bisa absen kembali besok.`

@@ -1,12 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Eye, EyeOff, Lock, ShieldCheck, UserCheck } from 'lucide-react';
+import { Eye, EyeOff } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Button } from '../components/ui/Button';
-import { Card } from '../components/ui/Card';
 import { Input } from '../components/ui/Input';
-import { LiveClock } from '../components/ui/LiveClock';
-import { Modal } from '../components/ui/Modal';
-import { PWAInstallButton } from '../components/ui/PWAInstallButton';
 import { useToast } from '../components/ui/Toast';
 import {
   PORTAL_PROFILE_LABELS,
@@ -23,12 +19,12 @@ export interface AdminUser {
 }
 
 export interface LoginPageProps {
+  mode: 'admin' | 'user';
   needsSetup: boolean;
+  showDefaultAdminHint: boolean;
   portalProfileType: UserProfileType;
   aslabMode: boolean;
   onAslabModeChange: (enabled: boolean) => void;
-  initialMode?: 'admin' | 'user';
-  onModeSwitch?: (mode: 'admin' | 'user') => void;
   onSuccess: (admin: AdminUser) => void;
   onUserWireframeLogin: () => void;
 }
@@ -59,12 +55,12 @@ function writeStorage(key: string, value: string | null): void {
 }
 
 export function LoginPage({
+  mode,
   needsSetup,
+  showDefaultAdminHint,
   portalProfileType,
   aslabMode,
   onAslabModeChange,
-  initialMode = 'admin',
-  onModeSwitch,
   onSuccess,
   onUserWireframeLogin,
 }: LoginPageProps) {
@@ -72,7 +68,6 @@ export function LoginPage({
   const { pushToast } = useToast();
 
   const [showSplash, setShowSplash] = useState<boolean>(() => !hasPlayedSplash);
-  const [loginMode, setLoginMode] = useState<'admin' | 'user'>(initialMode);
 
   const [username, setUsername] = useState<string>(() => {
     const remembered = readStorage(STORAGE_REMEMBER_ADMIN);
@@ -94,16 +89,30 @@ export function LoginPage({
     Boolean(readStorage(STORAGE_REMEMBER_USER))
   );
 
+  // Reset password request state (user mode)
+  const [showResetForm, setShowResetForm] = useState(false);
+  const [resetName, setResetName] = useState('');
+  const [resetPhone, setResetPhone] = useState('');
+  const [resetSubmitting, setResetSubmitting] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetSubmitted, setResetSubmitted] = useState(false);
+
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [showLockInfo, setShowLockInfo] = useState(false);
+
+  useEffect(() => {
+    setFormError(null);
+    setShowResetForm(false);
+    setResetError(null);
+    setResetSubmitted(false);
+  }, [mode]);
 
   useEffect(() => {
     if (!showSplash) return;
     const timer = window.setTimeout(() => {
       hasPlayedSplash = true;
       setShowSplash(false);
-    }, 1500);
+    }, 1100);
     return () => window.clearTimeout(timer);
   }, [showSplash]);
 
@@ -118,10 +127,68 @@ export function LoginPage({
     onAslabModeChange(next);
   };
 
-  const switchMode = (mode: 'admin' | 'user') => {
-    setLoginMode(mode);
+  const openResetForm = () => {
     setFormError(null);
-    onModeSwitch?.(mode);
+    setResetError(null);
+    setResetSubmitted(false);
+    setShowResetForm(true);
+  };
+
+  const closeResetForm = () => {
+    setResetError(null);
+    setResetSubmitted(false);
+    setResetName('');
+    setResetPhone('');
+    setShowResetForm(false);
+  };
+
+  const handleResetRequestSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setResetError(null);
+
+    const cleanName = resetName.trim();
+    const cleanPhone = resetPhone.trim();
+    const phoneDigits = cleanPhone.replace(/\D+/g, '');
+
+    if (cleanName.length < 2) {
+      setResetError('Nama minimal 2 karakter.');
+      return;
+    }
+    if (phoneDigits.length < 8 || phoneDigits.length > 15) {
+      setResetError('Masukkan nomor telepon yang valid (8–15 digit angka).');
+      return;
+    }
+
+    setResetSubmitting(true);
+    try {
+      await apiRequest<{ submitted: boolean }>('/aslab/password-reset-requests', {
+        method: 'POST',
+        authScope: 'none',
+        body: {
+          name: cleanName,
+          phone: cleanPhone,
+        },
+      });
+      setResetSubmitted(true);
+      pushToast({
+        type: 'success',
+        title: 'Permintaan terkirim',
+        message: 'Permintaan reset password telah dikirim ke Admin.',
+      });
+    } catch (err) {
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : 'Gagal mengirim permintaan reset password. Coba lagi.';
+      setResetError(msg);
+      pushToast({
+        type: err instanceof ApiError && err.status === 429 ? 'warning' : 'error',
+        title: 'Permintaan gagal',
+        message: msg,
+      });
+    } finally {
+      setResetSubmitting(false);
+    }
   };
 
   const isSetupFlow = needsSetup;
@@ -131,7 +198,7 @@ export function LoginPage({
     setFormError(null);
     setSubmitting(true);
 
-    if (loginMode === 'user') {
+    if (mode === 'user') {
       try {
         const deviceId = getOrCreateDeviceId();
         const deviceLabel = getDeviceLabel();
@@ -166,11 +233,15 @@ export function LoginPage({
         onUserWireframeLogin();
       } catch (err) {
         const msg =
-          err instanceof ApiError ? err.message : 'ID Anggota / Username atau PIN / Password salah.';
+          err instanceof ApiError
+            ? err.message
+            : aslabMode
+              ? 'Username atau password salah.'
+              : 'ID Anggota / Username atau PIN / Password salah.';
         setFormError(msg);
         pushToast({
           type: err instanceof ApiError && (err.status === 429 || err.status === 403) ? 'warning' : 'error',
-          title: err instanceof ApiError && err.status === 403 ? 'Perangkat Terkunci' : 'Login User gagal',
+          title: err instanceof ApiError && err.status === 403 ? 'Perangkat Terkunci' : 'Login gagal',
           message: msg,
         });
       } finally {
@@ -212,28 +283,36 @@ export function LoginPage({
     }
   };
 
-  const profileLabel = aslabMode ? 'Asisten Lab' : PORTAL_PROFILE_LABELS[portalProfileType];
+  const profileLabel = PORTAL_PROFILE_LABELS[portalProfileType];
 
   const cardTitle =
-    loginMode === 'user'
-      ? `Portal ${profileLabel}`
+    mode === 'user'
+      ? showResetForm
+        ? 'Reset Password'
+        : aslabMode
+          ? 'Login Asisten'
+          : `Portal ${profileLabel}`
       : isSetupFlow
         ? 'Buat Admin Awal'
         : 'Login Admin';
 
   const cardDescription =
-    loginMode === 'user'
-      ? aslabMode
-        ? 'Masuk menggunakan nama atau username dan password yang didaftarkan admin.'
-        : 'Masuk menggunakan ID Anggota atau username yang terdaftar.'
+    mode === 'user'
+      ? showResetForm
+        ? 'Masukkan nama lengkap dan nomor telepon aktif untuk mengajukan reset password ke Admin.'
+        : aslabMode
+          ? 'Masuk menggunakan username dan password yang terdaftar.'
+          : 'Masuk menggunakan ID Anggota atau username yang terdaftar.'
       : isSetupFlow
         ? 'Atur username dan password awal (min. 8 karakter).'
-        : 'Masuk menggunakan akun administrator (default: admin / admin1234).';
+        : showDefaultAdminHint
+          ? 'Masuk menggunakan akun administrator (default: admin / admin1234).'
+          : 'Masuk menggunakan akun administrator.';
 
   const splashTitle = orgName || draftTheme.orgTitle || 'Open Attendance';
 
   return (
-    <div className="min-h-screen bg-[var(--color-surface)] text-[var(--color-text)] overflow-x-hidden">
+    <div className="min-h-screen login-textured-bg text-[var(--color-text)] overflow-x-hidden">
       <AnimatePresence mode="wait">
         {showSplash ? (
           <motion.div
@@ -241,16 +320,16 @@ export function LoginPage({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0, scale: 1.02 }}
-            transition={{ duration: 0.45, ease: 'easeOut' }}
+            transition={{ duration: 0.35, ease: 'easeOut' }}
             onClick={dismissSplash}
             className="min-h-screen flex flex-col items-center justify-center p-6 select-none cursor-pointer"
             role="status"
             aria-label={splashTitle}
           >
             <motion.div
-              initial={{ opacity: 0, scale: 0.9, y: 10 }}
+              initial={{ opacity: 0, scale: 0.92, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
               className="flex flex-col items-center gap-4"
             >
               <div className="w-16 h-16 overflow-hidden flex items-center justify-center border border-[var(--color-border-strong)] rounded-[var(--radius-lg)] bg-[var(--color-bg)] font-mono text-xl font-bold tracking-tight text-[var(--color-text)] shadow-sm">
@@ -267,7 +346,7 @@ export function LoginPage({
               <motion.h1
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.18, duration: 0.45, ease: 'easeOut' }}
+                transition={{ delay: 0.12, duration: 0.35, ease: 'easeOut' }}
                 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--color-text)]"
               >
                 {splashTitle}
@@ -279,233 +358,238 @@ export function LoginPage({
             key="login"
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4, ease: 'easeOut' }}
-            className="min-h-screen flex flex-col p-6"
+            transition={{ duration: 0.35, ease: 'easeOut' }}
+            className="min-h-screen flex items-center justify-center p-4 sm:p-6"
           >
-            {/* Header: Left = Highlighted Clock + Date sub-label | Right = Lock Icon + Install Icon */}
-            <header className="max-w-md w-full mx-auto flex items-center justify-between gap-4">
-              <LiveClock variant="header" />
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setShowLockInfo(true)}
-                  title="Perangkat dikunci otomatis ke akun pertama yang login di browser ini"
-                  aria-label="Informasi kunci perangkat"
-                  className="w-9 h-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer shrink-0"
-                >
-                  <Lock className="w-4 h-4" aria-hidden="true" />
-                </button>
-                <PWAInstallButton iconOnlyTutorial />
-              </div>
-            </header>
-
-            {/* Center Login Stack */}
-            <div className="w-full max-w-md mx-auto my-auto py-8 space-y-4">
-              <div className="grid grid-cols-2 gap-1 p-1 bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-md)]">
-                <button
-                  type="button"
-                  onClick={() => switchMode('admin')}
-                  className={`py-2 text-xs font-medium rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
-                    loginMode === 'admin'
-                      ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] font-semibold'
-                      : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-                  }`}
-                >
-                  Admin
-                </button>
-                <button
-                  type="button"
-                  onClick={() => switchMode('user')}
-                  className={`py-2 text-xs font-medium rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
-                    loginMode === 'user'
-                      ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] font-semibold'
-                      : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-                  }`}
-                >
-                  {profileLabel}
-                </button>
-              </div>
-
-              <Card title={cardTitle} description={cardDescription}>
-                <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4 text-left">
-                  {loginMode === 'admin' ? (
-                    <>
-                      <Input
-                        label="Username"
-                        value={username}
-                        onChange={(e) => setUsername(e.target.value)}
-                        placeholder="Masukkan username"
-                        autoComplete="username"
-                        required
-                      />
-                      <Input
-                        label="Password"
-                        type={showAdminPassword ? 'text' : 'password'}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder={isSetupFlow ? 'Minimal 8 karakter' : 'Masukkan password'}
-                        autoComplete={isSetupFlow ? 'new-password' : 'current-password'}
-                        error={formError || undefined}
-                        required
-                        rightSlot={
-                          <button
-                            type="button"
-                            onClick={() => setShowAdminPassword((v) => !v)}
-                            aria-label={showAdminPassword ? 'Sembunyikan password' : 'Lihat password'}
-                            title={showAdminPassword ? 'Sembunyikan password' : 'Lihat password'}
-                            className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-text-subtle)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
-                          >
-                            {showAdminPassword ? (
-                              <EyeOff className="w-4 h-4" aria-hidden="true" />
-                            ) : (
-                              <Eye className="w-4 h-4" aria-hidden="true" />
-                            )}
-                          </button>
-                        }
-                      />
-                      <label className="inline-flex items-center gap-2 text-xs text-[var(--color-text-muted)] select-none cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={rememberAdmin}
-                          onChange={(e) => {
-                            const checked = e.target.checked;
-                            setRememberAdmin(checked);
-                            if (!checked) writeStorage(STORAGE_REMEMBER_ADMIN, null);
-                          }}
-                          className="w-4 h-4 rounded border-[var(--color-border-strong)] accent-[var(--color-accent)] cursor-pointer"
-                        />
-                        <span>Ingat saya</span>
-                      </label>
-                    </>
-                  ) : (
-                    <>
-                      <Input
-                        label={aslabMode ? 'Nama / Username / ID' : 'ID Anggota / Username'}
-                        value={userIdentifier}
-                        onChange={(e) => setUserIdentifier(e.target.value)}
-                        placeholder={
-                          aslabMode ? 'Masukkan nama atau username' : 'ID Anggota atau username'
-                        }
-                        autoComplete="username"
-                        required
-                      />
-                      <Input
-                        label={aslabMode ? 'Password' : 'PIN (4 Digit) / Password'}
-                        type={showUserSecret ? 'text' : 'password'}
-                        value={userSecret}
-                        onChange={(e) => setUserSecret(e.target.value)}
-                        placeholder={
-                          aslabMode ? 'Masukkan password' : 'Masukkan PIN atau password'
-                        }
-                        autoComplete="current-password"
-                        error={formError || undefined}
-                        required
-                        rightSlot={
-                          <button
-                            type="button"
-                            onClick={() => setShowUserSecret((v) => !v)}
-                            aria-label={showUserSecret ? 'Sembunyikan password' : 'Lihat password'}
-                            title={showUserSecret ? 'Sembunyikan password' : 'Lihat password'}
-                            className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-text-subtle)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
-                          >
-                            {showUserSecret ? (
-                              <EyeOff className="w-4 h-4" aria-hidden="true" />
-                            ) : (
-                              <Eye className="w-4 h-4" aria-hidden="true" />
-                            )}
-                          </button>
-                        }
-                      />
-                      <label className="inline-flex items-center gap-2 text-xs text-[var(--color-text-muted)] select-none cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={rememberUser}
-                          onChange={(e) => {
-                            const checked = e.target.checked;
-                            setRememberUser(checked);
-                            if (!checked) writeStorage(STORAGE_REMEMBER_USER, null);
-                          }}
-                          className="w-4 h-4 rounded border-[var(--color-border-strong)] accent-[var(--color-accent)] cursor-pointer"
-                        />
-                        <span>Ingat saya</span>
-                      </label>
-                    </>
-                  )}
-
-                  <div className="pt-1">
-                    <Button type="submit" size="lg" loading={submitting} className="w-full">
-                      {loginMode === 'user' ? (
-                        <>
-                          <UserCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
-                          Masuk Portal {profileLabel}
-                        </>
-                      ) : (
-                        <>
-                          <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
-                          {isSetupFlow ? 'Buat & Masuk' : 'Masuk'}
-                        </>
-                      )}
-                    </Button>
-                  </div>
-                </form>
-              </Card>
-
-              {/* Mode Aslab Switch */}
-              <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[var(--radius-md)] bg-[var(--color-bg)] border border-[var(--color-border)]">
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-[var(--color-text)]">Mode Aslab</p>
-                  <p className="text-[11px] text-[var(--color-text-subtle)]">
-                    Nonaktifkan jika dipakai selain untuk asisten lab
+            <div className="w-full max-w-[420px] space-y-3.5">
+              {/* Single Clean Centered Login Card — no Storyset, no navbar, no clock, no tab switcher */}
+              <section className="rounded-[var(--radius-lg)] bg-[var(--color-surface-elevated)] border border-[var(--color-border)] p-6 sm:p-7 shadow-[0_14px_40px_-24px_rgba(26,29,70,0.22)]">
+                <div className="flex flex-col items-center text-center mb-6">
+                  <h1 className="text-xl font-bold tracking-tight text-[var(--color-text)] text-balance">
+                    {cardTitle}
+                  </h1>
+                  <p className="mt-1.5 text-xs sm:text-[13px] text-[var(--color-text-muted)] leading-relaxed max-w-xs">
+                    {cardDescription}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={aslabMode}
-                  aria-label="Aktifkan atau nonaktifkan Mode Aslab"
-                  onClick={toggleAslabMode}
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
-                    aslabMode
-                      ? 'bg-[var(--color-accent)] border-[var(--color-accent)]'
-                      : 'bg-slate-200 dark:bg-slate-700 border-slate-300 dark:border-slate-600'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-3.5 w-3.5 transform rounded-full shadow-xs transition-transform ${
-                      aslabMode
-                        ? 'translate-x-[17px] bg-[var(--color-accent-text)]'
-                        : 'translate-x-[2px] bg-white dark:bg-slate-300'
-                    }`}
-                  />
-                </button>
-              </div>
-            </div>
 
-            <Modal
-              open={showLockInfo}
-              variant="info"
-              onClose={() => setShowLockInfo(false)}
-              title="Kunci Perangkat Otomatis"
-              description="Keamanan perangkat untuk akses Portal Karyawan."
-              footer={
-                <Button size="sm" onClick={() => setShowLockInfo(false)}>
-                  Mengerti
-                </Button>
-              }
-            >
-              <div className="space-y-2 text-xs text-[var(--color-text-muted)] text-left leading-relaxed">
-                <p>
-                  Perangkat ini akan dikunci otomatis ke akun {profileLabel.toLowerCase()} pertama
-                  yang berhasil login pada browser ini untuk mencegah titip absen.
-                </p>
-                <p className="text-[var(--color-text-subtle)]">
-                  Perangkat terdeteksi: <span className="font-medium text-[var(--color-text)]">{getDeviceLabel()}</span>
-                </p>
-              </div>
-            </Modal>
+                {mode === 'user' && showResetForm ? (
+                  resetSubmitted ? (
+                    <div className="space-y-4 text-center">
+                      <div className="rounded-[var(--radius-md)] border border-emerald-200 bg-emerald-50/70 px-4 py-4 text-left space-y-1.5">
+                        <p className="text-sm font-semibold text-emerald-900">
+                          Permintaan berhasil dikirim
+                        </p>
+                        <p className="text-xs text-emerald-800 leading-relaxed">
+                          Permintaan reset password atas nama <span className="font-semibold">{resetName.trim()}</span> sudah masuk ke notifikasi Admin. Tunggu Admin mengirimkan password baru ke nomor <span className="font-mono font-medium">{resetPhone.trim()}</span>.
+                        </p>
+                      </div>
+                      <Button type="button" size="lg" onClick={closeResetForm} className="w-full">
+                        Kembali ke Login
+                      </Button>
+                    </div>
+                  ) : (
+                    <form onSubmit={(e) => void handleResetRequestSubmit(e)} className="space-y-4 text-left">
+                      <Input
+                        label="Nama"
+                        value={resetName}
+                        onChange={(e) => setResetName(e.target.value)}
+                        placeholder="Masukkan nama lengkap"
+                        autoComplete="name"
+                        required
+                      />
+                      <Input
+                        label="Nomor Telepon"
+                        type="tel"
+                        inputMode="tel"
+                        value={resetPhone}
+                        onChange={(e) => setResetPhone(e.target.value)}
+                        placeholder="Contoh: 081234567890"
+                        autoComplete="tel"
+                        error={resetError || undefined}
+                        required
+                      />
+                      <div className="pt-1 space-y-2">
+                        <Button type="submit" size="lg" loading={resetSubmitting} className="w-full">
+                          Kirim Permintaan
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="md"
+                          onClick={closeResetForm}
+                          disabled={resetSubmitting}
+                          className="w-full"
+                        >
+                          Kembali ke Login
+                        </Button>
+                      </div>
+                    </form>
+                  )
+                ) : (
+                  <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4 text-left">
+                    {mode === 'admin' ? (
+                      <>
+                        <Input
+                          label="Username"
+                          value={username}
+                          onChange={(e) => setUsername(e.target.value)}
+                          placeholder="Masukkan username"
+                          autoComplete="username"
+                          required
+                        />
+                        <Input
+                          label="Password"
+                          type={showAdminPassword ? 'text' : 'password'}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder={isSetupFlow ? 'Minimal 8 karakter' : 'Masukkan password'}
+                          autoComplete={isSetupFlow ? 'new-password' : 'current-password'}
+                          error={formError || undefined}
+                          required
+                          rightSlot={
+                            <button
+                              type="button"
+                              onClick={() => setShowAdminPassword((v) => !v)}
+                              aria-label={showAdminPassword ? 'Sembunyikan password' : 'Lihat password'}
+                              title={showAdminPassword ? 'Sembunyikan password' : 'Lihat password'}
+                              className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-text-subtle)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
+                            >
+                              {showAdminPassword ? (
+                                <EyeOff className="w-4 h-4" aria-hidden="true" />
+                              ) : (
+                                <Eye className="w-4 h-4" aria-hidden="true" />
+                              )}
+                            </button>
+                          }
+                        />
+                        <label className="inline-flex items-center gap-2 text-xs text-[var(--color-text-muted)] select-none cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={rememberAdmin}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setRememberAdmin(checked);
+                              if (!checked) writeStorage(STORAGE_REMEMBER_ADMIN, null);
+                            }}
+                            className="w-4 h-4 rounded border-[var(--color-border-strong)] accent-[var(--color-accent)] cursor-pointer"
+                          />
+                          <span>Ingat saya</span>
+                        </label>
+                      </>
+                    ) : (
+                      <>
+                        <Input
+                          label={aslabMode ? 'Username' : 'ID Anggota / Username'}
+                          value={userIdentifier}
+                          onChange={(e) => setUserIdentifier(e.target.value)}
+                          placeholder={
+                            aslabMode ? 'Masukkan username' : 'ID Anggota atau username'
+                          }
+                          autoComplete="username"
+                          required
+                        />
+                        <Input
+                          label={aslabMode ? 'Password' : 'PIN (4 Digit) / Password'}
+                          type={showUserSecret ? 'text' : 'password'}
+                          value={userSecret}
+                          onChange={(e) => setUserSecret(e.target.value)}
+                          placeholder={
+                            aslabMode ? 'Masukkan password' : 'Masukkan PIN atau password'
+                          }
+                          autoComplete="current-password"
+                          error={formError || undefined}
+                          required
+                          rightSlot={
+                            <button
+                              type="button"
+                              onClick={() => setShowUserSecret((v) => !v)}
+                              aria-label={showUserSecret ? 'Sembunyikan password' : 'Lihat password'}
+                              title={showUserSecret ? 'Sembunyikan password' : 'Lihat password'}
+                              className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-text-subtle)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
+                            >
+                              {showUserSecret ? (
+                                <EyeOff className="w-4 h-4" aria-hidden="true" />
+                              ) : (
+                                <Eye className="w-4 h-4" aria-hidden="true" />
+                              )}
+                            </button>
+                          }
+                        />
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="inline-flex items-center gap-2 text-xs text-[var(--color-text-muted)] select-none cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={rememberUser}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setRememberUser(checked);
+                                if (!checked) writeStorage(STORAGE_REMEMBER_USER, null);
+                              }}
+                              className="w-4 h-4 rounded border-[var(--color-border-strong)] accent-[var(--color-accent)] cursor-pointer"
+                            />
+                            <span>Ingat saya</span>
+                          </label>
+                          <button
+                            type="button"
+                            onClick={openResetForm}
+                            className="text-xs font-medium text-[var(--color-accent)] hover:underline cursor-pointer"
+                          >
+                            Reset Password
+                          </button>
+                        </div>
+                      </>
+                    )}
+
+                    <div className="pt-1">
+                      <Button type="submit" size="lg" loading={submitting} className="w-full">
+                        {mode === 'user'
+                          ? 'Masuk'
+                          : isSetupFlow
+                            ? 'Buat & Masuk'
+                            : 'Masuk'}
+                      </Button>
+                    </div>
+                  </form>
+                )}
+
+                {/* Mode Aslab Switch — strictly on Admin Login (/login-admin) ONLY */}
+                {mode === 'admin' && (
+                  <div className="mt-5 pt-4 border-t border-[var(--color-border)] flex items-center justify-between gap-3">
+                    <div className="min-w-0 text-left">
+                      <p className="text-xs font-medium text-[var(--color-text)]">Mode Aslab</p>
+                      <p className="text-[11px] text-[var(--color-text-subtle)]">
+                        Aktifkan tema &amp; alur khusus asisten lab
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={aslabMode}
+                      aria-label="Aktifkan atau nonaktifkan Mode Aslab"
+                      onClick={toggleAslabMode}
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                        aslabMode
+                          ? 'bg-[var(--color-accent)] border-[var(--color-accent)]'
+                          : 'bg-[var(--color-surface-muted)] border-[var(--color-border-strong)]/40'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full shadow-xs transition-transform ${
+                          aslabMode
+                            ? 'translate-x-[17px] bg-[var(--color-accent-text)]'
+                            : 'translate-x-[2px] bg-white'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                )}
+              </section>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
     </div>
   );
 }
+

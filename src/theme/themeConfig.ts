@@ -281,8 +281,51 @@ function getReadableContrastText(hex: string): string {
   return luminance > 0.62 ? '#0F172A' : '#FFFFFF';
 }
 
+const INLINE_THEME_VARS = [
+  '--font-display',
+  '--font-sans',
+  '--border-width',
+  '--radius-sm',
+  '--radius-md',
+  '--radius-lg',
+  '--color-bg',
+  '--color-surface',
+  '--color-surface-elevated',
+  '--color-surface-muted',
+  '--color-accent',
+  '--color-accent-hover',
+  '--color-accent-text',
+  '--color-h1',
+  '--color-h2',
+  '--color-h3',
+  '--color-h4',
+  '--color-h5',
+  '--color-h6',
+] as const;
+
+export function applyAslabThemeFlag(enabled: boolean): void {
+  const root = document.documentElement;
+  if (enabled) {
+    root.setAttribute('data-aslab-theme', 'true');
+    root.classList.remove('dark');
+    for (const v of INLINE_THEME_VARS) {
+      root.style.removeProperty(v);
+    }
+  } else {
+    root.removeAttribute('data-aslab-theme');
+  }
+}
+
 export function applyThemeToDocument(config: ThemeConfig): void {
   const root = document.documentElement;
+  if (root.getAttribute('data-aslab-theme') === 'true') {
+    root.classList.remove('dark');
+    for (const v of INLINE_THEME_VARS) {
+      root.style.removeProperty(v);
+    }
+    return;
+  }
+
   root.classList.toggle('dark', config.darkMode);
 
   root.style.setProperty('--font-display', `"${config.displayFont}", ui-sans-serif, system-ui, sans-serif`);

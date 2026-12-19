@@ -8,6 +8,8 @@ export interface AslabShiftDefinition {
   startMinutes: number;
   endMinutes: number;
   isBreak?: boolean;
+  isBuiltInBreak?: boolean;
+  isCompletedShift?: boolean;
   breakLabel?: string;
 }
 
@@ -15,6 +17,7 @@ export interface AslabSettings {
   lateLimitMinutes: number;
   defaultRowsCount: number;
   maxAssignPerShift: number;
+  completedShifts?: Record<string, boolean>;
 }
 
 export interface AslabShiftMember {
@@ -91,42 +94,80 @@ export function writeLocalAslabMode(enabled: boolean): void {
   }
 }
 
+const ASLAB_WEEKDAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
+const ASLAB_WEEKDAY_NAMES_ID = [
+  'Minggu',
+  'Senin',
+  'Selasa',
+  'Rabu',
+  'Kamis',
+  'Jumat',
+  'Sabtu',
+] as const;
+
 export function getDayOfWeekFromIso(isoDate: string): number {
   const [y, m, d] = isoDate.split('-').map(Number);
   if (!y || !m || !d) return new Date().getDay();
   return new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).getUTCDay(); // 0=Sun, 1=Mon, ..., 5=Fri, 6=Sat
 }
 
+export function getAslabShiftKey(weekdayKey: string, shiftNumber: number): string {
+  return `${weekdayKey}:${shiftNumber}`;
+}
+
 /**
  * Senin–Sabtu aktif:
  * - Senin, Selasa, Rabu, Kamis, Sabtu: Shift 1, 2, 3, 4, 5
  * - Jumat: Shift 1, 2, 4, 5 aktif; Shift 3 tetap tampil sebagai Jam Kos / Istirahat (disabled)
+ * - Shift yang ditandai tamat (completedShifts[weekdayKey:shiftNumber]) juga menjadi Jam Kos permanen
  * - Minggu: Libur (kosong)
  */
-export function getActiveShiftsForDate(isoDate: string): {
+export function getActiveShiftsForDate(
+  isoDate: string,
+  completedShifts?: Record<string, boolean>
+): {
   isHoliday: boolean;
   isFriday: boolean;
+  weekdayKey: string;
+  weekdayName: string;
   shifts: AslabShiftDefinition[];
 } {
   const dow = getDayOfWeekFromIso(isoDate);
+  const weekdayKey = ASLAB_WEEKDAY_KEYS[dow] || 'mon';
+  const weekdayName = ASLAB_WEEKDAY_NAMES_ID[dow] || 'Senin';
+
   if (dow === 0) {
-    return { isHoliday: true, isFriday: false, shifts: [] };
+    return { isHoliday: true, isFriday: false, weekdayKey, weekdayName, shifts: [] };
   }
-  if (dow === 5) {
-    return {
-      isHoliday: false,
-      isFriday: true,
-      shifts: ASLAB_ALL_SHIFTS.map((s) =>
-        s.shiftNumber === 3
-          ? { ...s, isBreak: true, breakLabel: 'Istirahat / Jam Kos' }
-          : s
-      ),
-    };
-  }
+
+  const isFriday = dow === 5;
+  const shifts = ASLAB_ALL_SHIFTS.map((s) => {
+    if (isFriday && s.shiftNumber === 3) {
+      return {
+        ...s,
+        isBreak: true,
+        isBuiltInBreak: true,
+        breakLabel: 'Istirahat / Jam Kos',
+      };
+    }
+    const shiftKey = getAslabShiftKey(weekdayKey, s.shiftNumber);
+    if (completedShifts && completedShifts[shiftKey]) {
+      return {
+        ...s,
+        isBreak: true,
+        isCompletedShift: true,
+        breakLabel: 'Jam Kos (Shift Tamat)',
+      };
+    }
+    return s;
+  });
+
   return {
     isHoliday: false,
-    isFriday: false,
-    shifts: ASLAB_ALL_SHIFTS,
+    isFriday,
+    weekdayKey,
+    weekdayName,
+    shifts,
   };
 }
 
@@ -138,20 +179,29 @@ export function parseTimeToMinutes(hhmm: string | undefined): number | null {
 }
 
 /**
- * Evaluates whether a check-in time is late for a given shift & lateLimitMinutes.
+ * Evaluates whether a check-in time is late STRICTLY for the given shift.
+ * - Arrived before or within `lateLimitMinutes` of this shift's start: NOT late (even if they were late for an earlier shift).
+ * - Arrived AFTER `startMinutes + lateLimitMinutes` AND BEFORE `endMinutes`: LATE for THIS shift only.
+ * - Arrived AT OR AFTER `endMinutes`: arrived after this shift already ended (`checkedInAfterShift: true`).
  */
 export function evaluateShiftLateness(
   checkInTime: string | undefined,
   shift: AslabShiftDefinition,
   lateLimitMinutes: number
-): { isLate: boolean; lateByMinutes: number } {
+): { isLate: boolean; lateByMinutes: number; checkedInAfterShift: boolean } {
   const mins = parseTimeToMinutes(checkInTime);
-  if (mins === null) return { isLate: false, lateByMinutes: 0 };
+  if (mins === null) return { isLate: false, lateByMinutes: 0, checkedInAfterShift: false };
+
+  if (mins >= shift.endMinutes) {
+    return { isLate: false, lateByMinutes: 0, checkedInAfterShift: true };
+  }
+
   const diff = mins - shift.startMinutes;
   if (diff > lateLimitMinutes) {
-    return { isLate: true, lateByMinutes: diff };
+    return { isLate: true, lateByMinutes: diff, checkedInAfterShift: false };
   }
-  return { isLate: false, lateByMinutes: Math.max(0, diff) };
+
+  return { isLate: false, lateByMinutes: Math.max(0, diff), checkedInAfterShift: false };
 }
 
 /**
