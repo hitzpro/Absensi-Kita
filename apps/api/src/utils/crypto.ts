@@ -136,6 +136,82 @@ export function verifySessionToken(token: string): SessionPayload | null {
   }
 }
 
+const BIOMETRIC_TOKEN_TTL_SECONDS = 30 * 24 * 3600; // 30 days
+
+function getBiometricSigningKey(): string {
+  return crypto
+    .createHmac('sha256', env.security.jwtSecret)
+    .update('oa-bio-refresh-key-v1')
+    .digest('hex');
+}
+
+export interface BiometricTokenPayload {
+  sub: number;
+  username: string;
+  deviceId: string;
+  purpose: 'biometric_refresh';
+  iat: number;
+  exp: number;
+}
+
+export function signBiometricToken(
+  user: { id: number; username: string },
+  deviceId: string,
+  ttlSeconds = BIOMETRIC_TOKEN_TTL_SECONDS
+): string {
+  const now = Math.floor(Date.now() / 1000);
+  const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const payload: BiometricTokenPayload = {
+    sub: user.id,
+    username: user.username,
+    deviceId,
+    purpose: 'biometric_refresh',
+    iat: now,
+    exp: now + ttlSeconds,
+  };
+  const body = base64UrlEncode(JSON.stringify(payload));
+  const signature = crypto
+    .createHmac('sha256', getBiometricSigningKey())
+    .update(`${header}.${body}`)
+    .digest('base64url');
+  return `${header}.${body}.${signature}`;
+}
+
+export function verifyBiometricToken(token: string): BiometricTokenPayload | null {
+  const segments = token.split('.');
+  if (segments.length !== 3) return null;
+  const [header, body, signature] = segments;
+  if (!header || !body || !signature) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', getBiometricSigningKey())
+    .update(`${header}.${body}`)
+    .digest('base64url');
+
+  const sigBuf = Buffer.from(signature);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(base64UrlDecode(body)) as BiometricTokenPayload;
+    const now = Math.floor(Date.now() / 1000);
+    if (
+      !parsed.sub ||
+      !parsed.exp ||
+      parsed.exp < now ||
+      parsed.purpose !== 'biometric_refresh' ||
+      !parsed.deviceId
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 function signQrSlot(slot: number): string {
   return crypto
     .createHmac('sha256', env.security.jwtSecret)

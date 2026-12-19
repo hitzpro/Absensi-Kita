@@ -17,7 +17,9 @@ import {
   generateRotatingQrToken,
   hashPassword,
   parseCookieValue,
+  signBiometricToken,
   signSessionToken,
+  verifyBiometricToken,
   verifyPassword,
   verifyRotatingQrToken,
   verifySessionToken,
@@ -2358,6 +2360,7 @@ v1Router.post('/user/login', authLimiter, async (req, res, next) => {
       deviceId || undefined
     );
 
+    let biometricToken: string | null = null;
     if (deviceId) {
       const persistentCookieToken = signSessionToken(
         { id: user.memberId, username: user.username },
@@ -2366,12 +2369,18 @@ v1Router.post('/user/login', authLimiter, async (req, res, next) => {
         MEMBER_COOKIE_TTL_SECONDS
       );
       setMemberSessionCookie(req, res, persistentCookieToken);
+      biometricToken = signBiometricToken(
+        { id: user.memberId, username: user.username },
+        deviceId,
+        MEMBER_COOKIE_TTL_SECONDS
+      );
     }
 
     res.json({
       ok: true,
       data: {
         token,
+        ...(biometricToken ? { biometricToken } : {}),
         user,
       },
       error: null,
@@ -2389,6 +2398,79 @@ v1Router.post('/user/login', authLimiter, async (req, res, next) => {
       });
       return;
     }
+    next(err);
+  }
+});
+
+// Mobile native (Android) biometric session renewal using device-bound token stored in SecureStore
+v1Router.post('/user/biometric/refresh', authLimiter, async (req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = req.body as { biometricToken?: unknown; deviceId?: unknown } | undefined;
+    const biometricToken =
+      typeof body?.biometricToken === 'string' ? body.biometricToken.trim() : '';
+    const deviceId =
+      typeof body?.deviceId === 'string' ? body.deviceId.trim().slice(0, 128) : '';
+
+    if (!biometricToken || !deviceId) {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Token biometrik dan ID perangkat wajib dikirim.',
+        },
+      });
+      return;
+    }
+
+    const payload = verifyBiometricToken(biometricToken);
+    if (!payload || payload.deviceId !== deviceId) {
+      res.status(401).json({
+        ok: false,
+        data: null,
+        error: {
+          code: 'INVALID_BIOMETRIC_TOKEN',
+          message: 'Sesi biometrik kedaluwarsa atau tidak cocok dengan perangkat ini. Silakan login manual.',
+        },
+      });
+      return;
+    }
+
+    const user = await userPortalRepository.restorePortalUserSession(payload.sub, deviceId);
+    if (!user) {
+      res.status(401).json({
+        ok: false,
+        data: null,
+        error: {
+          code: 'DEVICE_UNBOUND',
+          message: 'Perangkat ini tidak lagi terhubung dengan akun. Silakan login manual kembali.',
+        },
+      });
+      return;
+    }
+
+    const freshToken = signSessionToken(
+      { id: user.memberId, username: user.username },
+      'member',
+      deviceId
+    );
+    const rotatedBiometricToken = signBiometricToken(
+      { id: user.memberId, username: user.username },
+      deviceId,
+      MEMBER_COOKIE_TTL_SECONDS
+    );
+
+    res.json({
+      ok: true,
+      data: {
+        token: freshToken,
+        biometricToken: rotatedBiometricToken,
+        user,
+      },
+      error: null,
+    });
+  } catch (err) {
     next(err);
   }
 });
