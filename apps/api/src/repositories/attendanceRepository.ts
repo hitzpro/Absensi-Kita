@@ -204,6 +204,17 @@ function parseMinutes(hhmm: string, fallbackMinutes: number): number {
   return Number(m[1]) * 60 + Number(m[2]);
 }
 
+const AT_SHIFT_5_END_MINUTES = 17 * 60 + 30; // Shift 5 ends at 17:30
+const AT_HOLDER_NOTE_PREFIX = 'Absen Asisten Tetap (AT) · Pemegang: ';
+
+export function extractAtHolderNameFromNote(note: string | null | undefined): string | null {
+  if (!note) return null;
+  const idx = note.indexOf(AT_HOLDER_NOTE_PREFIX);
+  if (idx === -1) return null;
+  const extracted = note.slice(idx + AT_HOLDER_NOTE_PREFIX.length).trim();
+  return extracted.length >= 2 ? extracted : null;
+}
+
 function mapAttendanceRow(r: {
   id: number;
   member_id: number;
@@ -216,10 +227,11 @@ function mapAttendanceRow(r: {
   source: string;
   note: string | null;
 }): AttendanceListRow {
+  const resolvedName = extractAtHolderNameFromNote(r.note) || r.member_name;
   return {
     id: Number(r.id),
     memberId: Number(r.member_id),
-    memberName: r.member_name,
+    memberName: resolvedName,
     memberCode: r.member_code,
     date: r.date,
     dayDateLabel: formatDayDateFromIso(r.date),
@@ -1015,8 +1027,61 @@ export const attendanceRepository = {
     };
   },
 
+  async syncDailyAtHolderState(adminId: number): Promise<{
+    activeHolderName: string | null;
+    isShift5Ended: boolean;
+    adminUsername: string;
+    member: { id: number; name: string; code: string; isActive: boolean } | null;
+  }> {
+    const db = getDb();
+    const nowInfo = getNowInAppTz();
+    const isShift5Ended = nowInfo.minutesSinceMidnight >= AT_SHIFT_5_END_MINUTES;
+
+    const [settingsMap, linked] = await Promise.all([
+      systemRepository.getSettingsMap(),
+      this.findLinkedMemberForAdmin(adminId, false),
+    ]);
+
+    const storedName = (settingsMap['at_holder_name'] || '').trim();
+    const storedDate = (settingsMap['at_holder_date'] || '').trim();
+    const isCurrentDay = Boolean(storedDate && storedDate === nowInfo.isoDate);
+
+    if (storedName && isCurrentDay && !isShift5Ended) {
+      return {
+        activeHolderName: storedName,
+        isShift5Ended: false,
+        adminUsername: linked.adminUsername,
+        member: linked.member,
+      };
+    }
+
+    // Automatically reset AT holder name once Shift 5 ends (17:30) or when day rolls over
+    if (storedName || storedDate) {
+      await Promise.all([
+        systemRepository.upsertSetting('at_holder_name', ''),
+        systemRepository.upsertSetting('at_holder_date', ''),
+      ]);
+    }
+
+    if (linked.member && linked.member.name !== linked.adminUsername) {
+      await db.execute('UPDATE members SET name = ? WHERE id = ?', [
+        linked.adminUsername,
+        linked.member.id,
+      ]);
+      linked.member.name = linked.adminUsername;
+    }
+
+    return {
+      activeHolderName: null,
+      isShift5Ended,
+      adminUsername: linked.adminUsername,
+      member: linked.member,
+    };
+  },
+
   async getAdminSelfAttendanceStatus(adminId: number): Promise<{
     adminUsername: string;
+    activeHolderName: string | null;
     memberId: number | null;
     memberName: string;
     memberCode: string;
@@ -1025,22 +1090,28 @@ export const attendanceRepository = {
     checkedIn: boolean;
     checkInTime: string | null;
     status: 'on_time' | 'late' | null;
+    shift5EndTime: string;
+    isShift5Ended: boolean;
   }> {
     const db = getDb();
     const nowInfo = getNowInAppTz();
-    const { adminUsername, member } = await this.findLinkedMemberForAdmin(adminId, false);
+    const { activeHolderName, isShift5Ended, adminUsername, member } =
+      await this.syncDailyAtHolderState(adminId);
 
     if (!member) {
       return {
         adminUsername,
+        activeHolderName,
         memberId: null,
-        memberName: adminUsername,
+        memberName: activeHolderName || adminUsername,
         memberCode: 'AT',
         todayDate: nowInfo.isoDate,
         todayLabel: nowInfo.dayDateLabel,
         checkedIn: false,
         checkInTime: null,
         status: null,
+        shift5EndTime: '17:30',
+        isShift5Ended,
       };
     }
 
@@ -1048,43 +1119,73 @@ export const attendanceRepository = {
       id: number;
       check_in_at: string;
       status: string;
+      note: string | null;
     }>(
-      'SELECT id, check_in_at, status FROM attendances WHERE member_id = ? AND date = ? ORDER BY id DESC LIMIT 1',
+      'SELECT id, check_in_at, status, note FROM attendances WHERE member_id = ? AND date = ? ORDER BY id DESC LIMIT 1',
       [member.id, nowInfo.isoDate]
     );
     const att = attRows[0];
 
     return {
       adminUsername,
+      activeHolderName,
       memberId: member.id,
-      memberName: member.name,
+      memberName: activeHolderName || member.name,
       memberCode: member.code,
       todayDate: nowInfo.isoDate,
       todayLabel: nowInfo.dayDateLabel,
       checkedIn: Boolean(att),
       checkInTime: att ? formatTimeInTz(att.check_in_at) : null,
       status: att ? (att.status === 'late' ? 'late' : 'on_time') : null,
+      shift5EndTime: '17:30',
+      isShift5Ended,
     };
   },
 
-  async recordAdminSelfAttendance(adminId: number) {
-    const { member } = await this.findLinkedMemberForAdmin(adminId, true);
+  async recordAdminSelfAttendance(adminId: number, holderName: string) {
+    const db = getDb();
+    const cleanHolderName = holderName.trim().replace(/\s+/g, ' ').slice(0, 80);
+    const nowInfo = getNowInAppTz();
+    const isShift5Ended = nowInfo.minutesSinceMidnight >= AT_SHIFT_5_END_MINUTES;
+
+    const { adminUsername, member } = await this.findLinkedMemberForAdmin(adminId, true);
     if (!member) {
       throw new Error('MEMBER_CREATE_FAILED');
     }
     if (!member.isActive) {
       await this.setMemberActive(member.id, true);
     }
-    return this.recordAttendanceForMember(
+
+    // Update linked AT member name for active display while before Shift 5 end
+    const activeMemberName = isShift5Ended ? adminUsername : cleanHolderName;
+    if (member.name !== activeMemberName) {
+      await db.execute('UPDATE members SET name = ? WHERE id = ?', [activeMemberName, member.id]);
+    }
+
+    const result = await this.recordAttendanceForMember(
       {
         id: member.id,
-        name: member.name,
+        name: cleanHolderName,
         code: member.code,
         isActive: true,
       },
       'qr',
-      'Absen Asisten Tetap (AT) · Panel Admin'
+      `${AT_HOLDER_NOTE_PREFIX}${cleanHolderName}`
     );
+
+    if (!isShift5Ended) {
+      await Promise.all([
+        systemRepository.upsertSetting('at_holder_name', cleanHolderName),
+        systemRepository.upsertSetting('at_holder_date', nowInfo.isoDate),
+      ]);
+    } else {
+      await Promise.all([
+        systemRepository.upsertSetting('at_holder_name', ''),
+        systemRepository.upsertSetting('at_holder_date', ''),
+      ]);
+    }
+
+    return result;
   },
 
   async createManualAttendance(input: {

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { env } from '../config/env.js';
 import { getDb } from '../db/connection.js';
 import { hashPassword } from '../utils/crypto.js';
+import { extractAtHolderNameFromNote } from './attendanceRepository.js';
 import { systemRepository } from './systemRepository.js';
 
 export type AslabRole = 'PJ' | 'PJL' | 'PENILAI';
@@ -251,9 +252,10 @@ async function getAttendancesForDate(isoDate: string): Promise<AslabAttendanceEn
     check_in_at: string;
     check_out_at: string | null;
     status: string;
+    note: string | null;
   }>(
     `SELECT a.member_id, m.name AS member_name, m.code AS member_code,
-            a.check_in_at, a.check_out_at, a.status
+            a.check_in_at, a.check_out_at, a.status, a.note
      FROM attendances a
      INNER JOIN members m ON m.id = a.member_id
      WHERE a.date = ?
@@ -263,7 +265,7 @@ async function getAttendancesForDate(isoDate: string): Promise<AslabAttendanceEn
 
   return rows.map((r) => ({
     memberId: Number(r.member_id),
-    name: r.member_name,
+    name: extractAtHolderNameFromNote(r.note) || r.member_name,
     code: r.member_code,
     checkInTime: formatTimeInAppTz(r.check_in_at),
     checkOutTime: formatTimeInAppTz(r.check_out_at),

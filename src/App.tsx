@@ -77,6 +77,7 @@ import { getOrCreateDeviceId } from './utils/deviceId';
 
 interface AdminSelfAttendanceStatus {
   adminUsername: string;
+  activeHolderName: string | null;
   memberId: number | null;
   memberName: string;
   memberCode: string;
@@ -85,6 +86,8 @@ interface AdminSelfAttendanceStatus {
   checkedIn: boolean;
   checkInTime: string | null;
   status: 'on_time' | 'late' | null;
+  shift5EndTime?: string;
+  isShift5Ended?: boolean;
 }
 
 interface BootstrapResponse {
@@ -261,11 +264,14 @@ function AppShell() {
     () => new URLSearchParams(window.location.search).get('action') === 'scan'
   );
 
-  // AT (Asisten Tetap / Admin) self-attendance banner state
+  // AT (Asisten Tetap / Admin) self-attendance banner & daily holder modal state
   const [atStatus, setAtStatus] = useState<AdminSelfAttendanceStatus | null>(() =>
     getCachedData<AdminSelfAttendanceStatus>('admin_self_attendance')
   );
   const [atBannerPhase, setAtBannerPhase] = useState<'idle' | 'late' | 'present' | 'dismissed'>('idle');
+  const [atModalOpen, setAtModalOpen] = useState(false);
+  const [atHolderInput, setAtHolderInput] = useState('');
+  const [atModalError, setAtModalError] = useState<string | null>(null);
   const [atSubmitting, setAtSubmitting] = useState(false);
   const [dashboardRefreshTick, setDashboardRefreshTick] = useState(0);
   const atDismissTimerRef = useRef<number | null>(null);
@@ -365,56 +371,99 @@ function AppShell() {
     }
   }, []);
 
-  // Load AT (Admin) self-attendance status when admin session is active
+  // Load AT (Admin) self-attendance status when admin session is active & poll for Shift 5 auto-reset (17:30)
   useEffect(() => {
     if (!adminUser) {
       setAtStatus(null);
       setAtBannerPhase('idle');
+      setAtModalOpen(false);
       return;
     }
     let active = true;
-    fetchAndCache<AdminSelfAttendanceStatus>('admin_self_attendance', '/admin/self-attendance')
-      .then((res) => {
-        if (!active) return;
-        setAtStatus(res.data);
-      })
-      .catch(() => {});
+    const syncAtStatus = (force = false) => {
+      if (force) {
+        invalidateCache('admin_self_attendance');
+      }
+      fetchAndCache<AdminSelfAttendanceStatus>('admin_self_attendance', '/admin/self-attendance')
+        .then((res) => {
+          if (!active) return;
+          setAtStatus((prev) => {
+            if (prev && prev.todayDate !== res.data.todayDate && !res.data.checkedIn) {
+              setAtBannerPhase('idle');
+            }
+            return res.data;
+          });
+        })
+        .catch(() => {});
+    };
+
+    syncAtStatus(false);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        syncAtStatus(true);
+      }
+    }, 60_000);
+
     return () => {
       active = false;
+      window.clearInterval(intervalId);
     };
   }, [adminUser]);
 
-  const handleAtSelfAttend = useCallback(async () => {
-    if (atSubmitting) return;
-    setAtSubmitting(true);
-    try {
-      const res = await apiRequest<{
-        result: { status: 'on_time' | 'late'; timeLabel: string };
-        status: AdminSelfAttendanceStatus;
-      }>('/admin/self-attend', { method: 'POST' });
+  const openAtAttendModal = useCallback(() => {
+    setAtModalError(null);
+    setAtHolderInput('');
+    setAtModalOpen(true);
+  }, []);
 
-      setAtStatus(res.data.status);
-      setCachedData('admin_self_attendance', res.data.status);
-      invalidateCache('dashboard_snapshot');
-      invalidateCachePrefix('aslab_day:');
-      setDashboardRefreshTick((t) => t + 1);
-
-      const isLate = res.data.result?.status === 'late' || res.data.status?.status === 'late';
-      setAtBannerPhase(isLate ? 'late' : 'present');
-
-      if (atDismissTimerRef.current !== null) {
-        window.clearTimeout(atDismissTimerRef.current);
+  const handleAtSelfAttendSubmit = useCallback(
+    async (e: FormEvent) => {
+      e.preventDefault();
+      if (atSubmitting) return;
+      const cleanName = atHolderInput.trim().replace(/\s+/g, ' ');
+      if (cleanName.length < 2) {
+        setAtModalError('Masukkan nama pemegang akun AT (minimal 2 karakter).');
+        return;
       }
-      atDismissTimerRef.current = window.setTimeout(() => {
-        setAtBannerPhase('dismissed');
-      }, 5000);
-    } catch (err) {
-      const msg = err instanceof ApiError ? err.message : 'Gagal mencatat absensi AT.';
-      pushToast({ type: 'error', title: 'Gagal Absen', message: msg });
-    } finally {
-      setAtSubmitting(false);
-    }
-  }, [atSubmitting, pushToast]);
+
+      setAtModalError(null);
+      setAtSubmitting(true);
+      try {
+        const res = await apiRequest<{
+          result: { status: 'on_time' | 'late'; timeLabel: string };
+          status: AdminSelfAttendanceStatus;
+        }>('/admin/self-attend', {
+          method: 'POST',
+          body: { holderName: cleanName },
+        });
+
+        setAtStatus(res.data.status);
+        setCachedData('admin_self_attendance', res.data.status);
+        invalidateCache('dashboard_snapshot');
+        invalidateCachePrefix('aslab_day:');
+        setDashboardRefreshTick((t) => t + 1);
+        setAtModalOpen(false);
+        setAtHolderInput('');
+
+        const isLate = res.data.result?.status === 'late' || res.data.status?.status === 'late';
+        setAtBannerPhase(isLate ? 'late' : 'present');
+
+        if (atDismissTimerRef.current !== null) {
+          window.clearTimeout(atDismissTimerRef.current);
+        }
+        atDismissTimerRef.current = window.setTimeout(() => {
+          setAtBannerPhase('dismissed');
+        }, 5000);
+      } catch (err) {
+        const msg = err instanceof ApiError ? err.message : 'Gagal mencatat absensi AT.';
+        setAtModalError(msg);
+        pushToast({ type: 'error', title: 'Gagal Absen', message: msg });
+      } finally {
+        setAtSubmitting(false);
+      }
+    },
+    [atHolderInput, atSubmitting, pushToast]
+  );
 
   // Single fast combined bootstrap request on startup
   useEffect(() => {
@@ -666,6 +715,8 @@ function AppShell() {
       atBannerPhase === 'present' ||
       (atStatus !== null && !atStatus.checkedIn));
 
+  const activeAdminDisplayName = atStatus?.activeHolderName || adminUser.username;
+
   const isSidebarMode = aslabMode ? true : draftTheme.navMode === 'sidebar';
   const isCapsuleTop =
     !aslabMode && draftTheme.navMode === 'capsule' && draftTheme.capsulePosition === 'top';
@@ -756,8 +807,8 @@ function AppShell() {
           </div>
 
           <div className="pt-4 border-t border-[var(--color-border)] space-y-2">
-            <div className="px-3 text-xs text-[var(--color-text-subtle)]">
-              {adminUser.username}
+            <div className="px-3 text-xs text-[var(--color-text-subtle)] truncate" title={activeAdminDisplayName}>
+              {activeAdminDisplayName}
             </div>
             <button
               type="button"
@@ -872,8 +923,8 @@ function AppShell() {
             </div>
 
             <div className="pt-4 border-t border-[var(--color-border)] space-y-2">
-              <div className="px-3 text-xs text-[var(--color-text-subtle)]">
-                {adminUser.username}
+              <div className="px-3 text-xs text-[var(--color-text-subtle)] truncate" title={activeAdminDisplayName}>
+                {activeAdminDisplayName}
               </div>
               <button
                 type="button"
@@ -1007,10 +1058,10 @@ function AppShell() {
                   <button
                     type="button"
                     disabled={atSubmitting}
-                    onClick={() => void handleAtSelfAttend()}
+                    onClick={openAtAttendModal}
                     className="inline-flex items-center justify-center px-4 py-1.5 text-xs font-semibold rounded-[var(--radius-sm)] bg-[var(--color-rose-soft,#F4F0EB)] text-[var(--color-accent,#1A1D46)] hover:opacity-90 disabled:opacity-60 transition-opacity cursor-pointer shrink-0"
                   >
-                    {atSubmitting ? 'Memproses...' : 'Absensi'}
+                    Absensi
                   </button>
                 </>
               )}
@@ -1071,6 +1122,49 @@ function AppShell() {
           )}
         </main>
       </div>
+
+      {/* Daily AT (Asisten Tetap) Holder Input Modal */}
+      <Modal
+        open={atModalOpen}
+        onClose={() => {
+          if (!atSubmitting) {
+            setAtModalOpen(false);
+            setAtModalError(null);
+          }
+        }}
+        title="Absensi Asisten Tetap (AT)"
+        description="Siapa nama pemegang akun Asisten Tetap (AT) hari ini? Nama akan tercatat di absensi serta profil akun hingga Shift 5 berakhir (17:30)."
+      >
+        <form onSubmit={(e) => void handleAtSelfAttendSubmit(e)} className="space-y-4 text-left">
+          <Input
+            label="Nama Pemegang Akun AT"
+            value={atHolderInput}
+            onChange={(e) => setAtHolderInput(e.target.value)}
+            placeholder="Contoh: Budi Santoso"
+            autoComplete="name"
+            autoFocus
+            error={atModalError || undefined}
+            required
+          />
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--color-border)]">
+            <Button
+              type="button"
+              variant="outline"
+              size="md"
+              disabled={atSubmitting}
+              onClick={() => {
+                setAtModalOpen(false);
+                setAtModalError(null);
+              }}
+            >
+              Batal
+            </Button>
+            <Button type="submit" size="md" loading={atSubmitting}>
+              Kirim Absensi
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Mandatory initial admin credential update modal */}
       <Modal

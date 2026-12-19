@@ -675,11 +675,29 @@ v1Router.post('/admin/self-attend', requireAdminAuth, async (req: AuthenticatedR
       });
       return;
     }
-    const result = await attendanceRepository.recordAdminSelfAttendance(req.admin.sub);
+    const body = (req.body || {}) as { holderName?: unknown };
+    const holderName =
+      typeof body.holderName === 'string'
+        ? body.holderName.trim().replace(/\s+/g, ' ').slice(0, 80)
+        : '';
+
+    if (holderName.length < 2) {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Nama pemegang akun Asisten Tetap (AT) minimal 2 karakter wajib diisi.',
+        },
+      });
+      return;
+    }
+
+    const result = await attendanceRepository.recordAdminSelfAttendance(req.admin.sub, holderName);
     await systemRepository.logAudit(
       req.admin.sub,
       'ADMIN_SELF_ATTEND',
-      `${result.member.code}:${result.member.name}`
+      `${result.member.code}:${holderName}`
     );
     const status = await attendanceRepository.getAdminSelfAttendanceStatus(req.admin.sub);
     res.json({ ok: true, data: { result, status }, error: null });
