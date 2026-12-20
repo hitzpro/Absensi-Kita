@@ -25,6 +25,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { Badge } from '../components/ui/Badge';
+import { ScheduleImportCard } from '../components/ScheduleImportCard';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Input } from '../components/ui/Input';
@@ -1431,6 +1432,14 @@ export function AslabAssignPage({
       {/* TAB 2: DAFTAR ASISTEN */}
       {activeTab === 'assistants' && (
         <div className="space-y-5">
+          {/* Import Jadwal Excel (.xlsx / .csv) - Sheet 2 & Blok OFFLINE */}
+          <ScheduleImportCard
+            allMembers={dayState?.allMembers || []}
+            onImported={() => {
+              invalidateCachePrefix('aslab_day:');
+              void loadDayData(selectedDate, true);
+            }}
+          />
           {/* Daftarkan Asisten Baru (Left) + Tabel Daftar Asisten & Password Paginasi 5/Hal (Right) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             <div className="lg:col-span-5">

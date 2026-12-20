@@ -19,7 +19,7 @@ export function createApiApp(): Express {
   app.use(securityHeadersMiddleware);
   app.use(corsGuardMiddleware);
   app.use(requestTelemetryMiddleware);
-  app.use(express.json({ limit: '512kb' }));
+  app.use(express.json({ limit: '6mb' }));
 
   // Fast liveness probe before DB init so Vercel serverless health can always be checked independently
   app.get('/api/v1/health/live', (_req, res) => {

@@ -1,0 +1,211 @@
+import webpush from 'web-push';
+import { getDb } from '../db/connection.js';
+import { systemRepository } from '../repositories/systemRepository.js';
+
+export interface PushNotificationPayload {
+  title: string;
+  body: string;
+  url?: string;
+  data?: Record<string, unknown>;
+}
+
+const VAPID_PUBLIC_KEY_SETTING = 'vapid_public_key';
+const VAPID_PRIVATE_KEY_SETTING = 'vapid_private_key';
+
+let cachedVapid: { publicKey: string; privateKey: string } | null = null;
+
+async function getOrCreateVapidKeys(): Promise<{ publicKey: string; privateKey: string }> {
+  const envPub = (process.env.VAPID_PUBLIC_KEY || '').trim();
+  const envPriv = (process.env.VAPID_PRIVATE_KEY || '').trim();
+  if (envPub && envPriv) {
+    return { publicKey: envPub, privateKey: envPriv };
+  }
+
+  if (cachedVapid) {
+    return cachedVapid;
+  }
+
+  const [storedPub, storedPriv] = await Promise.all([
+    systemRepository.getSetting(VAPID_PUBLIC_KEY_SETTING),
+    systemRepository.getSetting(VAPID_PRIVATE_KEY_SETTING),
+  ]);
+
+  if (storedPub && storedPriv) {
+    cachedVapid = { publicKey: storedPub.trim(), privateKey: storedPriv.trim() };
+    return cachedVapid;
+  }
+
+  const generated = webpush.generateVAPIDKeys();
+  await Promise.all([
+    systemRepository.upsertSetting(VAPID_PUBLIC_KEY_SETTING, generated.publicKey),
+    systemRepository.upsertSetting(VAPID_PRIVATE_KEY_SETTING, generated.privateKey),
+  ]);
+  cachedVapid = { publicKey: generated.publicKey, privateKey: generated.privateKey };
+  return cachedVapid;
+}
+
+export const pushService = {
+  async getVapidPublicKey(): Promise<string> {
+    const keys = await getOrCreateVapidKeys();
+    return keys.publicKey;
+  },
+
+  async upsertSubscription(params: {
+    memberId: number;
+    platform: 'web' | 'expo';
+    endpointOrToken: string;
+    subscriptionJson?: string;
+    deviceId?: string;
+  }): Promise<void> {
+    const db = getDb();
+    const cleanToken = params.endpointOrToken.trim();
+    if (!cleanToken) return;
+
+    const existing = await db.query<{ id: number }>(
+      'SELECT id FROM push_subscriptions WHERE endpoint_or_token = ? LIMIT 1',
+      [cleanToken]
+    );
+    const nowIso = new Date().toISOString();
+
+    if (existing.length > 0) {
+      await db.execute(
+        'UPDATE push_subscriptions SET member_id = ?, platform = ?, subscription_json = ?, device_id = ?, updated_at = ? WHERE id = ?',
+        [
+          params.memberId,
+          params.platform,
+          params.subscriptionJson || '',
+          (params.deviceId || '').slice(0, 128),
+          nowIso,
+          existing[0].id,
+        ]
+      );
+    } else {
+      await db.execute(
+        'INSERT INTO push_subscriptions (member_id, platform, endpoint_or_token, subscription_json, device_id, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+        [
+          params.memberId,
+          params.platform,
+          cleanToken,
+          params.subscriptionJson || '',
+          (params.deviceId || '').slice(0, 128),
+          nowIso,
+        ]
+      );
+    }
+  },
+
+  async removeSubscription(memberId: number, endpointOrToken: string): Promise<void> {
+    const db = getDb();
+    await db.execute(
+      'DELETE FROM push_subscriptions WHERE member_id = ? AND endpoint_or_token = ?',
+      [memberId, endpointOrToken.trim()]
+    );
+  },
+
+  async sendPushToMembers(
+    memberIds: number[],
+    payload: PushNotificationPayload
+  ): Promise<{ webSent: number; expoSent: number; failed: number }> {
+    const uniqueIds = Array.from(new Set(memberIds.filter((id) => Number.isInteger(id) && id > 0)));
+    if (uniqueIds.length === 0) {
+      return { webSent: 0, expoSent: 0, failed: 0 };
+    }
+
+    const db = getDb();
+    const placeholders = uniqueIds.map(() => '?').join(', ');
+    const subs = await db.query<{
+      id: number;
+      member_id: number;
+      platform: string;
+      endpoint_or_token: string;
+      subscription_json: string;
+    }>(
+      `SELECT id, member_id, platform, endpoint_or_token, subscription_json FROM push_subscriptions WHERE member_id IN (${placeholders})`,
+      uniqueIds
+    );
+
+    if (subs.length === 0) {
+      return { webSent: 0, expoSent: 0, failed: 0 };
+    }
+
+    let webSent = 0;
+    let expoSent = 0;
+    let failed = 0;
+
+    const webSubs = subs.filter((s) => s.platform === 'web' && s.subscription_json);
+    const expoSubs = subs.filter((s) => s.platform === 'expo' && s.endpoint_or_token);
+
+    // 1. Send Web Push (PWA / iOS 16.4+ / Android Chrome)
+    if (webSubs.length > 0) {
+      try {
+        const vapid = await getOrCreateVapidKeys();
+        const contact = (process.env.VAPID_SUBJECT || 'mailto:admin@absensi-aslab.local').trim();
+        webpush.setVapidDetails(contact, vapid.publicKey, vapid.privateKey);
+        const serializedPayload = JSON.stringify({
+          title: payload.title,
+          body: payload.body,
+          url: payload.url || '/portal?atLateConfirm=1',
+          data: payload.data || {},
+        });
+
+        await Promise.all(
+          webSubs.map(async (sub) => {
+            try {
+              const parsed = JSON.parse(sub.subscription_json);
+              await webpush.sendNotification(parsed, serializedPayload, { TTL: 900 });
+              webSent += 1;
+            } catch (err) {
+              failed += 1;
+              const statusCode = (err as { statusCode?: number })?.statusCode;
+              if (statusCode === 404 || statusCode === 410) {
+                await db.execute('DELETE FROM push_subscriptions WHERE id = ?', [sub.id]).catch(() => {});
+              }
+            }
+          })
+        );
+      } catch {
+        failed += webSubs.length;
+      }
+    }
+
+    // 2. Send Expo Push (Android APK)
+    if (expoSubs.length > 0) {
+      const messages = expoSubs
+        .filter((s) => /^ExponentPushToken\[.+\]$|^ExpoPushToken\[.+\]$/.test(s.endpoint_or_token))
+        .map((s) => ({
+          to: s.endpoint_or_token,
+          sound: 'default',
+          priority: 'high',
+          channelId: 'at-late-alert',
+          title: payload.title,
+          body: payload.body,
+          data: {
+            url: payload.url || '/portal?atLateConfirm=1',
+            ...(payload.data || {}),
+          },
+        }));
+
+      if (messages.length > 0) {
+        try {
+          const res = await fetch('https://exp.host/--/api/v2/push/send', {
+            method: 'POST',
+            headers: {
+              Accept: 'application/json',
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(messages),
+          });
+          if (res.ok) {
+            expoSent += messages.length;
+          } else {
+            failed += messages.length;
+          }
+        } catch {
+          failed += messages.length;
+        }
+      }
+    }
+
+    return { webSent, expoSent, failed };
+  },
+};

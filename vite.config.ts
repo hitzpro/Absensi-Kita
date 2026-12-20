@@ -18,6 +18,7 @@ export default defineConfig(() => {
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
+          'sw-push.js',
         ],
         manifest: {
           id: '/portal',
@@ -69,6 +70,7 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
+          importScripts: ['/sw-push.js'],
           globPatterns: ['**/*.{js,css,ico,png,svg,woff,woff2}'],
           navigateFallback: null,
           runtimeCaching: [

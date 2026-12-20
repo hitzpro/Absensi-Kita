@@ -53,3 +53,19 @@ export interface QrAttendResult {
   status: 'on_time' | 'late';
   source: string;
 }
+
+export interface AtLateUserStatus {
+  applicable: boolean;
+  date: string;
+  status: 'none' | 'pending' | 'confirmed' | 'expired' | 'revoked';
+  triggeredAt: string | null;
+  triggeredTimeLabel: string | null;
+  expiresAt: string | null;
+  expiresTimeLabel: string | null;
+  remainingSeconds: number;
+  graceMinutes: number;
+  shiftNumbers: number[];
+  confirmedTimeLabel: string | null;
+  atHolderName: string;
+  label: string | null;
+}

@@ -127,3 +127,35 @@ export async function submitQrAttendance(params: {
     },
   });
 }
+
+export async function registerPushToken(params: {
+  authToken: string;
+  expoPushToken: string;
+  deviceId: string;
+}): Promise<{ subscribed: boolean }> {
+  return request('/user/push-subscription', {
+    method: 'POST',
+    token: params.authToken,
+    body: {
+      platform: 'expo',
+      token: params.expoPushToken,
+      deviceId: params.deviceId,
+    },
+  });
+}
+
+export async function fetchAtLateStatus(authToken: string): Promise<import('../types').AtLateUserStatus> {
+  return request('/user/at-late-status', {
+    method: 'GET',
+    token: authToken,
+  });
+}
+
+export async function confirmAtLateAttendance(
+  authToken: string
+): Promise<import('../types').AtLateUserStatus> {
+  return request('/user/at-late-confirm', {
+    method: 'POST',
+    token: authToken,
+  });
+}

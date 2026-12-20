@@ -61,6 +61,9 @@ export function AslabSettingsPage({ onOpenArchiveDate }: AslabSettingsPageProps)
   const [maxAssignInput, setMaxAssignInput] = useState(() =>
     String(cachedSettings?.maxAssignPerShift ?? 6)
   );
+  const [graceMinutesInput, setGraceMinutesInput] = useState(() =>
+    String(cachedSettings?.atLateGraceMinutes ?? 10)
+  );
   const [savingSettings, setSavingSettings] = useState(false);
 
   const [archives, setArchives] = useState<AslabArchiveSummary[]>(
@@ -90,6 +93,7 @@ export function AslabSettingsPage({ onOpenArchiveDate }: AslabSettingsPageProps)
       setLateLimitInput(String(s.lateLimitMinutes));
       setDefaultRowsInput(String(s.defaultRowsCount));
       setMaxAssignInput(String(s.maxAssignPerShift));
+      setGraceMinutesInput(String(s.atLateGraceMinutes ?? 10));
     }
     if (archRes.status === 'fulfilled') {
       const list = archRes.value.data.archives || [];
@@ -142,6 +146,7 @@ export function AslabSettingsPage({ onOpenArchiveDate }: AslabSettingsPageProps)
           lateLimitMinutes: Number(lateLimitInput),
           defaultRowsCount: Number(defaultRowsInput),
           maxAssignPerShift: Number(maxAssignInput),
+          atLateGraceMinutes: Number(graceMinutesInput),
         },
       });
       setCachedData(CACHE_KEY_SETTINGS, res.data.settings);
@@ -275,7 +280,7 @@ export function AslabSettingsPage({ onOpenArchiveDate }: AslabSettingsPageProps)
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <Input
                 label="Batas Keterlambatan (Menit)"
                 type="number"
@@ -283,6 +288,14 @@ export function AslabSettingsPage({ onOpenArchiveDate }: AslabSettingsPageProps)
                 max={120}
                 value={lateLimitInput}
                 onChange={(e) => setLateLimitInput(e.target.value)}
+              />
+              <Input
+                label="Batas Konfirmasi AT Telat (Menit)"
+                type="number"
+                min={1}
+                max={60}
+                value={graceMinutesInput}
+                onChange={(e) => setGraceMinutesInput(e.target.value)}
               />
               <Input
                 label="Maksimal Assign per Sesi"

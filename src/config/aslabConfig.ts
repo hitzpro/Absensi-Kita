@@ -17,6 +17,7 @@ export interface AslabSettings {
   lateLimitMinutes: number;
   defaultRowsCount: number;
   maxAssignPerShift: number;
+  atLateGraceMinutes?: number;
   completedShifts?: Record<string, boolean>;
 }
 

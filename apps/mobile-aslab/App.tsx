@@ -7,12 +7,19 @@ import { LoginScreen } from './src/screens/LoginScreen';
 import { ScannerScreen } from './src/screens/ScannerScreen';
 import {
   ApiError,
+  confirmAtLateAttendance,
+  fetchAtLateStatus,
   fetchPortalSnapshot,
   loginAssistant,
   refreshBiometricSession,
+  registerPushToken,
   submitPasswordResetRequest,
   submitQrAttendance,
 } from './src/services/api';
+import {
+  registerForExpoPushToken,
+  subscribeToNotificationTap,
+} from './src/services/notifications';
 import {
   checkBiometricCapability,
   promptBiometricAuth,
@@ -32,7 +39,7 @@ import {
   type StoredBiometricProfile,
 } from './src/services/storage';
 import { COLORS } from './src/theme';
-import type { AssistantUser, PortalSnapshot, QrAttendResult } from './src/types';
+import type { AssistantUser, AtLateUserStatus, PortalSnapshot, QrAttendResult } from './src/types';
 
 type ScreenName = 'home' | 'scanner';
 
@@ -68,19 +75,33 @@ export default function App() {
   const [portalRefreshing, setPortalRefreshing] = useState(false);
   const [biometricBusy, setBiometricBusy] = useState(false);
   const [showBiometricOfferModal, setShowBiometricOfferModal] = useState(false);
+  const [atLateStatus, setAtLateStatus] = useState<AtLateUserStatus | null>(null);
+  const [showAtLateModal, setShowAtLateModal] = useState(false);
+  const [atLateConfirmBusy, setAtLateConfirmBusy] = useState(false);
 
   const loadPortal = useCallback(async (token: string, isRefresh = false) => {
     if (isRefresh) setPortalRefreshing(true);
     else setPortalLoading(true);
 
     try {
-      const data = await fetchPortalSnapshot(token);
+      const [data, lateData] = await Promise.all([
+        fetchPortalSnapshot(token),
+        fetchAtLateStatus(token).catch(() => null),
+      ]);
       setSnapshot(data);
+      if (lateData) {
+        setAtLateStatus(lateData);
+        if (lateData.applicable && lateData.status === 'pending') {
+          setShowAtLateModal(true);
+        }
+      }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setSessionToken(null);
         setUser(null);
         setSnapshot(null);
+        setAtLateStatus(null);
+        setShowAtLateModal(false);
         setScreen('home');
         setLoginError('Sesi berakhir. Silakan masuk kembali.');
       }
@@ -89,6 +110,28 @@ export default function App() {
       else setPortalLoading(false);
     }
   }, []);
+
+  const syncPushSubscription = useCallback(
+    async (authToken: string, devId: string) => {
+      const expoToken = await registerForExpoPushToken();
+      if (!expoToken) return;
+      try {
+        await registerPushToken({ authToken, expoPushToken: expoToken, deviceId: devId });
+      } catch {
+        // non-blocking
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    return subscribeToNotificationTap((data) => {
+      if (data?.type === 'at_late_confirm' && sessionToken) {
+        void loadPortal(sessionToken, true);
+        setShowAtLateModal(true);
+      }
+    });
+  }, [loadPortal, sessionToken]);
 
   useEffect(() => {
     let active = true;
@@ -140,6 +183,7 @@ export default function App() {
         setScreen('home');
 
         void loadPortal(res.token, false);
+        void syncPushSubscription(res.token, currentDeviceId);
 
         // If user already had biometric enabled for this account, rotate the stored token silently
         if (biometricProfile.enabled && res.biometricToken) {
@@ -173,7 +217,7 @@ export default function App() {
         setLoginLoading(false);
       }
     },
-    [biometricCapability, biometricProfile.enabled, deviceId, loadPortal]
+    [biometricCapability, biometricProfile.enabled, deviceId, loadPortal, syncPushSubscription]
   );
 
   const handleBiometricLogin = useCallback(async () => {
@@ -214,6 +258,7 @@ export default function App() {
       setScreen('home');
 
       void loadPortal(refreshed.token, false);
+      void syncPushSubscription(refreshed.token, currentDeviceId);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         await disableBiometricStorage();
@@ -232,7 +277,7 @@ export default function App() {
     } finally {
       setBioLoading(false);
     }
-  }, [biometricCapability.label, biometricProfile, deviceId, loadPortal]);
+  }, [biometricCapability.label, biometricProfile, deviceId, loadPortal, syncPushSubscription]);
 
   const activateBiometric = useCallback(async () => {
     if (!user || !sessionBioToken) {
@@ -327,11 +372,36 @@ export default function App() {
     [deviceId, loadPortal, sessionToken]
   );
 
+  const handleConfirmAtLate = useCallback(async () => {
+    if (!sessionToken || atLateConfirmBusy) return;
+    setAtLateConfirmBusy(true);
+    try {
+      const updated = await confirmAtLateAttendance(sessionToken);
+      setAtLateStatus(updated);
+      setShowAtLateModal(false);
+      Alert.alert(
+        'Berhasil dikonfirmasi',
+        'Kehadiranmu mendapat label Toleransi AT Terlambat (nilai aman).'
+      );
+      void loadPortal(sessionToken, true);
+    } catch (err) {
+      Alert.alert(
+        'Gagal konfirmasi',
+        err instanceof Error ? err.message : 'Batas waktu konfirmasi mungkin sudah habis.'
+      );
+      void loadPortal(sessionToken, true);
+    } finally {
+      setAtLateConfirmBusy(false);
+    }
+  }, [atLateConfirmBusy, loadPortal, sessionToken]);
+
   const handleLogout = useCallback(() => {
     setSessionToken(null);
     setSessionBioToken(null);
     setUser(null);
     setSnapshot(null);
+    setAtLateStatus(null);
+    setShowAtLateModal(false);
     setScreen('home');
     setLoginError(null);
   }, []);
@@ -379,6 +449,11 @@ export default function App() {
           biometricEnabled={biometricProfile.enabled}
           biometricBusy={biometricBusy}
           showBiometricOfferModal={showBiometricOfferModal}
+          atLateStatus={atLateStatus}
+          showAtLateModal={showAtLateModal}
+          atLateConfirmBusy={atLateConfirmBusy}
+          onConfirmAtLate={() => void handleConfirmAtLate()}
+          onCloseAtLateModal={() => setShowAtLateModal(false)}
           onRefresh={() => void loadPortal(sessionToken, true)}
           onOpenScanner={() => setScreen('scanner')}
           onToggleBiometric={(next) => void handleToggleBiometric(next)}

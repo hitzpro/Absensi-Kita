@@ -1188,6 +1188,144 @@ export const attendanceRepository = {
     return result;
   },
 
+  /**
+   * Automatically records Admin (AT) daily attendance upon first login / active load of a new day
+   * (non-Sunday, before Shift 5 end 17:30). Triggers the targeted AT-late grace window if late.
+   */
+  async ensureAutoAdminSelfAttendance(adminId: number): Promise<{
+    autoCheckedIn: boolean;
+    status: {
+      adminUsername: string;
+      activeHolderName: string | null;
+      memberId: number | null;
+      memberName: string;
+      memberCode: string;
+      todayDate: string;
+      todayLabel: string;
+      checkedIn: boolean;
+      checkInTime: string | null;
+      status: 'on_time' | 'late' | null;
+      shift5EndTime: string;
+      isShift5Ended: boolean;
+    };
+    atLateTriggered: boolean;
+  }> {
+    const nowInfo = getNowInAppTz();
+    const isShift5Ended = nowInfo.minutesSinceMidnight >= AT_SHIFT_5_END_MINUTES;
+    const dow = (() => {
+      const [y, m, d] = nowInfo.isoDate.split('-').map(Number);
+      return new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).getUTCDay();
+    })();
+    const isSunday = dow === 0;
+
+    const current = await this.getAdminSelfAttendanceStatus(adminId);
+    if (current.checkedIn || isShift5Ended || isSunday) {
+      return {
+        autoCheckedIn: false,
+        status: current,
+        atLateTriggered: false,
+      };
+    }
+
+    // Check if today is marked holiday override in schedule settings
+    const settingsMap = await systemRepository.getSettingsMap();
+    const isAslabMode = settingsMap['aslab_mode'] !== 'false';
+    if (!isAslabMode) {
+      const rawSop = settingsMap['schedule_sop_config'];
+      if (rawSop) {
+        try {
+          const parsed = JSON.parse(rawSop) as { schedule?: { isHolidayOverride?: boolean } };
+          if (parsed?.schedule?.isHolidayOverride) {
+            return { autoCheckedIn: false, status: current, atLateTriggered: false };
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    const { member, adminUsername } = await this.findLinkedMemberForAdmin(adminId, true);
+    if (!member) {
+      return { autoCheckedIn: false, status: current, atLateTriggered: false };
+    }
+    if (!member.isActive) {
+      await this.setMemberActive(member.id, true);
+    }
+
+    const holderLabel = current.activeHolderName || adminUsername;
+    const result = await this.recordAttendanceForMember(
+      {
+        id: member.id,
+        name: holderLabel,
+        code: member.code,
+        isActive: true,
+      },
+      'qr',
+      current.activeHolderName
+        ? `${AT_HOLDER_NOTE_PREFIX}${current.activeHolderName}`
+        : `${AT_HOLDER_NOTE_PREFIX}${adminUsername} (Auto-absen login)`
+    );
+
+    const updatedStatus = await this.getAdminSelfAttendanceStatus(adminId);
+    let atLateTriggered = false;
+
+    if (result.status === 'late') {
+      atLateTriggered = true;
+      const { aslabScheduleRepository } = await import('./aslabScheduleRepository.js');
+      await aslabScheduleRepository.createOrSyncAtLateEvent({
+        date: nowInfo.isoDate,
+        atHolderName: holderLabel,
+        checkInMinutes: nowInfo.minutesSinceMidnight,
+        atMemberId: member.id,
+      });
+    }
+
+    return {
+      autoCheckedIn: true,
+      status: updatedStatus,
+      atLateTriggered,
+    };
+  },
+
+  /**
+   * Renames today's active AT holder without altering the already-recorded check-in timestamp or status.
+   */
+  async updateAtHolderName(adminId: number, holderName: string) {
+    const db = getDb();
+    const cleanHolderName = holderName.trim().replace(/\s+/g, ' ').slice(0, 80);
+    const nowInfo = getNowInAppTz();
+    const isShift5Ended = nowInfo.minutesSinceMidnight >= AT_SHIFT_5_END_MINUTES;
+
+    const { adminUsername, member } = await this.findLinkedMemberForAdmin(adminId, true);
+    if (member) {
+      const displayTarget = isShift5Ended ? adminUsername : cleanHolderName;
+      await db.execute('UPDATE members SET name = ? WHERE id = ?', [displayTarget, member.id]);
+      // Update today's attendance note with the actual AT holder name
+      const attRows = await db.query<{ id: number }>(
+        'SELECT id FROM attendances WHERE member_id = ? AND date = ? ORDER BY id DESC LIMIT 1',
+        [member.id, nowInfo.isoDate]
+      );
+      if (attRows.length > 0) {
+        await db.execute('UPDATE attendances SET note = ? WHERE id = ?', [
+          `${AT_HOLDER_NOTE_PREFIX}${cleanHolderName}`,
+          attRows[0].id,
+        ]);
+      }
+    }
+
+    if (!isShift5Ended) {
+      await Promise.all([
+        systemRepository.upsertSetting('at_holder_name', cleanHolderName),
+        systemRepository.upsertSetting('at_holder_date', nowInfo.isoDate),
+      ]);
+    }
+
+    const { aslabScheduleRepository } = await import('./aslabScheduleRepository.js');
+    await aslabScheduleRepository.updateEventHolderName(nowInfo.isoDate, cleanHolderName);
+
+    return this.getAdminSelfAttendanceStatus(adminId);
+  },
+
   async createManualAttendance(input: {
     memberId: number;
     date: string;

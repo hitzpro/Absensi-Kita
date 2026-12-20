@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -14,7 +14,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { BiometricCapability } from '../services/biometrics';
 import { COLORS, RADIUS } from '../theme';
-import type { AssistantUser, PortalSnapshot } from '../types';
+import type { AssistantUser, AtLateUserStatus, PortalSnapshot } from '../types';
 
 interface HomeScreenProps {
   user: AssistantUser;
@@ -25,6 +25,11 @@ interface HomeScreenProps {
   biometricEnabled: boolean;
   biometricBusy: boolean;
   showBiometricOfferModal: boolean;
+  atLateStatus: AtLateUserStatus | null;
+  showAtLateModal: boolean;
+  atLateConfirmBusy: boolean;
+  onConfirmAtLate: () => void;
+  onCloseAtLateModal: () => void;
   onRefresh: () => void;
   onOpenScanner: () => void;
   onToggleBiometric: (nextEnabled: boolean) => void;
@@ -42,6 +47,11 @@ export function HomeScreen({
   biometricEnabled,
   biometricBusy,
   showBiometricOfferModal,
+  atLateStatus,
+  showAtLateModal,
+  atLateConfirmBusy,
+  onConfirmAtLate,
+  onCloseAtLateModal,
   onRefresh,
   onOpenScanner,
   onToggleBiometric,
@@ -49,6 +59,23 @@ export function HomeScreen({
   onDismissBiometricOffer,
   onLogout,
 }: HomeScreenProps) {
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    if (!atLateStatus?.applicable || atLateStatus.status !== 'pending') return;
+    const id = setInterval(() => setTick((t) => t + 1), 1000);
+    return () => clearInterval(id);
+  }, [atLateStatus?.applicable, atLateStatus?.status]);
+
+  const remainingSec = atLateStatus?.expiresAt
+    ? Math.max(0, Math.floor((new Date(atLateStatus.expiresAt).getTime() - Date.now()) / 1000))
+    : 0;
+  void tick;
+
+  const countdownLabel = `${String(Math.floor(remainingSec / 60)).padStart(2, '0')}:${String(
+    remainingSec % 60
+  ).padStart(2, '0')}`;
+
   const isSunday = new Date().getDay() === 0;
   const today = snapshot?.today;
   const alreadyAttendedToday = Boolean(
@@ -86,6 +113,16 @@ export function HomeScreen({
             <Ionicons name="log-out-outline" size={20} color={COLORS.secondary} />
           </Pressable>
         </View>
+
+        {/* Compensation label badge if confirmed under AT-late grace window */}
+        {atLateStatus?.applicable && atLateStatus.status === 'confirmed' ? (
+          <View style={styles.compensationBanner}>
+            <Ionicons name="checkmark-circle-outline" size={18} color={COLORS.success} />
+            <Text style={styles.compensationText}>
+              Toleransi AT Terlambat ({atLateStatus.confirmedTimeLabel || 'Aman'})
+            </Text>
+          </View>
+        ) : null}
 
         {/* Main Card: Status & Primary Scan QR Action */}
         {isSunday ? (
@@ -269,6 +306,48 @@ export function HomeScreen({
                 onPress={onDismissBiometricOffer}
               >
                 <Text style={styles.outlineBtnText}>Nanti Saja</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+      {/* AT-Late Grace Window Confirmation Modal */}
+      <Modal
+        visible={Boolean(showAtLateModal && atLateStatus?.applicable)}
+        transparent
+        animationType="fade"
+        onRequestClose={onCloseAtLateModal}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalIcon}>
+              <Ionicons name="time-outline" size={28} color={COLORS.warning} />
+            </View>
+            <Text style={styles.modalTitle}>Konfirmasi Kehadiran</Text>
+            <Text style={styles.modalBody}>
+              Asisten Tetap (AT) tercatat terlambat hari ini. Konfirmasi sebelum pukul{' '}
+              {atLateStatus?.expiresTimeLabel || '—'} (sisa {countdownLabel}) agar tidak terkena label terlambat.
+            </Text>
+            <View style={styles.modalActions}>
+              {atLateStatus?.status === 'pending' && remainingSec > 0 ? (
+                <Pressable
+                  style={[styles.primaryBtn, atLateConfirmBusy && styles.btnDisabled]}
+                  disabled={atLateConfirmBusy}
+                  onPress={onConfirmAtLate}
+                >
+                  {atLateConfirmBusy ? (
+                    <ActivityIndicator color={COLORS.accentText} size="small" />
+                  ) : (
+                    <Text style={styles.primaryBtnText}>Konfirmasi Hadir</Text>
+                  )}
+                </Pressable>
+              ) : null}
+              <Pressable
+                style={styles.outlineBtn}
+                disabled={atLateConfirmBusy}
+                onPress={onCloseAtLateModal}
+              >
+                <Text style={styles.outlineBtnText}>Tutup</Text>
               </Pressable>
             </View>
           </View>
@@ -575,5 +654,21 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     color: COLORS.secondary,
+  },
+  compensationBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.successBg,
+    borderWidth: 1,
+    borderColor: COLORS.successBorder,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  compensationText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.success,
   },
 });

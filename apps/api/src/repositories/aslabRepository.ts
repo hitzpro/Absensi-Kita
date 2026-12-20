@@ -11,6 +11,7 @@ export interface AslabSettings {
   lateLimitMinutes: number;
   defaultRowsCount: number;
   maxAssignPerShift: number;
+  atLateGraceMinutes: number;
   completedShifts: Record<string, boolean>;
 }
 
@@ -111,6 +112,7 @@ const DEFAULT_ASLAB_SETTINGS: AslabSettings = {
   lateLimitMinutes: 10,
   defaultRowsCount: 5,
   maxAssignPerShift: 6,
+  atLateGraceMinutes: 10,
   completedShifts: {},
 };
 
@@ -218,6 +220,7 @@ function sanitizeSettings(raw: Partial<AslabSettings> | null | undefined): Aslab
   const late = Number(raw?.lateLimitMinutes);
   const rows = Number(raw?.defaultRowsCount);
   const maxAssign = Number(raw?.maxAssignPerShift);
+  const grace = Number(raw?.atLateGraceMinutes);
   const completedShifts: Record<string, boolean> = {};
   if (raw?.completedShifts && typeof raw.completedShifts === 'object' && !Array.isArray(raw.completedShifts)) {
     for (const [k, v] of Object.entries(raw.completedShifts)) {
@@ -239,6 +242,10 @@ function sanitizeSettings(raw: Partial<AslabSettings> | null | undefined): Aslab
       Number.isFinite(maxAssign) && maxAssign >= 1 && maxAssign <= 10
         ? Math.floor(maxAssign)
         : DEFAULT_ASLAB_SETTINGS.maxAssignPerShift,
+    atLateGraceMinutes:
+      Number.isFinite(grace) && grace >= 1 && grace <= 60
+        ? Math.floor(grace)
+        : DEFAULT_ASLAB_SETTINGS.atLateGraceMinutes,
     completedShifts,
   };
 }

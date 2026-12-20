@@ -10,9 +10,16 @@ import {
 } from '../middleware/auth.js';
 import { createRateLimiter } from '../middleware/rateLimit.js';
 import { aslabRepository, type AslabDailyArchive, type AslabShiftMember } from '../repositories/aslabRepository.js';
+import { aslabScheduleRepository } from '../repositories/aslabScheduleRepository.js';
 import { attendanceRepository } from '../repositories/attendanceRepository.js';
 import { systemRepository } from '../repositories/systemRepository.js';
 import { userPortalRepository, type RequestCategory } from '../repositories/userPortalRepository.js';
+import { pushService } from '../services/pushService.js';
+import {
+  parseScheduleFileBuffer,
+  type DayKey,
+  type ParsedScheduleSlot,
+} from '../services/scheduleImportService.js';
 import {
   generateRotatingQrToken,
   hashPassword,
@@ -542,6 +549,18 @@ v1Router.post('/auth/login', authLimiter, async (req, res, next) => {
       admin.username
     );
 
+    // Auto-record daily AT self-attendance on first login of the day (non-Sunday, before 17:30)
+    let autoAtResult: {
+      autoCheckedIn: boolean;
+      status: Awaited<ReturnType<typeof attendanceRepository.getAdminSelfAttendanceStatus>>;
+      atLateTriggered: boolean;
+    } | null = null;
+    try {
+      autoAtResult = await attendanceRepository.ensureAutoAdminSelfAttendance(admin.id);
+    } catch {
+      autoAtResult = null;
+    }
+
     // Fire audit logs without blocking login response
     void systemRepository
       .logAudit(admin.id, 'ADMIN_LOGIN', `admin:${admin.username}`)
@@ -549,6 +568,11 @@ v1Router.post('/auth/login', authLimiter, async (req, res, next) => {
     if (adminLock.isLocked && !existingLock.isLocked) {
       void systemRepository
         .logAudit(admin.id, 'ADMIN_LOCK_AUTO_SHIFT1', `device:${deviceId.slice(0, 16)}`)
+        .catch(() => {});
+    }
+    if (autoAtResult?.autoCheckedIn) {
+      void systemRepository
+        .logAudit(admin.id, 'ADMIN_AUTO_ATTEND', `status:${autoAtResult.status.status || 'on_time'}`)
         .catch(() => {});
     }
 
@@ -562,6 +586,8 @@ v1Router.post('/auth/login', authLimiter, async (req, res, next) => {
           mustChangeCredentials,
         },
         adminLock,
+        atStatus: autoAtResult?.status || null,
+        autoCheckedIn: Boolean(autoAtResult?.autoCheckedIn),
       },
       error: null,
     });
@@ -647,7 +673,7 @@ v1Router.put('/admin/lock', requireAdminAuth, async (req: AuthenticatedRequest, 
   }
 });
 
-// Admin (Asisten Tetap / AT) self-attendance status & 1-click daily check-in
+// Admin (Asisten Tetap / AT) self-attendance status (auto-checks in on new day) & holder rename
 v1Router.get('/admin/self-attendance', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
   try {
     res.setHeader('Cache-Control', 'no-store');
@@ -659,8 +685,55 @@ v1Router.get('/admin/self-attendance', requireAdminAuth, async (req: Authenticat
       });
       return;
     }
-    const status = await attendanceRepository.getAdminSelfAttendanceStatus(req.admin.sub);
-    res.json({ ok: true, data: status, error: null });
+    const auto = await attendanceRepository.ensureAutoAdminSelfAttendance(req.admin.sub);
+    const atLateOverview = await aslabScheduleRepository.getTodayAtLateOverview();
+    res.json({
+      ok: true,
+      data: {
+        ...auto.status,
+        autoCheckedIn: auto.autoCheckedIn,
+        atLateOverview,
+      },
+      error: null,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+v1Router.put('/admin/self-attendance/holder', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.admin) {
+      res.status(401).json({
+        ok: false,
+        data: null,
+        error: { code: 'UNAUTHORIZED', message: 'Sesi admin diperlukan.' },
+      });
+      return;
+    }
+    const body = (req.body || {}) as { holderName?: unknown };
+    const holderName =
+      typeof body.holderName === 'string'
+        ? body.holderName.trim().replace(/\s+/g, ' ').slice(0, 80)
+        : '';
+
+    if (holderName.length < 2) {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Nama pemegang akun Asisten Tetap (AT) minimal 2 karakter wajib diisi.',
+        },
+      });
+      return;
+    }
+
+    const status = await attendanceRepository.updateAtHolderName(req.admin.sub, holderName);
+    await systemRepository.logAudit(req.admin.sub, 'ADMIN_HOLDER_NAMED', holderName);
+    const atLateOverview = await aslabScheduleRepository.getTodayAtLateOverview();
+    res.json({ ok: true, data: { ...status, atLateOverview }, error: null });
   } catch (err) {
     next(err);
   }
@@ -3078,6 +3151,7 @@ v1Router.put('/aslab/settings', requireAdminAuth, async (req: AuthenticatedReque
           lateLimitMinutes?: unknown;
           defaultRowsCount?: unknown;
           maxAssignPerShift?: unknown;
+          atLateGraceMinutes?: unknown;
           completedShifts?: unknown;
         }
       | undefined;
@@ -3088,6 +3162,8 @@ v1Router.put('/aslab/settings', requireAdminAuth, async (req: AuthenticatedReque
         body?.defaultRowsCount !== undefined ? Number(body.defaultRowsCount) : undefined,
       maxAssignPerShift:
         body?.maxAssignPerShift !== undefined ? Number(body.maxAssignPerShift) : undefined,
+      atLateGraceMinutes:
+        body?.atLateGraceMinutes !== undefined ? Number(body.atLateGraceMinutes) : undefined,
       completedShifts:
         body?.completedShifts &&
         typeof body.completedShifts === 'object' &&
@@ -3100,7 +3176,7 @@ v1Router.put('/aslab/settings', requireAdminAuth, async (req: AuthenticatedReque
       await systemRepository.logAudit(
         req.admin.sub,
         'ASLAB_SETTINGS_UPDATED',
-        `late=${saved.lateLimitMinutes}m,rows=${saved.defaultRowsCount},max=${saved.maxAssignPerShift},jamkos=${completedCount}`
+        `late=${saved.lateLimitMinutes}m,rows=${saved.defaultRowsCount},max=${saved.maxAssignPerShift},grace=${saved.atLateGraceMinutes}m,jamkos=${completedCount}`
       );
     }
     res.json({ ok: true, data: { settings: saved }, error: null });
@@ -3496,9 +3572,372 @@ v1Router.post(
   }
 );
 
+// =========================================================================
+// Excel (.xlsx) / CSV OFFLINE Schedule Import & Manual Schedule Management
+// =========================================================================
+v1Router.get('/aslab/schedules', requireAdminAuth, async (_req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const data = await aslabScheduleRepository.getAllSchedules();
+    res.json({ ok: true, data, error: null });
+  } catch (err) {
+    next(err);
+  }
+});
 
+v1Router.post('/aslab/schedules/preview', requireAdminAuth, async (req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = (req.body || {}) as {
+      fileName?: unknown;
+      contentBase64?: unknown;
+      sheetIndex?: unknown;
+    };
+    const fileName = typeof body.fileName === 'string' ? body.fileName.trim() : '';
+    const contentBase64 = typeof body.contentBase64 === 'string' ? body.contentBase64.trim() : '';
+    const sheetIndex =
+      typeof body.sheetIndex === 'number' && Number.isInteger(body.sheetIndex)
+        ? body.sheetIndex
+        : undefined;
 
+    if (!fileName || !contentBase64) {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: { code: 'VALIDATION_ERROR', message: 'Pilih file Excel (.xlsx) atau CSV terlebih dahulu.' },
+      });
+      return;
+    }
 
+    const base64Clean = contentBase64.includes(',') ? contentBase64.split(',')[1] : contentBase64;
+    const buffer = Buffer.from(base64Clean, 'base64');
+    if (buffer.length === 0 || buffer.length > 5 * 1024 * 1024) {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: { code: 'VALIDATION_ERROR', message: 'Ukuran file tidak valid (maksimal 5 MB).' },
+      });
+      return;
+    }
 
+    const preview = await parseScheduleFileBuffer({
+      fileName,
+      buffer,
+      requestedSheetIndex: sheetIndex,
+    });
+    res.json({ ok: true, data: preview, error: null });
+  } catch (err) {
+    res.status(400).json({
+      ok: false,
+      data: null,
+      error: {
+        code: 'PARSE_ERROR',
+        message: err instanceof Error ? err.message : 'Gagal membaca file jadwal. Pastikan format .xlsx/.csv sesuai template.',
+      },
+    });
+  }
+});
 
+v1Router.post('/aslab/schedules/import', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = (req.body || {}) as {
+      slots?: unknown;
+      defaultPassword?: unknown;
+      resetExistingPasswords?: unknown;
+      replaceExisting?: unknown;
+    };
 
+    const rawSlots = Array.isArray(body.slots) ? (body.slots as ParsedScheduleSlot[]) : [];
+    const defaultPassword =
+      typeof body.defaultPassword === 'string' && body.defaultPassword.trim()
+        ? body.defaultPassword.trim()
+        : 'asisten';
+
+    if (rawSlots.length === 0) {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: { code: 'VALIDATION_ERROR', message: 'Tidak ada jadwal OFFLINE yang dapat di-import.' },
+      });
+      return;
+    }
+
+    const result = await aslabScheduleRepository.applyImportedSchedule({
+      slots: rawSlots,
+      defaultPassword,
+      resetExistingPasswords: Boolean(body.resetExistingPasswords),
+      replaceExisting: body.replaceExisting !== false,
+    });
+
+    if (req.admin) {
+      await systemRepository.logAudit(
+        req.admin.sub,
+        'ASLAB_SCHEDULE_IMPORTED',
+        `newUsers=${result.createdUsers.length},existing=${result.existingUsers.length},slots=${result.totalSlotsSaved}`
+      );
+    }
+
+    const scheduleState = await aslabScheduleRepository.getAllSchedules();
+    res.json({ ok: true, data: { ...result, scheduleState }, error: null });
+  } catch (err) {
+    if ((err as Error).message === 'PASSWORD_TOO_SHORT') {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: { code: 'VALIDATION_ERROR', message: 'Password bawaan asisten minimal 4 karakter.' },
+      });
+      return;
+    }
+    next(err);
+  }
+});
+
+v1Router.post('/aslab/schedules/slot', requireAdminAuth, async (req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = (req.body || {}) as {
+      memberId?: unknown;
+      dayKey?: unknown;
+      shiftNumber?: unknown;
+      labName?: unknown;
+      courseInfo?: unknown;
+    };
+    const memberId = Number(body.memberId);
+    const shiftNumber = Number(body.shiftNumber);
+    const dayKey = String(body.dayKey || '') as DayKey;
+    if (
+      !Number.isInteger(memberId) ||
+      memberId <= 0 ||
+      !Number.isInteger(shiftNumber) ||
+      shiftNumber < 1 ||
+      shiftNumber > 5 ||
+      !['mon', 'tue', 'wed', 'thu', 'fri', 'sat'].includes(dayKey)
+    ) {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: { code: 'VALIDATION_ERROR', message: 'Data slot jadwal tidak valid.' },
+      });
+      return;
+    }
+
+    const created = await aslabScheduleRepository.addScheduleSlot({
+      memberId,
+      dayKey,
+      shiftNumber,
+      labName: typeof body.labName === 'string' ? body.labName : undefined,
+      courseInfo: typeof body.courseInfo === 'string' ? body.courseInfo : undefined,
+    });
+    res.status(201).json({ ok: true, data: created, error: null });
+  } catch (err) {
+    if ((err as Error).message === 'MEMBER_NOT_FOUND') {
+      res.status(404).json({
+        ok: false,
+        data: null,
+        error: { code: 'NOT_FOUND', message: 'Asisten tidak ditemukan.' },
+      });
+      return;
+    }
+    next(err);
+  }
+});
+
+v1Router.delete('/aslab/schedules/slot/:id', requireAdminAuth, async (req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: { code: 'VALIDATION_ERROR', message: 'ID slot jadwal tidak valid.' },
+      });
+      return;
+    }
+    const deleted = await aslabScheduleRepository.deleteScheduleSlot(id);
+    res.json({ ok: true, data: { deleted }, error: null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// =========================================================================
+// AT-Late Grace Window Overview & Assistant Compensation Confirmation
+// =========================================================================
+v1Router.get('/admin/at-late/today', requireAdminAuth, async (_req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const overview = await aslabScheduleRepository.getTodayAtLateOverview();
+    res.json({ ok: true, data: overview, error: null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+v1Router.post('/admin/at-late/revoke/:memberId', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const memberId = Number(req.params.memberId);
+    if (!Number.isInteger(memberId) || memberId <= 0) {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: { code: 'VALIDATION_ERROR', message: 'ID asisten tidak valid.' },
+      });
+      return;
+    }
+    const overview = await aslabScheduleRepository.revokeAtLateConfirmation(memberId);
+    if (req.admin) {
+      await systemRepository.logAudit(req.admin.sub, 'AT_LATE_DISPENSATION_REVOKED', `member:${memberId}`);
+    }
+    res.json({ ok: true, data: overview, error: null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+v1Router.get('/user/at-late-status', requireMemberAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.memberUser) {
+      res.status(401).json({
+        ok: false,
+        data: null,
+        error: { code: 'UNAUTHORIZED', message: 'Sesi asisten diperlukan.' },
+      });
+      return;
+    }
+    const status = await aslabScheduleRepository.getAtLateStatusForMember(req.memberUser.sub);
+    res.json({ ok: true, data: status, error: null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+v1Router.post('/user/at-late-confirm', requireMemberAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.memberUser) {
+      res.status(401).json({
+        ok: false,
+        data: null,
+        error: { code: 'UNAUTHORIZED', message: 'Sesi asisten diperlukan.' },
+      });
+      return;
+    }
+    const status = await aslabScheduleRepository.confirmAtLateForMember(req.memberUser.sub);
+    res.json({ ok: true, data: status, error: null });
+  } catch (err) {
+    const code = (err as Error & { code?: string }).code;
+    if (code === 'NOT_ELIGIBLE' || code === 'EXPIRED' || code === 'REVOKED') {
+      res.status(409).json({
+        ok: false,
+        data: null,
+        error: { code, message: (err as Error).message },
+      });
+      return;
+    }
+    next(err);
+  }
+});
+
+// =========================================================================
+// Push Notifications (Web Push VAPID for PWA/iOS & Expo Push for Android)
+// =========================================================================
+v1Router.get('/push/vapid-public-key', async (_req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const publicKey = await pushService.getVapidPublicKey();
+    res.json({ ok: true, data: { publicKey }, error: null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+v1Router.post('/user/push-subscription', requireMemberAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.memberUser) {
+      res.status(401).json({
+        ok: false,
+        data: null,
+        error: { code: 'UNAUTHORIZED', message: 'Sesi asisten diperlukan.' },
+      });
+      return;
+    }
+    const body = (req.body || {}) as {
+      platform?: unknown;
+      token?: unknown;
+      subscription?: unknown;
+      deviceId?: unknown;
+    };
+    const platform = body.platform === 'expo' ? 'expo' : body.platform === 'web' ? 'web' : null;
+    if (!platform) {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: { code: 'VALIDATION_ERROR', message: 'Platform push tidak valid.' },
+      });
+      return;
+    }
+
+    if (platform === 'expo') {
+      const token = typeof body.token === 'string' ? body.token.trim() : '';
+      if (!token) {
+        res.status(400).json({
+          ok: false,
+          data: null,
+          error: { code: 'VALIDATION_ERROR', message: 'Token Expo Push wajib diisi.' },
+        });
+        return;
+      }
+      await pushService.upsertSubscription({
+        memberId: req.memberUser.sub,
+        platform: 'expo',
+        endpointOrToken: token,
+        deviceId: typeof body.deviceId === 'string' ? body.deviceId : '',
+      });
+    } else {
+      const subObj = body.subscription as { endpoint?: unknown } | undefined;
+      const endpoint = typeof subObj?.endpoint === 'string' ? subObj.endpoint.trim() : '';
+      if (!endpoint) {
+        res.status(400).json({
+          ok: false,
+          data: null,
+          error: { code: 'VALIDATION_ERROR', message: 'Endpoint Web Push tidak valid.' },
+        });
+        return;
+      }
+      await pushService.upsertSubscription({
+        memberId: req.memberUser.sub,
+        platform: 'web',
+        endpointOrToken: endpoint,
+        subscriptionJson: JSON.stringify(body.subscription),
+        deviceId: typeof body.deviceId === 'string' ? body.deviceId : '',
+      });
+    }
+
+    res.json({ ok: true, data: { subscribed: true }, error: null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+v1Router.delete('/user/push-subscription', requireMemberAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.memberUser) {
+      res.status(401).json({ ok: false, data: null, error: { code: 'UNAUTHORIZED', message: 'Sesi asisten diperlukan.' } });
+      return;
+    }
+    const body = (req.body || {}) as { endpointOrToken?: unknown };
+    const val = typeof body.endpointOrToken === 'string' ? body.endpointOrToken : '';
+    if (val) {
+      await pushService.removeSubscription(req.memberUser.sub, val);
+    }
+    res.json({ ok: true, data: { removed: true }, error: null });
+  } catch (err) {
+    next(err);
+  }
+});

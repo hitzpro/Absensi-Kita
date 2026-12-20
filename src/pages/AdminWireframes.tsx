@@ -45,6 +45,7 @@ import {
   Users,
 } from 'lucide-react';
 import { Badge } from '../components/ui/Badge';
+import { AtLateOverviewPanel } from '../components/AtLateOverviewPanel';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Input } from '../components/ui/Input';
@@ -661,6 +662,8 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
           </Button>
         </div>
       </div>
+
+      <AtLateOverviewPanel refreshTrigger={refreshTrigger} />
 
       {draftTheme.showDashboardKpi && (
         <StatsCarousel

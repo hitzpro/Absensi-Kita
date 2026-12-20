@@ -29,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import { Badge } from '../components/ui/Badge';
+import { AtLateConfirmModal } from '../components/AtLateConfirmModal';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Input } from '../components/ui/Input';
@@ -1420,6 +1421,9 @@ export function UserPortalWireframe({
             isCapsuleBottom ? 'pb-24' : ''
           }`}
         >
+          {!isAdminPreview && (
+            <AtLateConfirmModal onConfirmed={() => void loadSnapshot(monthFilter, true)} />
+          )}
           {safeActivePage === 'home' && (
             <div className="space-y-4">
               {isHolidayDay ? (
