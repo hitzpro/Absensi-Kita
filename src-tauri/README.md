@@ -1,6 +1,6 @@
 # Desktop App (Tauri v2 · Windows `.exe`)
 
-Folder ini membungkus aplikasi web **https://absensi-kita-three.vercel.app** menjadi aplikasi desktop Windows yang ringan (menggunakan **Rust + Tauri v2 + Edge WebView2**).
+Folder ini membungkus halaman **Admin** dari **https://absensi-kita-three.vercel.app/login-admin** menjadi aplikasi desktop Windows yang ringan (menggunakan **Rust + Tauri v2 + Edge WebView2**).
 
 - Ukuran `.exe` jauh lebih ringan dibanding Electron (umumnya ~3–5 MB).
 - Setiap kali Anda push perubahan ke GitHub dan Vercel selesai deploy, versi desktop **otomatis ikut terupdate** tanpa perlu rebuild `.exe` ulang.

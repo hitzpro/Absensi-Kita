@@ -11,8 +11,8 @@
     "windows": [
       {
         "label": "main",
-        "title": "Open Attendance",
-        "url": "https://absensi-kita-three.vercel.app",
+        "title": "Open Attendance · Admin",
+        "url": "https://absensi-kita-three.vercel.app/login-admin",
         "width": 1280,
         "height": 800,
         "minWidth": 900,
