@@ -3721,13 +3721,25 @@ v1Router.post('/aslab/schedules/import', requireAdminAuth, async (req: Authentic
       await systemRepository.logAudit(
         req.admin.sub,
         'ASLAB_SCHEDULE_IMPORTED',
-        `newUsers=${result.createdUsers.length},existing=${result.existingUsers.length},slots=${result.totalSlotsSaved}`
+        `newUsers=${result.createdUsers.length},existing=${result.existingUsers.length},skippedAdmins=${result.skippedAdmins.length},slots=${result.totalSlotsSaved}`
       );
     }
 
     const scheduleState = await aslabScheduleRepository.getAllSchedules();
     res.json({ ok: true, data: { ...result, scheduleState }, error: null });
   } catch (err) {
+    if ((err as Error).message === 'IMPORT_LOCKED') {
+      res.status(409).json({
+        ok: false,
+        data: null,
+        error: {
+          code: 'IMPORT_LOCKED',
+          message:
+            'Jadwal Excel sudah pernah di-import. Hapus semua jadwal & data asisten terlebih dahulu sebelum melakukan import ulang.',
+        },
+      });
+      return;
+    }
     if ((err as Error).message === 'PASSWORD_TOO_SHORT') {
       res.status(400).json({
         ok: false,
@@ -3921,6 +3933,24 @@ v1Router.put('/aslab/schedules/slot/:id/move', requireAdminAuth, async (req, res
     }
     const scheduleState = await aslabScheduleRepository.getAllSchedules();
     res.json({ ok: true, data: { moved: true, scheduleState }, error: null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+v1Router.delete('/aslab/schedules/all', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const result = await aslabScheduleRepository.deleteAllAssistantsAndSchedules();
+    if (req.admin) {
+      await systemRepository.logAudit(
+        req.admin.sub,
+        'ASLAB_ALL_DELETED',
+        `schedules=${result.deletedSchedules},assistants=${result.deletedAssistants}`
+      );
+    }
+    const scheduleState = await aslabScheduleRepository.getAllSchedules();
+    res.json({ ok: true, data: { ...result, scheduleState }, error: null });
   } catch (err) {
     next(err);
   }

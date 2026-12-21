@@ -142,6 +142,67 @@ function parseShiftArray(raw: string | null | undefined): number[] {
   }
 }
 
+const IMPORT_LOCK_SETTING_KEY = 'schedules_imported_from_excel';
+
+async function loadProtectedAdminIdentifiers(): Promise<{
+  adminUsernamesLower: Set<string>;
+  protectedMemberIds: Set<number>;
+}> {
+  const db = getDb();
+  const adminUsernamesLower = new Set<string>();
+  const protectedMemberIds = new Set<number>();
+
+  try {
+    const adminRows = await db.query<{ id: number; username: string }>(
+      'SELECT id, username FROM admins'
+    );
+    for (const a of adminRows) {
+      const uname = String(a.username || '').trim().toLowerCase();
+      if (uname) adminUsernamesLower.add(uname);
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    const holderName = ((await systemRepository.getSetting('at_holder_name')) || '')
+      .trim()
+      .toLowerCase();
+    if (holderName) adminUsernamesLower.add(holderName);
+  } catch {
+    // ignore
+  }
+
+  const memberRows = await db.query<{
+    id: number;
+    name: string;
+    code: string;
+    username: string | null;
+    class_or_dept: string | null;
+  }>(
+    `SELECT m.id, m.name, m.code, ma.username, ma.class_or_dept
+     FROM members m
+     LEFT JOIN member_accounts ma ON ma.member_id = m.id`
+  );
+  for (const m of memberRows) {
+    const codeUpper = String(m.code || '').trim().toUpperCase();
+    const dept = String(m.class_or_dept || '').trim().toLowerCase();
+    const uname = String(m.username || '').trim().toLowerCase();
+    const mName = String(m.name || '').trim().toLowerCase();
+    if (
+      codeUpper === 'AT' ||
+      codeUpper.startsWith('AT-') ||
+      dept === 'asisten tetap (at)' ||
+      (uname && adminUsernamesLower.has(uname)) ||
+      (mName && adminUsernamesLower.has(mName))
+    ) {
+      protectedMemberIds.add(Number(m.id));
+    }
+  }
+
+  return { adminUsernamesLower, protectedMemberIds };
+}
+
 async function getGraceMinutesSetting(): Promise<number> {
   const raw = await systemRepository.getSetting('aslab_settings');
   if (!raw) return 10;
@@ -162,6 +223,7 @@ export const aslabScheduleRepository = {
     assistants: Array<{ memberId: number; name: string; username: string; slotCount: number; days: DayKey[] }>;
     todayDayKey: string;
     todayScheduledCount: number;
+    importLocked: boolean;
   }> {
     const db = getDb();
     const rows = await db.query<{
@@ -244,11 +306,15 @@ export const aslabScheduleRepository = {
       slots.filter((s) => s.dayKey === todayKey).map((s) => s.memberId)
     );
 
+    const importLocked =
+      (await systemRepository.getSetting(IMPORT_LOCK_SETTING_KEY)) === 'true';
+
     return {
       slots,
       assistants,
       todayDayKey: todayKey,
       todayScheduledCount: todayUniqueMembers.size,
+      importLocked,
     };
   },
 
@@ -260,13 +326,21 @@ export const aslabScheduleRepository = {
   }): Promise<{
     createdUsers: Array<{ id: number; name: string; username: string }>;
     existingUsers: Array<{ id: number; name: string; username: string }>;
+    skippedAdmins: string[];
     totalSlotsSaved: number;
   }> {
     const db = getDb();
+    const isLocked = (await systemRepository.getSetting(IMPORT_LOCK_SETTING_KEY)) === 'true';
+    if (isLocked) {
+      throw new Error('IMPORT_LOCKED');
+    }
+
     const defaultPwd = params.defaultPassword.trim();
     if (defaultPwd.length < 4) {
       throw new Error('PASSWORD_TOO_SHORT');
     }
+
+    const { adminUsernamesLower, protectedMemberIds } = await loadProtectedAdminIdentifiers();
 
     // Load all existing members to avoid duplicates (case-insensitive name matching)
     const existingRows = await db.query<{
@@ -295,10 +369,21 @@ export const aslabScheduleRepository = {
 
     // Deduplicate unique assistants from incoming slots BEFORE creating users
     const uniqueAssistants = new Map<string, string>();
+    const skippedAdmins: string[] = [];
     for (const slot of params.slots) {
       const cleanName = slot.assistantName.trim().replace(/\s+/g, ' ');
       const key = cleanName.toLowerCase();
-      if (cleanName && !uniqueAssistants.has(key)) {
+      const suggestedLower = String(slot.suggestedUsername || '').trim().toLowerCase();
+      if (!cleanName) continue;
+      // Skip any name that matches an existing admin account (do not recreate as regular assistant)
+      if (
+        adminUsernamesLower.has(key) ||
+        (suggestedLower && adminUsernamesLower.has(suggestedLower))
+      ) {
+        if (!skippedAdmins.includes(cleanName)) skippedAdmins.push(cleanName);
+        continue;
+      }
+      if (!uniqueAssistants.has(key)) {
         uniqueAssistants.set(key, cleanName);
       }
     }
@@ -310,6 +395,10 @@ export const aslabScheduleRepository = {
     for (const [key, displayName] of uniqueAssistants.entries()) {
       const existing = byName.get(key);
       if (existing) {
+        if (protectedMemberIds.has(existing.id)) {
+          if (!skippedAdmins.includes(displayName)) skippedAdmins.push(displayName);
+          continue;
+        }
         if (params.resetExistingPasswords) {
           await aslabRepository.updateAssistantPassword(existing.id, defaultPwd);
         }
@@ -364,9 +453,12 @@ export const aslabScheduleRepository = {
       totalSlotsSaved += 1;
     }
 
+    await systemRepository.upsertSetting(IMPORT_LOCK_SETTING_KEY, 'true');
+
     return {
       createdUsers,
       existingUsers,
+      skippedAdmins,
       totalSlotsSaved,
     };
   },
@@ -421,6 +513,8 @@ export const aslabScheduleRepository = {
       }
     }
 
+    const { adminUsernamesLower, protectedMemberIds } = await loadProtectedAdminIdentifiers();
+
     // Deduplicate unique assistant names across all shifts in this day
     const uniqueAssistants = new Map<string, string>();
     for (const shift of params.shifts) {
@@ -429,7 +523,7 @@ export const aslabScheduleRepository = {
       for (const m of shift.members || []) {
         const cleanName = String(m.name || '').trim().replace(/\s+/g, ' ');
         const key = cleanName.toLowerCase();
-        if (cleanName.length >= 2 && !uniqueAssistants.has(key)) {
+        if (cleanName.length >= 2 && !adminUsernamesLower.has(key) && !uniqueAssistants.has(key)) {
           uniqueAssistants.set(key, cleanName);
         }
       }
@@ -442,6 +536,7 @@ export const aslabScheduleRepository = {
     for (const [key, displayName] of uniqueAssistants.entries()) {
       const existing = byName.get(key);
       if (existing) {
+        if (protectedMemberIds.has(existing.id)) continue;
         if (params.resetExistingPasswords) {
           await aslabRepository.updateAssistantPassword(existing.id, defaultPwd);
         }
@@ -573,6 +668,61 @@ export const aslabScheduleRepository = {
     const db = getDb();
     const res = await db.execute('DELETE FROM aslab_schedules WHERE id = ?', [slotId]);
     return res.rowCount > 0;
+  },
+
+  async deleteAllAssistantsAndSchedules(): Promise<{
+    deletedSchedules: number;
+    deletedAssistants: number;
+  }> {
+    const db = getDb();
+    const { protectedMemberIds } = await loadProtectedAdminIdentifiers();
+    const protectedIds = Array.from(protectedMemberIds);
+
+    const scheduleRes = await db.execute('DELETE FROM aslab_schedules');
+    const deletedSchedules = scheduleRes.rowCount;
+
+    // Clear dependent late confirmation events safely
+    try {
+      await db.execute('DELETE FROM aslab_at_late_confirmations');
+    } catch {
+      // ignore if table absent
+    }
+
+    const memberCondition =
+      protectedIds.length > 0
+        ? `WHERE member_id NOT IN (${protectedIds.map(() => '?').join(', ')})`
+        : '';
+    const memberDeleteCondition =
+      protectedIds.length > 0
+        ? `WHERE id NOT IN (${protectedIds.map(() => '?').join(', ')})`
+        : '';
+
+    const dependentTables = [
+      'push_subscriptions',
+      'member_notifications',
+      'member_requests',
+      'member_accounts',
+      'credentials',
+      'attendances',
+    ];
+    for (const table of dependentTables) {
+      try {
+        await db.execute(`DELETE FROM ${table} ${memberCondition}`, protectedIds);
+      } catch {
+        // ignore missing table in legacy deployments
+      }
+    }
+
+    const deletedMembersRes = await db.execute(
+      `DELETE FROM members ${memberDeleteCondition}`,
+      protectedIds
+    );
+    await systemRepository.upsertSetting(IMPORT_LOCK_SETTING_KEY, 'false');
+
+    return {
+      deletedSchedules,
+      deletedAssistants: deletedMembersRes.rowCount,
+    };
   },
 
   /**

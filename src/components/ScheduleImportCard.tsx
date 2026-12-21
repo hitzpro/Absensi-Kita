@@ -75,6 +75,7 @@ export interface ScheduleState {
   assistants: Array<{ memberId: number; name: string; username: string; slotCount: number; days: ScheduleDayKey[] }>;
   todayDayKey: string;
   todayScheduledCount: number;
+  importLocked?: boolean;
 }
 
 interface ParsedScheduleSlot {
@@ -111,7 +112,6 @@ interface PreviewResponse {
 interface ManualMemberDraft {
   uid: string;
   name: string;
-  role: ScheduleRole;
 }
 
 interface ManualShiftDraft {
@@ -132,18 +132,6 @@ function readFileAsBase64(file: File): Promise<string> {
     reader.onerror = () => reject(new Error('Gagal membaca file.'));
     reader.readAsDataURL(file);
   });
-}
-
-function roleBadgeVariant(role: ScheduleRole): 'success' | 'warning' | 'neutral' {
-  if (role === 'PJ') return 'success';
-  if (role === 'PJL') return 'warning';
-  return 'neutral';
-}
-
-function roleLabel(role: ScheduleRole): string {
-  if (role === 'PJ') return 'PJ';
-  if (role === 'PJL') return 'PJL';
-  return 'Penilai';
 }
 
 export function ScheduleImportCard({
@@ -195,10 +183,22 @@ export function ScheduleImportCard({
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [manualDay, setManualDay] = useState<ScheduleDayKey>('mon');
   const [manualShifts, setManualShifts] = useState<ManualShiftDraft[]>([
-    { shiftNumber: 1, members: [{ uid: makeUid(), name: '', role: 'PJ' }] },
+    { shiftNumber: 1, members: [{ uid: makeUid(), name: '' }] },
   ]);
   const [expandedShiftNum, setExpandedShiftNum] = useState<number | null>(1);
   const [savingManual, setSavingManual] = useState(false);
+
+  // Delete all assistants & schedules danger confirmation modal
+  const [deleteAllModalOpen, setDeleteAllModalOpen] = useState(false);
+  const [deletingAll, setDeletingAll] = useState(false);
+
+  const importLocked = Boolean(state?.importLocked);
+
+  useEffect(() => {
+    if (importLocked && activeTab === 'excel') {
+      setActiveTab('manual');
+    }
+  }, [activeTab, importLocked]);
 
   // Close popover menu when clicking outside or pressing Escape
   useEffect(() => {
@@ -237,7 +237,7 @@ export function ScheduleImportCard({
     (dayKey: ScheduleDayKey, currentState: ScheduleState | null): ManualShiftDraft[] => {
       const daySlots = (currentState?.slots || []).filter((s) => s.dayKey === dayKey);
       if (daySlots.length === 0) {
-        return [{ shiftNumber: 1, members: [{ uid: makeUid(), name: '', role: 'PJ' }] }];
+        return [{ shiftNumber: 1, members: [{ uid: makeUid(), name: '' }] }];
       }
       const byShift = new Map<number, StoredScheduleSlot[]>();
       for (const s of daySlots) {
@@ -251,7 +251,6 @@ export function ScheduleImportCard({
         members: (byShift.get(sn) || []).map((slot) => ({
           uid: makeUid(),
           name: slot.memberName,
-          role: slot.defaultRole || 'PENILAI',
         })),
       }));
     },
@@ -288,7 +287,7 @@ export function ScheduleImportCard({
         ...prev,
         {
           shiftNumber: nextNum,
-          members: [{ uid: makeUid(), name: '', role: 'PENILAI' as ScheduleRole }],
+          members: [{ uid: makeUid(), name: '' }],
         },
       ].sort((a, b) => a.shiftNumber - b.shiftNumber);
     });
@@ -310,7 +309,7 @@ export function ScheduleImportCard({
         s.shiftNumber === shiftNumber
           ? {
               ...s,
-              members: [...s.members, { uid: makeUid(), name: '', role: 'PENILAI' }],
+              members: [...s.members, { uid: makeUid(), name: '' }],
             }
           : s
       )
@@ -322,24 +321,20 @@ export function ScheduleImportCard({
       prev.map((s) => {
         if (s.shiftNumber !== shiftNumber) return s;
         if (s.members.length <= 1) {
-          return { ...s, members: [{ uid: makeUid(), name: '', role: 'PENILAI' }] };
+          return { ...s, members: [{ uid: makeUid(), name: '' }] };
         }
         return { ...s, members: s.members.filter((m) => m.uid !== uid) };
       })
     );
   };
 
-  const handleUpdateMemberField = (
-    shiftNumber: number,
-    uid: string,
-    patch: Partial<{ name: string; role: ScheduleRole }>
-  ) => {
+  const handleUpdateMemberName = (shiftNumber: number, uid: string, name: string) => {
     setManualShifts((prev) =>
       prev.map((s) =>
         s.shiftNumber === shiftNumber
           ? {
               ...s,
-              members: s.members.map((m) => (m.uid === uid ? { ...m, ...patch } : m)),
+              members: s.members.map((m) => (m.uid === uid ? { ...m, name } : m)),
             }
           : s
       )
@@ -353,7 +348,7 @@ export function ScheduleImportCard({
         shiftNumber: s.shiftNumber,
         labName: 'LAB J322 (OFFLINE)',
         members: s.members
-          .map((m) => ({ name: m.name.trim(), role: m.role }))
+          .map((m) => ({ name: m.name.trim() }))
           .filter((m) => m.name.length >= 2),
       }))
       .filter((s) => s.members.length > 0);
@@ -513,6 +508,37 @@ export function ScheduleImportCard({
     }
   };
 
+  const handleConfirmDeleteAll = async () => {
+    setDeletingAll(true);
+    try {
+      const res = await apiRequest<{
+        deletedSchedules: number;
+        deletedAssistants: number;
+        scheduleState: ScheduleState;
+      }>('/aslab/schedules/all', { method: 'DELETE' });
+      setState(res.data.scheduleState);
+      onSchedulesLoaded?.(res.data.scheduleState);
+      setDeleteAllModalOpen(false);
+      setPreview(null);
+      setUploadedBase64('');
+      setUploadedFileName('');
+      pushToast({
+        type: 'success',
+        title: 'Semua jadwal & asisten berhasil dihapus',
+        message: `${res.data.deletedAssistants} akun asisten dihapus (akun admin tetap aman). Anda sekarang dapat mengimpor file Excel kembali.`,
+      });
+      onImported?.();
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Gagal menghapus semua jadwal',
+        message: err instanceof ApiError ? err.message : undefined,
+      });
+    } finally {
+      setDeletingAll(false);
+    }
+  };
+
   // Excel import / Drag & Drop
   const handleDownloadTemplate = async () => {
     setDownloadingTemplate(true);
@@ -612,6 +638,7 @@ export function ScheduleImportCard({
       const res = await apiRequest<{
         createdUsers: Array<{ id: number; name: string; username: string }>;
         existingUsers: Array<{ id: number; name: string; username: string }>;
+        skippedAdmins?: string[];
         totalSlotsSaved: number;
         scheduleState: ScheduleState;
       }>('/aslab/schedules/import', {
@@ -627,10 +654,14 @@ export function ScheduleImportCard({
       onSchedulesLoaded?.(res.data.scheduleState);
       setImportModalOpen(false);
       setPreview(null);
+      setActiveTab('manual');
+      const skippedCount = res.data.skippedAdmins?.length || 0;
       pushToast({
         type: 'success',
         title: 'Jadwal OFFLINE berhasil diimpor',
-        message: `${res.data.createdUsers.length} akun baru dibuat, ${res.data.existingUsers.length} akun lama dipakai ulang, ${res.data.totalSlotsSaved} slot tersimpan.`,
+        message: `${res.data.createdUsers.length} akun baru dibuat, ${res.data.totalSlotsSaved} slot tersimpan${
+          skippedCount > 0 ? `, ${skippedCount} nama admin dilewati.` : '.'
+        }`,
       });
       onImported?.();
     } catch (err) {
@@ -666,6 +697,18 @@ export function ScheduleImportCard({
     [state?.slots, activeDay]
   );
 
+  const activeDaySlotsByShift = useMemo(() => {
+    const map = new Map<number, StoredScheduleSlot[]>();
+    for (const sn of [1, 2, 3, 4, 5]) map.set(sn, []);
+    for (const slot of activeDaySlots) {
+      const list = map.get(slot.shiftNumber) || [];
+      list.push(slot);
+      map.set(slot.shiftNumber, list);
+    }
+    return map;
+  }, [activeDaySlots]);
+
+  const hasAnySchedules = (state?.slots.length || 0) > 0 || importLocked;
   const canAddMoreShifts = manualShifts.length < 5;
 
   const renderSlotActionMenu = (slot: StoredScheduleSlot, menuKey: string) => {
@@ -738,6 +781,41 @@ export function ScheduleImportCard({
     );
   };
 
+  const renderShiftGrid = (slotsByShift: Map<number, StoredScheduleSlot[]>, prefix: string) => (
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-left">
+      {[1, 2, 3, 4, 5].map((sn) => {
+        const members = slotsByShift.get(sn) || [];
+        return (
+          <div
+            key={sn}
+            className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] p-3 space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[var(--color-border)]">
+              <span className="text-xs font-bold text-[var(--color-text)]">Shift {sn}</span>
+              <span className="text-[10px] font-mono text-[var(--color-text-subtle)]">
+                {SHIFT_TIMES[sn]}
+              </span>
+            </div>
+            {members.length === 0 ? (
+              <p className="text-[11px] text-[var(--color-text-subtle)] py-1">Belum ada jadwal</p>
+            ) : (
+              <ul className="space-y-1.5">
+                {members.map((slot) => (
+                  <li key={slot.id} className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-[var(--color-text)] truncate min-w-0 flex-1">
+                      {slot.memberName}
+                    </span>
+                    {renderSlotActionMenu(slot, `${prefix}:${slot.id}`)}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+
   return (
     <div className="space-y-4">
       <Card>
@@ -758,7 +836,7 @@ export function ScheduleImportCard({
             </div>
           </div>
 
-          {/* 2 Mode Underline Tabs (calm visual weight — NOT solid navy buttons) */}
+          {/* Mode Underline Tabs (Import Excel tab hidden after an import until Hapus Semua) */}
           <div
             role="tablist"
             aria-label="Mode Pengelolaan Jadwal"
@@ -777,22 +855,24 @@ export function ScheduleImportCard({
             >
               Tambah Manual
             </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'excel'}
-              onClick={() => setActiveTab('excel')}
-              className={`pb-2.5 text-xs transition-colors border-b-2 -mb-px cursor-pointer ${
-                activeTab === 'excel'
-                  ? 'border-[var(--color-accent)] text-[var(--color-text)] font-semibold'
-                  : 'border-transparent text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-              }`}
-            >
-              Import Excel
-            </button>
+            {!importLocked && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'excel'}
+                onClick={() => setActiveTab('excel')}
+                className={`pb-2.5 text-xs transition-colors border-b-2 -mb-px cursor-pointer ${
+                  activeTab === 'excel'
+                    ? 'border-[var(--color-accent)] text-[var(--color-text)] font-semibold'
+                    : 'border-transparent text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                }`}
+              >
+                Import Excel
+              </button>
+            )}
           </div>
 
-          {/* TAB 1: TAMBAH MANUAL */}
+          {/* TAB 1: TAMBAH MANUAL (3-column Shift Cards directly inside Card 1 — NO Card 2) */}
           {activeTab === 'manual' && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -818,54 +898,50 @@ export function ScheduleImportCard({
                   })}
                 </div>
 
-                {/* Single Primary Solid CTA */}
-                <Button size="sm" onClick={() => openManualModalForDay(activeDay)}>
-                  {activeDaySlots.length > 0 ? (
-                    <PencilLine className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  ) : (
-                    <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <div className="flex items-center gap-2">
+                  {hasAnySchedules && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setDeleteAllModalOpen(true)}
+                      className="text-[var(--color-danger)] border-[var(--color-danger-border)] hover:bg-[var(--color-danger-soft)]"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      Hapus
+                    </Button>
                   )}
-                  {activeDaySlots.length > 0
-                    ? `Edit Jadwal ${DAY_LABELS[activeDay]}`
-                    : `Tambah Jadwal ${DAY_LABELS[activeDay]}`}
-                </Button>
+                  <Button size="sm" onClick={() => openManualModalForDay(activeDay)}>
+                    {activeDaySlots.length > 0 ? (
+                      <PencilLine className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    )}
+                    {activeDaySlots.length > 0
+                      ? `Edit Jadwal ${DAY_LABELS[activeDay]}`
+                      : `Tambah Jadwal ${DAY_LABELS[activeDay]}`}
+                  </Button>
+                </div>
               </div>
 
               {activeDaySlots.length === 0 ? (
                 <p className="text-xs text-[var(--color-text-muted)] py-2">
-                  Belum ada jadwal OFFLINE untuk hari {DAY_LABELS[activeDay]}. Klik tombol di atas untuk menyusun Shift 1 s/d Shift 5.
+                  Belum ada jadwal OFFLINE untuk hari {DAY_LABELS[activeDay]}. Klik tombol di atas
+                  untuk menyusun Shift 1 s/d Shift 5.
                 </p>
               ) : (
-                <div className="divide-y divide-[var(--color-border)] border-t border-[var(--color-border)]">
-                  {activeDaySlots.map((slot) => (
-                    <div key={slot.id} className="py-2.5 flex items-center justify-between gap-3">
-                      <div className="min-w-0 flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-mono font-semibold text-[var(--color-text-muted)]">
-                          Shift {slot.shiftNumber}
-                        </span>
-                        <span className="text-sm font-medium text-[var(--color-text)]">
-                          {slot.memberName}
-                        </span>
-                        <Badge
-                          variant={roleBadgeVariant(slot.defaultRole || 'PENILAI')}
-                          label={roleLabel(slot.defaultRole || 'PENILAI')}
-                        />
-                      </div>
-                      {renderSlotActionMenu(slot, `day:${slot.id}`)}
-                    </div>
-                  ))}
-                </div>
+                renderShiftGrid(activeDaySlotsByShift, `day-${activeDay}`)
               )}
             </div>
           )}
 
           {/* TAB 2: IMPORT EXCEL (Drag & Drop Zone + Download Template) */}
-          {activeTab === 'excel' && (
+          {!importLocked && activeTab === 'excel' && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
                   Sistem otomatis membaca <strong>Sheet 2</strong> dan hanya mengambil blok{' '}
-                  <strong>OFFLINE</strong>. Nama ganda otomatis digabung menjadi 1 akun asisten.
+                  <strong>OFFLINE</strong>. Nama ganda digabung jadi 1 akun, dan nama admin
+                  dilewati otomatis.
                 </p>
                 <Button
                   variant="outline"
@@ -914,7 +990,11 @@ export function ScheduleImportCard({
                     : 'Tarik & letakkan file Excel / CSV di sini'}
                 </p>
                 <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-                  atau <span className="underline font-medium text-[var(--color-text)]">klik untuk memilih file</span> (.xlsx / .csv)
+                  atau{' '}
+                  <span className="underline font-medium text-[var(--color-text)]">
+                    klik untuk memilih file
+                  </span>{' '}
+                  (.xlsx / .csv)
                 </p>
               </div>
             </div>
@@ -922,60 +1002,30 @@ export function ScheduleImportCard({
         </div>
       </Card>
 
-      {/* Container displaying who is on duty TODAY (Shift 1 s/d Shift 5) */}
-      {(state?.slots.length || 0) > 0 && (
+      {/* Container 2 (Jadwal Jaga Hari Ini) appears ONLY on Import Excel tab when schedules exist */}
+      {!importLocked && activeTab === 'excel' && (state?.slots.length || 0) > 0 && (
         <Card
           title={`Jadwal Jaga Hari Ini (${DAY_LABELS[todayKey]})`}
           description="Daftar asisten yang dijadwalkan aktif dari Shift 1 s/d Shift 5."
           action={
-            <Button variant="outline" size="sm" onClick={() => openManualModalForDay(todayKey)}>
-              <PencilLine className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              Edit Hari Ini
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setDeleteAllModalOpen(true)}
+                className="text-[var(--color-danger)] border-[var(--color-danger-border)] hover:bg-[var(--color-danger-soft)]"
+              >
+                <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                Hapus
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => openManualModalForDay(todayKey)}>
+                <PencilLine className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                Edit Hari Ini
+              </Button>
+            </div>
           }
         >
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-left">
-            {[1, 2, 3, 4, 5].map((sn) => {
-              const members = todaySlotsByShift.get(sn) || [];
-              return (
-                <div
-                  key={sn}
-                  className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] p-3 space-y-2"
-                >
-                  <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[var(--color-border)]">
-                    <span className="text-xs font-bold text-[var(--color-text)]">Shift {sn}</span>
-                    <span className="text-[10px] font-mono text-[var(--color-text-subtle)]">
-                      {SHIFT_TIMES[sn]}
-                    </span>
-                  </div>
-                  {members.length === 0 ? (
-                    <p className="text-[11px] text-[var(--color-text-subtle)] py-1">
-                      Belum ada jadwal
-                    </p>
-                  ) : (
-                    <ul className="space-y-1.5">
-                      {members.map((slot) => (
-                        <li
-                          key={slot.id}
-                          className="flex items-center justify-between gap-1 text-xs"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <p className="font-medium text-[var(--color-text)] truncate">
-                              {slot.memberName}
-                            </p>
-                            <span className="text-[10px] text-[var(--color-text-muted)]">
-                              {roleLabel(slot.defaultRole || 'PENILAI')}
-                            </span>
-                          </div>
-                          {renderSlotActionMenu(slot, `today:${slot.id}`)}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          {renderShiftGrid(todaySlotsByShift, 'today')}
         </Card>
       )}
 
@@ -1114,27 +1164,11 @@ export function ScheduleImportCard({
                               list="existing-aslab-names"
                               value={member.name}
                               onChange={(e) =>
-                                handleUpdateMemberField(shift.shiftNumber, member.uid, {
-                                  name: e.target.value,
-                                })
+                                handleUpdateMemberName(shift.shiftNumber, member.uid, e.target.value)
                               }
                               placeholder={`Nama asisten ${mIdx + 1}`}
                               className="flex-1 min-w-0 h-8 px-2.5 text-xs rounded-[var(--radius-sm)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)]"
                             />
-                            <select
-                              aria-label={`Role asisten ${mIdx + 1} Shift ${shift.shiftNumber}`}
-                              value={member.role}
-                              onChange={(e) =>
-                                handleUpdateMemberField(shift.shiftNumber, member.uid, {
-                                  role: e.target.value as ScheduleRole,
-                                })
-                              }
-                              className="w-24 h-8 px-2 text-xs font-medium rounded-[var(--radius-sm)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)]"
-                            >
-                              <option value="PJ">PJ</option>
-                              <option value="PJL">PJL</option>
-                              <option value="PENILAI">Penilai</option>
-                            </select>
                             <button
                               type="button"
                               onClick={() => handleRemoveMemberRow(shift.shiftNumber, member.uid)}
@@ -1485,6 +1519,49 @@ export function ScheduleImportCard({
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* Danger Confirmation Modal: Delete All Schedules & Non-Admin Assistants */}
+      <Modal
+        open={deleteAllModalOpen}
+        variant="error"
+        mode="dialog"
+        onClose={() => {
+          if (!deletingAll) setDeleteAllModalOpen(false);
+        }}
+        title="Hapus Semua Jadwal & Data Asisten?"
+        description="Tindakan ini akan menghapus seluruh jadwal jaga beserta semua akun asisten biasa (akun admin tetap aman dan tidak terhapus)."
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={deletingAll}
+              onClick={() => setDeleteAllModalOpen(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              loading={deletingAll}
+              onClick={() => void handleConfirmDeleteAll()}
+            >
+              <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              Ya, Hapus Semua
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-2 text-left text-xs text-[var(--color-text-muted)] leading-relaxed">
+          <p className="text-sm font-medium text-[var(--color-text)]">
+            Apakah Anda yakin ingin mengosongkan seluruh jadwal dan akun asisten?
+          </p>
+          <p>
+            Setelah dihapus, halaman akan kembali kosong dan tab <strong>Import Excel</strong> akan
+            muncul kembali agar Anda dapat mengimpor jadwal baru.
+          </p>
+        </div>
       </Modal>
     </div>
   );

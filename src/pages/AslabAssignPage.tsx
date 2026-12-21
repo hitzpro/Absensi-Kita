@@ -447,11 +447,8 @@ export function AslabAssignPage({
       const checkInTime = hasCheckedIn ? att!.checkInTime : assigned?.checkInTime || '';
       const checkInShiftNumber = checkInTime ? resolveShiftNumberFromCheckIn(checkInTime) : null;
 
-      const defaultRoleFromSchedule: DraftRole = primarySlot?.defaultRole || '';
       const role: DraftRole =
-        override?.role !== undefined
-          ? override.role
-          : assigned?.role || defaultRoleFromSchedule;
+        override?.role !== undefined ? override.role : assigned?.role || '';
 
       const isBackup =
         override?.isBackup !== undefined ? override.isBackup : Boolean(assigned?.isBackup);
