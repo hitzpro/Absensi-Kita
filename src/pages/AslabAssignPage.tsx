@@ -3,16 +3,15 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
-  ChevronDown,
   ClipboardCheck,
   Coffee,
   Copy,
   Download,
-  MoreVertical,
   RefreshCw,
   RotateCcw,
   Search,
   SlidersHorizontal,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import { Badge } from '../components/ui/Badge';
@@ -23,7 +22,6 @@ import {
 } from '../components/ScheduleImportCard';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
-import { Input } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
 import { StoryIllustration } from '../components/ui/StoryIllustration';
 import { Table, type TableColumn } from '../components/ui/Table';
@@ -168,13 +166,10 @@ export function AslabAssignPage({
   const [savingShift, setSavingShift] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  // Row 3-dots Settings / Backup Modal state
+  // Backup picker modal state (directly picks backup assistant for Belum Hadir rows)
   const [settingsRow, setSettingsRow] = useState<AttendeeTableRow | null>(null);
-  const [modalIsBackup, setModalIsBackup] = useState(false);
   const [selectedBackupByName, setSelectedBackupByName] = useState('');
   const [backupSearchQuery, setBackupSearchQuery] = useState('');
-  const [backupDropdownOpen, setBackupDropdownOpen] = useState(false);
-  const [modalRowLabel, setModalRowLabel] = useState('');
 
   useEffect(() => {
     if (externalDate) {
@@ -635,39 +630,64 @@ export function AslabAssignPage({
     [pushToast, usedPjlElsewhereSet]
   );
 
+  // Assistants scheduled in the currently active shift today (excluded from backup picker)
+  const activeShiftScheduledMemberIds = useMemo(() => {
+    const set = new Set<number>();
+    if (!currentShiftDef) return set;
+    for (const slot of todayScheduledSlots) {
+      if (slot.shiftNumber === currentShiftDef.shiftNumber) {
+        set.add(slot.memberId);
+      }
+    }
+    return set;
+  }, [currentShiftDef, todayScheduledSlots]);
+
+  // Other shift labels today per member (so admin knows who is on another shift vs off today)
+  const otherShiftNumsByMember = useMemo(() => {
+    const map = new Map<number, number[]>();
+    if (!currentShiftDef) return map;
+    for (const slot of todayScheduledSlots) {
+      if (slot.shiftNumber !== currentShiftDef.shiftNumber) {
+        const list = map.get(slot.memberId) || [];
+        if (!list.includes(slot.shiftNumber)) list.push(slot.shiftNumber);
+        map.set(slot.memberId, list.sort((a, b) => a - b));
+      }
+    }
+    return map;
+  }, [currentShiftDef, todayScheduledSlots]);
+
+  // Eligible backup candidates: all non-admin assistants EXCEPT:
+  // - the absent assistant being backed up
+  // - anyone scheduled on the SAME active shift today
+  // (assistants off today OR scheduled on a different shift today ARE shown!)
   const backupAssistantCandidates = useMemo(() => {
     const q = backupSearchQuery.trim().toLowerCase();
     return (dayState?.allMembers || [])
+      .filter((m) => !m.isAdmin)
       .filter((m) => m.id !== settingsRow?.memberId)
+      .filter((m) => !activeShiftScheduledMemberIds.has(m.id))
       .filter((m) => {
         if (!q) return true;
-        return (
-          m.name.toLowerCase().includes(q) ||
-          m.code.toLowerCase().includes(q)
-        );
+        return m.name.toLowerCase().includes(q) || m.code.toLowerCase().includes(q);
       })
       .sort((a, b) => a.name.localeCompare(b.name, 'id'));
-  }, [backupSearchQuery, dayState?.allMembers, settingsRow?.memberId]);
+  }, [activeShiftScheduledMemberIds, backupSearchQuery, dayState?.allMembers, settingsRow?.memberId]);
 
-  const openRowSettingsModal = useCallback((row: AttendeeTableRow) => {
+  const openBackupPickerModal = useCallback((row: AttendeeTableRow) => {
+    if (row.hasCheckedIn || row.isLate) return;
     setSettingsRow(row);
-    const canBackup = !row.hasCheckedIn && !row.isLate;
-    setModalIsBackup(canBackup ? row.isBackup : false);
     const existingName = (row.note || '')
       .replace(/^(dibackup|backup)\s+/i, '')
       .trim();
     setSelectedBackupByName(existingName);
     setBackupSearchQuery('');
-    setBackupDropdownOpen(false);
-    setModalRowLabel(row.rowLabel);
   }, []);
 
-  const handleSaveRowSettings = (e: FormEvent) => {
+  const handleSaveBackupPicker = (e: FormEvent) => {
     e.preventDefault();
     if (!settingsRow) return;
-    const canBackup = !settingsRow.hasCheckedIn && !settingsRow.isLate;
-    const effectiveIsBackup = canBackup && modalIsBackup;
-    if (effectiveIsBackup && !selectedBackupByName.trim()) {
+    if (settingsRow.hasCheckedIn || settingsRow.isLate) return;
+    if (!selectedBackupByName.trim()) {
       pushToast({
         type: 'warning',
         title: 'Pilih asisten pengganti',
@@ -679,13 +699,33 @@ export function AslabAssignPage({
       ...prev,
       [settingsRow.memberId]: {
         ...prev[settingsRow.memberId],
-        isBackup: effectiveIsBackup,
-        note: effectiveIsBackup ? `Dibackup ${selectedBackupByName.trim()}` : '',
-        rowLabel: modalRowLabel.trim().toUpperCase(),
+        isBackup: true,
+        note: `Dibackup ${selectedBackupByName.trim()}`,
       },
     }));
     setSettingsRow(null);
-    pushToast({ type: 'success', title: `Pengaturan ${settingsRow.name} diperbarui` });
+    pushToast({
+      type: 'success',
+      title: `Backup untuk ${settingsRow.name} disimpan`,
+      message: `Digantikan oleh ${selectedBackupByName.trim()}.`,
+    });
+  };
+
+  const handleClearBackup = () => {
+    if (!settingsRow) return;
+    setInlineOverrides((prev) => ({
+      ...prev,
+      [settingsRow.memberId]: {
+        ...prev[settingsRow.memberId],
+        isBackup: false,
+        note: '',
+      },
+    }));
+    setSettingsRow(null);
+    pushToast({
+      type: 'info',
+      title: `Backup untuk ${settingsRow.name} dibatalkan`,
+    });
   };
 
   const openConfirmAssignModal = () => {
@@ -833,70 +873,94 @@ export function AslabAssignPage({
   };
 
   // 4-Column Active Inline Assign Table:
-  // 1) Asisten, 2) Jam Masuk & Shift ("07:53 · 1"), 3) Status, 4) Role dropdown + 3-dots backup button
+  // 1) Asisten, 2) Jam Masuk & Shift ("07:53 · 1"), 3) Status, 4) Role dropdown + Backup icon button
   const attendeeColumns = useMemo<Array<TableColumn<AttendeeTableRow>>>(
     () => [
       {
         key: 'name',
         header: 'Asisten',
-        render: (row) => (
-          <div className={`flex flex-wrap items-center gap-1.5 ${row.isLate ? 'opacity-50' : ''}`}>
-            <span className="font-medium text-[var(--color-text)]">{row.name}</span>
-            {row.isBackup && (
-              <Badge variant="warning" label={row.note || 'Backup'} />
-            )}
-            {row.assigned && row.assigned.role === 'PENILAI' && row.assigned.rowLabel && (
-              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--color-success-soft)] text-[var(--color-success)]">
-                Baris {row.assigned.rowLabel}
+        render: (row) => {
+          const isRowDimmed = row.isLate || !row.hasCheckedIn;
+          return (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span
+                className={`font-medium text-[var(--color-text)] ${isRowDimmed ? 'opacity-50' : ''}`}
+              >
+                {row.name}
               </span>
-            )}
-            {!row.isLate && row.alreadyPjlToday && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--color-surface-muted)] text-[var(--color-text-muted)]">
-                Sudah PJL
-              </span>
-            )}
-          </div>
-        ),
+              {row.isBackup && (
+                <Badge variant="warning" label={row.note || 'Backup'} />
+              )}
+              {row.assigned && row.assigned.role === 'PENILAI' && row.assigned.rowLabel && (
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--color-success-soft)] text-[var(--color-success)]">
+                  Baris {row.assigned.rowLabel}
+                </span>
+              )}
+              {!isRowDimmed && row.alreadyPjlToday && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--color-surface-muted)] text-[var(--color-text-muted)]">
+                  Sudah PJL
+                </span>
+              )}
+            </div>
+          );
+        },
       },
       {
         key: 'checkInTime',
         header: 'Jam Masuk & Shift',
         align: 'left',
-        render: (row) => (
-          <span
-            className={`text-xs font-mono tabular-nums text-[var(--color-text-muted)] ${
-              row.isLate ? 'opacity-50' : ''
-            }`}
-          >
-            {row.hasCheckedIn && row.checkInTime
-              ? `${row.checkInTime} · ${row.checkInShiftNumber ?? selectedShiftNum ?? '-'}`
-              : '—'}
-          </span>
-        ),
+        render: (row) => {
+          const isRowDimmed = row.isLate || !row.hasCheckedIn;
+          return (
+            <span
+              className={`text-xs font-mono tabular-nums text-[var(--color-text-muted)] ${
+                isRowDimmed ? 'opacity-50' : ''
+              }`}
+            >
+              {row.hasCheckedIn && row.checkInTime
+                ? `${row.checkInTime} · ${row.checkInShiftNumber ?? selectedShiftNum ?? '-'}`
+                : '—'}
+            </span>
+          );
+        },
       },
       {
         key: 'status',
         header: 'Status',
         align: 'left',
-        render: (row) => (
-          <div className={row.isLate ? 'opacity-65' : ''}>
-            {row.isLate ? (
-              <Badge variant="danger" label={`Terlambat +${row.lateByMinutes}m`} />
-            ) : row.hasCheckedIn ? (
-              <Badge variant="success" label="Hadir" />
-            ) : (
-              <Badge variant="neutral" label="Belum Hadir" />
-            )}
-          </div>
-        ),
+        render: (row) => {
+          const isRowDimmed = row.isLate || !row.hasCheckedIn;
+          return (
+            <div className={isRowDimmed ? 'opacity-60' : ''}>
+              {row.isLate ? (
+                <Badge variant="danger" label={`Terlambat +${row.lateByMinutes}m`} />
+              ) : row.hasCheckedIn ? (
+                <Badge variant="success" label="Hadir" />
+              ) : (
+                <Badge variant="neutral" label="Belum Hadir" />
+              )}
+            </div>
+          );
+        },
       },
       {
         key: 'role',
         header: 'Role',
         align: 'right',
         render: (row) => {
-          const disableDropdown = isShiftLocked || row.isLate;
+          const isAbsent = !row.hasCheckedIn;
+          // Both Terlambat and Belum Hadir rows have their role dropdown disabled
+          const disableDropdown = isShiftLocked || row.isLate || isAbsent;
+          // Backup icon button is ENABLED only for Belum Hadir rows (disabled for Terlambat & Hadir)
+          const canClickBackup = !isShiftLocked && isAbsent && !row.isLate;
           const pjlBlocked = usedPjlElsewhereSet.has(row.memberId) && row.role !== 'PJL';
+          const backupTitle = row.isLate
+            ? 'Asisten terlambat tidak dapat di-backup'
+            : row.hasCheckedIn
+              ? 'Asisten sudah hadir'
+              : row.isBackup
+                ? `Ubah backup untuk ${row.name}`
+                : `Pilih backup untuk ${row.name}`;
           return (
             <div className="inline-flex items-center justify-end gap-1.5">
               <select
@@ -920,28 +984,21 @@ export function AslabAssignPage({
                 <option value="PENILAI">Penilai</option>
               </select>
 
-              {/* 3-dots backup/settings button: disabled when shift locked or row is late */}
               <button
                 type="button"
-                disabled={isShiftLocked || row.isLate}
-                onClick={() => openRowSettingsModal(row)}
-                title={
-                  row.isLate
-                    ? 'Asisten terlambat tidak dapat di-backup'
-                    : `Pengaturan backup ${row.name}`
-                }
-                aria-label={
-                  row.isLate
-                    ? 'Asisten terlambat tidak dapat di-backup'
-                    : `Pengaturan backup ${row.name}`
-                }
-                className={`inline-flex items-center justify-center w-8 h-8 rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] transition-colors ${
-                  isShiftLocked || row.isLate
-                    ? 'opacity-40 cursor-not-allowed'
-                    : 'hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] cursor-pointer'
+                disabled={!canClickBackup}
+                onClick={() => openBackupPickerModal(row)}
+                title={backupTitle}
+                aria-label={backupTitle}
+                className={`inline-flex items-center justify-center w-8 h-8 rounded-[var(--radius-sm)] border transition-colors ${
+                  !canClickBackup
+                    ? 'border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] opacity-35 cursor-not-allowed'
+                    : row.isBackup
+                      ? 'border-[var(--color-accent)]/50 bg-[var(--color-accent)]/10 text-[var(--color-accent)] hover:bg-[var(--color-accent)]/15 cursor-pointer'
+                      : 'border-[var(--color-border-strong)]/60 bg-[var(--color-surface)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] cursor-pointer'
                 }`}
               >
-                <MoreVertical className="w-4 h-4" aria-hidden="true" />
+                <UserPlus className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
           );
@@ -951,7 +1008,7 @@ export function AslabAssignPage({
     [
       handleInlineRoleChange,
       isShiftLocked,
-      openRowSettingsModal,
+      openBackupPickerModal,
       selectedShiftNum,
       usedPjlElsewhereSet,
     ]
@@ -1478,198 +1535,114 @@ export function AslabAssignPage({
         </div>
       </Modal>
 
-      {/* 3-DOTS BACKUP & ROW SETTINGS MODAL (Backup allowed ONLY for Belum Hadir rows) */}
+      {/* DIRECT BACKUP PICKER MODAL (Triggered by Backup icon on Belum Hadir rows) */}
       <Modal
         open={Boolean(settingsRow)}
         variant="info"
         mode="dialog"
-        onClose={() => {
-          setSettingsRow(null);
-          setBackupDropdownOpen(false);
-        }}
-        title={`Pengaturan · ${settingsRow?.name || ''}`}
-        description={
-          settingsRow?.isLate
-            ? `Asisten ini tercatat terlambat (+${settingsRow.lateByMinutes}m) sehingga tidak dapat di-backup.`
-            : settingsRow?.hasCheckedIn
-              ? 'Asisten ini sudah hadir. Anda dapat mengatur label baris khusus jika bertugas sebagai Penilai.'
-              : 'Atur asisten pengganti (backup) untuk menggantikan asisten yang tidak hadir ini.'
-        }
+        onClose={() => setSettingsRow(null)}
+        title={`Pilih Backup · ${settingsRow?.name || ''}`}
+        description={`Sertakan asisten pengganti untuk ${settingsRow?.name || 'asisten'} karena tidak hadir pada ${currentShiftDef?.label || 'shift ini'}. Daftar mengecualikan asisten yang terjadwal di ${currentShiftDef?.label || 'shift ini'}.`}
         footer={
-          <>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setSettingsRow(null);
-                setBackupDropdownOpen(false);
-              }}
-            >
-              Batal
-            </Button>
-            <Button size="sm" type="submit" form="row-settings-form">
-              Simpan
-            </Button>
-          </>
+          <div className="flex items-center justify-between gap-2 w-full">
+            <div>
+              {settingsRow?.isBackup && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleClearBackup}
+                  className="text-[var(--color-danger)] border-[var(--color-danger-border)] hover:bg-[var(--color-danger-soft)]"
+                >
+                  Batalkan Backup
+                </Button>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => setSettingsRow(null)}>
+                Batal
+              </Button>
+              <Button
+                size="sm"
+                type="submit"
+                form="backup-picker-form"
+                disabled={!selectedBackupByName.trim()}
+              >
+                Simpan Backup
+              </Button>
+            </div>
+          </div>
         }
       >
-        {(() => {
-          const canBackup = Boolean(settingsRow && !settingsRow.hasCheckedIn && !settingsRow.isLate);
-          return (
-            <form
-              id="row-settings-form"
-              onSubmit={handleSaveRowSettings}
-              className="space-y-4 text-left"
-            >
-              <div
-                className={`flex items-center justify-between gap-3 p-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] ${
-                  canBackup ? '' : 'opacity-60'
-                }`}
-              >
-                <div>
-                  <p className="text-xs font-semibold text-[var(--color-text)]">
-                    Mode Backup / Pengganti
-                  </p>
-                  <p className="text-[11px] text-[var(--color-text-muted)]">
-                    Sertakan asisten ini sebagai pengganti ( backup ) untuk{' '}
-                    {settingsRow?.name || 'asisten'} karena tidak hadir.
-                  </p>
-                  {!canBackup && (
-                    <p className="text-[11px] text-[var(--color-danger)] mt-1">
-                      Hanya asisten berstatus Belum Hadir yang dapat di-backup.
-                    </p>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  disabled={!canBackup}
-                  aria-checked={canBackup && modalIsBackup}
-                  aria-label="Aktifkan mode backup"
-                  onClick={() => {
-                    if (!canBackup) return;
-                    setModalIsBackup((v) => {
-                      const next = !v;
-                      if (!next) setBackupDropdownOpen(false);
-                      return next;
-                    });
-                  }}
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
-                    !canBackup ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
-                  } ${
-                    canBackup && modalIsBackup
-                      ? 'bg-[var(--color-accent)] border-[var(--color-accent)]'
-                      : 'bg-slate-200 dark:bg-slate-700 border-slate-300 dark:border-slate-600'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-3.5 w-3.5 transform rounded-full shadow-xs transition-transform ${
-                      canBackup && modalIsBackup
-                        ? 'translate-x-[17px] bg-[var(--color-accent-text)]'
-                        : 'translate-x-[2px] bg-white dark:bg-slate-300'
-                    }`}
-                  />
-                </button>
+        <form
+          id="backup-picker-form"
+          onSubmit={handleSaveBackupPicker}
+          className="space-y-3 text-left"
+        >
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-[var(--color-text)]">
+              Keterangan / Nama yang Nge-backup
+            </label>
+            <div className="rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] overflow-hidden">
+              <div className="relative p-2 border-b border-[var(--color-border)] bg-[var(--color-bg)]">
+                <Search
+                  className="w-3.5 h-3.5 text-[var(--color-text-subtle)] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={backupSearchQuery}
+                  onChange={(e) => setBackupSearchQuery(e.target.value)}
+                  placeholder="Cari nama atau kode asisten..."
+                  autoFocus
+                  className="w-full h-8 pl-8 pr-2.5 text-xs rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)] placeholder:text-[var(--color-text-subtle)] focus:outline-none focus:border-[var(--color-accent)]"
+                />
               </div>
 
-              {canBackup && modalIsBackup && (
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-[var(--color-text)]">
-                    Keterangan / Nama yang Nge-backup
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setBackupDropdownOpen((o) => !o)}
-                    aria-expanded={backupDropdownOpen}
-                    className="w-full h-10 px-3 flex items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-sm text-left hover:border-[var(--color-accent)]/60 transition-colors cursor-pointer"
-                  >
-                    <span
-                      className={
-                        selectedBackupByName
-                          ? 'text-[var(--color-text)] font-medium truncate'
-                          : 'text-[var(--color-text-subtle)] truncate'
-                      }
-                    >
-                      {selectedBackupByName || 'Pilih asisten yang nge-backup...'}
-                    </span>
-                    <ChevronDown
-                      className={`w-4 h-4 text-[var(--color-text-muted)] shrink-0 transition-transform ${
-                        backupDropdownOpen ? 'rotate-180' : ''
-                      }`}
-                      aria-hidden="true"
-                    />
-                  </button>
-
-                  {backupDropdownOpen && (
-                    <div className="rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] overflow-hidden shadow-sm">
-                      <div className="relative p-2 border-b border-[var(--color-border)] bg-[var(--color-bg)]">
-                        <Search
-                          className="w-3.5 h-3.5 text-[var(--color-text-subtle)] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
-                          aria-hidden="true"
-                        />
-                        <input
-                          type="text"
-                          value={backupSearchQuery}
-                          onChange={(e) => setBackupSearchQuery(e.target.value)}
-                          placeholder="Cari nama atau kode asisten..."
-                          autoFocus
-                          className="w-full h-8 pl-8 pr-2.5 text-xs rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)] placeholder:text-[var(--color-text-subtle)] focus:outline-none focus:border-[var(--color-accent)]"
-                        />
-                      </div>
-
-                      <div className="max-h-44 overflow-y-auto divide-y divide-[var(--color-border)]/60">
-                        {backupAssistantCandidates.length === 0 ? (
-                          <p className="px-3 py-4 text-xs text-center text-[var(--color-text-muted)]">
-                            Tidak ada asisten yang cocok.
-                          </p>
-                        ) : (
-                          backupAssistantCandidates.map((m) => {
-                            const selected =
-                              selectedBackupByName.toLowerCase() === m.name.toLowerCase();
-                            return (
-                              <button
-                                key={m.id}
-                                type="button"
-                                onClick={() => {
-                                  setSelectedBackupByName(m.name);
-                                  setBackupDropdownOpen(false);
-                                }}
-                                className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs transition-colors cursor-pointer ${
-                                  selected
-                                    ? 'bg-[var(--color-accent)]/10 text-[var(--color-accent)] font-semibold'
-                                    : 'text-[var(--color-text)] hover:bg-[var(--color-surface-muted)]'
-                                }`}
-                              >
-                                <span className="truncate">{m.name}</span>
-                                <span className="inline-flex items-center gap-1.5 shrink-0">
-                                  <span className="text-[10px] font-mono text-[var(--color-text-subtle)]">
-                                    {m.code}
-                                  </span>
-                                  {selected && (
-                                    <Check className="w-3.5 h-3.5 text-[var(--color-accent)]" aria-hidden="true" />
-                                  )}
-                                </span>
-                              </button>
-                            );
-                          })
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {settingsRow?.role === 'PENILAI' && (
-                <Input
-                  label="Label Baris Khusus (Opsional)"
-                  value={modalRowLabel}
-                  onChange={(e) => setModalRowLabel(e.target.value.toUpperCase())}
-                  placeholder="Kosongkan untuk otomatis (mis. A, B, E1)"
-                />
-              )}
-            </form>
-          );
-        })()}
+              <div className="max-h-56 overflow-y-auto divide-y divide-[var(--color-border)]/60">
+                {backupAssistantCandidates.length === 0 ? (
+                  <p className="px-3 py-6 text-xs text-center text-[var(--color-text-muted)]">
+                    Tidak ada asisten lain yang tersedia di luar {currentShiftDef?.label || 'shift ini'}.
+                  </p>
+                ) : (
+                  backupAssistantCandidates.map((m) => {
+                    const selected =
+                      selectedBackupByName.toLowerCase() === m.name.toLowerCase();
+                    const otherShifts = otherShiftNumsByMember.get(m.id);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setSelectedBackupByName(m.name)}
+                        className={`w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left text-xs transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-[var(--color-accent)]/10 text-[var(--color-accent)] font-semibold'
+                            : 'text-[var(--color-text)] hover:bg-[var(--color-surface-muted)]'
+                        }`}
+                      >
+                        <div className="min-w-0 flex items-center gap-2">
+                          <span className="truncate">{m.name}</span>
+                          {otherShifts && otherShifts.length > 0 && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--color-surface-muted)] text-[var(--color-text-muted)] font-normal shrink-0">
+                              Shift {otherShifts.join(', ')}
+                            </span>
+                          )}
+                        </div>
+                        <span className="inline-flex items-center gap-1.5 shrink-0">
+                          <span className="text-[10px] font-mono text-[var(--color-text-subtle)]">
+                            {m.code}
+                          </span>
+                          {selected && (
+                            <Check className="w-3.5 h-3.5 text-[var(--color-accent)]" aria-hidden="true" />
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        </form>
       </Modal>
 
       {/* CONFIRM SHIFT TAMAT (PERMANENT JAM KOS) MODAL */}
