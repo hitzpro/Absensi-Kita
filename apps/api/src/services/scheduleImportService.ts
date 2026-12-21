@@ -28,6 +28,8 @@ export const SHIFT_DEFAULT_TIMES: Record<number, { timeRange: string; startMin: 
   5: { timeRange: '15.30-17.30', startMin: 15 * 60 + 30, endMin: 17 * 60 + 30 },
 };
 
+export type ScheduleRole = 'PJ' | 'PJL' | 'PENILAI';
+
 export interface ParsedScheduleSlot {
   assistantName: string;
   normalizedKey: string;
@@ -37,6 +39,7 @@ export interface ParsedScheduleSlot {
   timeRange: string;
   labName: string;
   courseInfo: string;
+  defaultRole?: ScheduleRole;
 }
 
 export interface ParsedAssistantSummary {
@@ -275,33 +278,39 @@ function parseGridToSchedule(rows: string[][]): {
       if (cellValues.length === 0) continue;
 
       const courses: string[] = [];
-      const rawNames: string[] = [];
+      const rawEntries: Array<{ name: string; role: ScheduleRole }> = [];
 
       for (const val of cellValues) {
         if (looksLikeCourseCell(val)) {
           courses.push(val);
         } else {
+          let detectedRole: ScheduleRole = 'PENILAI';
+          if (/^PJL\s*[:=-]\s*/i.test(val)) detectedRole = 'PJL';
+          else if (/^PJ\s*[:=-]\s*/i.test(val)) detectedRole = 'PJ';
           const extracted = extractNamesFromCell(val);
-          rawNames.push(...extracted);
+          for (const name of extracted) {
+            rawEntries.push({ name, role: detectedRole });
+          }
         }
       }
 
       const courseInfo = courses.join(' / ');
       const uniqueSlotNames = new Set<string>();
-      for (const name of rawNames) {
-        const key = name.toLowerCase();
+      for (const entry of rawEntries) {
+        const key = entry.name.toLowerCase();
         if (uniqueSlotNames.has(key)) continue;
         uniqueSlotNames.add(key);
 
         slots.push({
-          assistantName: name,
+          assistantName: entry.name,
           normalizedKey: key,
-          suggestedUsername: buildSuggestedUsername(name),
+          suggestedUsername: buildSuggestedUsername(entry.name),
           dayKey,
           shiftNumber,
           timeRange: timeRange || SHIFT_DEFAULT_TIMES[shiftNumber]?.timeRange || '',
           labName: currentLabName,
           courseInfo,
+          defaultRole: entry.role,
         });
       }
     }
@@ -331,7 +340,9 @@ function parseGridToSchedule(rows: string[][]): {
     }
 
     // Check lab title header (e.g., "LAB J322 (OFFLINE)", "LAB J1 (ONLINE)", "LAB ONLINE")
-    if (nonEmptyCells.length <= 2 && isLabHeaderLine(firstText)) {
+    // Merged Excel banner rows repeat the same value across all merged columns.
+    const uniqueNonEmptyTexts = new Set(nonEmptyCells.map((c) => c.text));
+    if ((nonEmptyCells.length <= 2 || uniqueNonEmptyTexts.size === 1) && isLabHeaderLine(firstText)) {
       flushShift();
       inTable = false;
       currentLabName = firstText;
@@ -378,13 +389,18 @@ function parseGridToSchedule(rows: string[][]): {
     const timeRaw = normalizeWhitespace(row[timeCol] || '');
 
     if (/^[1-5]$/.test(shiftRaw)) {
-      flushShift();
       const shiftNum = Number(shiftRaw);
-      activeShift = {
-        shiftNumber: shiftNum,
-        timeRange: timeRaw || SHIFT_DEFAULT_TIMES[shiftNum]?.timeRange || '',
-        blockRows: [row],
-      };
+      if (activeShift && activeShift.shiftNumber === shiftNum) {
+        // Vertically merged Shift cell in Excel repeats the shift number across sub-rows
+        activeShift.blockRows.push(row);
+      } else {
+        flushShift();
+        activeShift = {
+          shiftNumber: shiftNum,
+          timeRange: timeRaw || SHIFT_DEFAULT_TIMES[shiftNum]?.timeRange || '',
+          blockRows: [row],
+        };
+      }
     } else if (activeShift) {
       activeShift.blockRows.push(row);
     }
@@ -500,4 +516,168 @@ export async function parseScheduleFileBuffer(params: {
     selectedSheetName: sheetNames[selectedIndex],
     ...parsed,
   };
+}
+
+/**
+ * Generates a 3-sheet Excel (.xlsx) template matching the Lab schedule layout.
+ * Sheet 2 ("Jadwal & Penilai") is automatically selected on import and parsed for OFFLINE blocks.
+ */
+export async function buildScheduleTemplateBuffer(): Promise<Buffer> {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'OpenAttendance';
+  workbook.created = new Date();
+
+  const days = ['SENIN', 'SELASA', 'RABU', 'KAMIS', 'JUMAT', 'SABTU'];
+  const headerFill: ExcelJS.Fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FF0F172A' },
+  };
+  const labFill: ExcelJS.Fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FFE2E8F0' },
+  };
+  const thinBorder: Partial<ExcelJS.Borders> = {
+    top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+  };
+
+  const buildScheduleSheet = (sheetName: string, includePenilaiSample: boolean) => {
+    const ws = workbook.addWorksheet(sheetName);
+    ws.columns = [
+      { width: 4 },
+      { width: 8 },
+      { width: 15 },
+      ...days.map(() => ({ width: 22 })),
+    ];
+
+    ws.getCell('B1').value = includePenilaiSample
+      ? 'JADWAL PRAKTIKUM & ASISTEN PENILAI (SHEET 2 - DIGUNAKAN SISTEM)'
+      : 'JADWAL PRAKTIKUM & PJ (SHEET 1 - REFERENSI)';
+    ws.getCell('B1').font = { bold: true, size: 12 };
+
+    ws.getCell('B2').value =
+      'Petunjuk: Hanya blok dengan keterangan (OFFLINE) yang diimpor. Gunakan awalan "PJ:", "PJL:", atau nama langsung untuk Penilai.';
+    ws.getCell('B2').font = { italic: true, size: 10, color: { argb: 'FF475569' } };
+
+    // OFFLINE block
+    ws.mergeCells('B4:I4');
+    const labTitle = ws.getCell('B4');
+    labTitle.value = 'LAB J322 (OFFLINE)';
+    labTitle.font = { bold: true, size: 11 };
+    labTitle.fill = labFill;
+    labTitle.alignment = { vertical: 'middle', horizontal: 'left' };
+    labTitle.border = thinBorder;
+
+    const headerRow = ws.getRow(5);
+    ['', 'Shift', 'Waktu', ...days].forEach((text, i) => {
+      if (i === 0) return;
+      const cell = headerRow.getCell(i + 1);
+      cell.value = text;
+      cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      cell.fill = headerFill;
+      cell.alignment = { vertical: 'middle', horizontal: 'center' };
+      cell.border = thinBorder;
+    });
+    headerRow.height = 22;
+
+    let currentRow = 6;
+    const sampleSchedule: Record<number, Record<number, string[]>> = {
+      1: {
+        0: ['(I) PW 3IA01', 'PJ: Budi Santoso', includePenilaiSample ? 'Siti Aminah' : ''],
+        1: ['(II) RPL 3IA02', 'PJ: Andi Wijaya', includePenilaiSample ? 'Rina Putri' : ''],
+      },
+      2: {
+        0: ['(I) SBD 2IA03', 'PJ: Budi Santoso', includePenilaiSample ? 'PJL: Dimas Pratama' : ''],
+      },
+    };
+
+    for (let shift = 1; shift <= 5; shift += 1) {
+      const startRow = currentRow;
+      const rowsPerShift = 3;
+      const timeRange = SHIFT_DEFAULT_TIMES[shift]?.timeRange || '';
+
+      for (let r = 0; r < rowsPerShift; r += 1) {
+        const row = ws.getRow(startRow + r);
+        if (r === 0) {
+          row.getCell(2).value = shift;
+          row.getCell(3).value = timeRange;
+        }
+        for (let col = 2; col <= 9; col += 1) {
+          const cell = row.getCell(col);
+          cell.border = thinBorder;
+          cell.alignment = { vertical: 'middle', horizontal: col <= 3 ? 'center' : 'left' };
+          if (col >= 4) {
+            const dayIdx = col - 4;
+            const sample = sampleSchedule[shift]?.[dayIdx]?.[r];
+            if (sample) {
+              cell.value = sample;
+            }
+          }
+        }
+      }
+
+      ws.mergeCells(startRow, 2, startRow + rowsPerShift - 1, 2);
+      ws.mergeCells(startRow, 3, startRow + rowsPerShift - 1, 3);
+      currentRow += rowsPerShift;
+    }
+
+    currentRow += 1;
+    ws.getCell(`B${currentRow}`).value = 'Berlaku mulai semester berjalan';
+    ws.getCell(`B${currentRow}`).font = { italic: true, size: 10, color: { argb: 'FF64748B' } };
+
+    // Example ONLINE block (ignored automatically on import)
+    if (includePenilaiSample) {
+      currentRow += 2;
+      ws.mergeCells(`B${currentRow}:I${currentRow}`);
+      const onlineLab = ws.getCell(`B${currentRow}`);
+      onlineLab.value = 'LAB ONLINE (CONTOH - DILEWATI OTOMATIS)';
+      onlineLab.font = { bold: true, size: 10, color: { argb: 'FF64748B' } };
+      onlineLab.fill = labFill;
+      onlineLab.border = thinBorder;
+
+      const onlineHeader = ws.getRow(currentRow + 1);
+      ['', 'Shift', 'Waktu', ...days].forEach((text, i) => {
+        if (i === 0) return;
+        const cell = onlineHeader.getCell(i + 1);
+        cell.value = text;
+        cell.font = { bold: true };
+        cell.border = thinBorder;
+        cell.alignment = { horizontal: 'center' };
+      });
+      const sampleOnline = ws.getRow(currentRow + 2);
+      sampleOnline.getCell(2).value = 1;
+      sampleOnline.getCell(3).value = SHIFT_DEFAULT_TIMES[1].timeRange;
+      sampleOnline.getCell(4).value = 'Contoh Nama Online';
+      for (let col = 2; col <= 9; col += 1) {
+        sampleOnline.getCell(col).border = thinBorder;
+      }
+    }
+  };
+
+  buildScheduleSheet('Jadwal & PJ', false);
+  buildScheduleSheet('Jadwal & Penilai', true);
+
+  const listSheet = workbook.addWorksheet('List Praktikum');
+  listSheet.columns = [{ width: 6 }, { width: 28 }, { width: 16 }, { width: 20 }];
+  const lHead = listSheet.getRow(1);
+  ['No', 'Nama Praktikum', 'Tingkat', 'Keterangan'].forEach((t, i) => {
+    const c = lHead.getCell(i + 1);
+    c.value = t;
+    c.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    c.fill = headerFill;
+    c.border = thinBorder;
+  });
+  const sampleRow = listSheet.getRow(2);
+  [1, 'Pemrograman Web', '3IA', 'OFFLINE'].forEach((v, i) => {
+    const c = sampleRow.getCell(i + 1);
+    c.value = v;
+    c.border = thinBorder;
+  });
+
+  const arrayBuffer = await workbook.xlsx.writeBuffer();
+  return Buffer.from(arrayBuffer);
 }

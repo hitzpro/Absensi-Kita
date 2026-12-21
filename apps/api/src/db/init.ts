@@ -5,6 +5,7 @@ import { runStage6Migrations } from './migrations/003_rfid_qr_messages_device_lo
 import { runAslabMigrations } from './migrations/004_aslab_mode.js';
 import { runAdminDeviceLockMigrations } from './migrations/005_admin_device_lock.js';
 import { runAslabScheduleAndPushMigrations } from './migrations/006_aslab_schedules_and_push.js';
+import { runAslabScheduleRolesMigrations } from './migrations/007_aslab_schedule_roles.js';
 
 const MIGRATION_STEPS: Array<{ version: string; run: () => Promise<void> }> = [
   { version: '001_initial_schema', run: runMigrations },
@@ -13,6 +14,7 @@ const MIGRATION_STEPS: Array<{ version: string; run: () => Promise<void> }> = [
   { version: '004_aslab_mode', run: runAslabMigrations },
   { version: '005_admin_device_lock', run: runAdminDeviceLockMigrations },
   { version: '006_aslab_schedules_and_push', run: runAslabScheduleAndPushMigrations },
+  { version: '007_aslab_schedule_roles', run: runAslabScheduleRolesMigrations },
 ];
 
 let initPromise: Promise<void> | null = null;

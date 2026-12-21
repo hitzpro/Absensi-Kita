@@ -16,9 +16,11 @@ import { systemRepository } from '../repositories/systemRepository.js';
 import { userPortalRepository, type RequestCategory } from '../repositories/userPortalRepository.js';
 import { pushService } from '../services/pushService.js';
 import {
+  buildScheduleTemplateBuffer,
   parseScheduleFileBuffer,
   type DayKey,
   type ParsedScheduleSlot,
+  type ScheduleRole,
 } from '../services/scheduleImportService.js';
 import {
   generateRotatingQrToken,
@@ -3693,6 +3695,104 @@ v1Router.post('/aslab/schedules/import', requireAdminAuth, async (req: Authentic
   }
 });
 
+v1Router.get('/aslab/schedules/template', requireAdminAuth, async (_req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const buffer = await buildScheduleTemplateBuffer();
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader('Content-Disposition', 'attachment; filename="template-jadwal-aslab.xlsx"');
+    res.send(buffer);
+  } catch (err) {
+    next(err);
+  }
+});
+
+v1Router.put('/aslab/schedules/day/:dayKey', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const dayKey = String(req.params.dayKey || '') as DayKey;
+    if (!['mon', 'tue', 'wed', 'thu', 'fri', 'sat'].includes(dayKey)) {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: { code: 'VALIDATION_ERROR', message: 'Hari jadwal tidak valid.' },
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      labName?: unknown;
+      defaultPassword?: unknown;
+      resetExistingPasswords?: unknown;
+      shifts?: unknown;
+    };
+
+    const rawShifts = Array.isArray(body.shifts)
+      ? (body.shifts as Array<{
+          shiftNumber?: unknown;
+          labName?: unknown;
+          members?: unknown;
+        }>)
+      : [];
+
+    const normalizedShifts = rawShifts
+      .map((s) => {
+        const sn = Number(s?.shiftNumber);
+        const members = Array.isArray(s?.members)
+          ? (s.members as Array<{ name?: unknown; role?: unknown }>)
+              .map((m) => ({
+                name: typeof m?.name === 'string' ? m.name.trim() : '',
+                role: (typeof m?.role === 'string' ? m.role : 'PENILAI') as ScheduleRole,
+              }))
+              .filter((m) => m.name.length >= 2)
+          : [];
+        return {
+          shiftNumber: sn,
+          labName: typeof s?.labName === 'string' ? s.labName : undefined,
+          members,
+        };
+      })
+      .filter((s) => Number.isInteger(s.shiftNumber) && s.shiftNumber >= 1 && s.shiftNumber <= 5);
+
+    const defaultPassword =
+      typeof body.defaultPassword === 'string' && body.defaultPassword.trim()
+        ? body.defaultPassword.trim()
+        : 'asisten';
+
+    const result = await aslabScheduleRepository.replaceDaySchedule({
+      dayKey,
+      labName: typeof body.labName === 'string' ? body.labName : undefined,
+      defaultPassword,
+      resetExistingPasswords: Boolean(body.resetExistingPasswords),
+      shifts: normalizedShifts,
+    });
+
+    if (req.admin) {
+      await systemRepository.logAudit(
+        req.admin.sub,
+        'ASLAB_SCHEDULE_DAY_UPDATED',
+        `day=${dayKey},newUsers=${result.createdUsers.length},existing=${result.existingUsers.length},slots=${result.totalSlotsSaved}`
+      );
+    }
+
+    const scheduleState = await aslabScheduleRepository.getAllSchedules();
+    res.json({ ok: true, data: { ...result, scheduleState }, error: null });
+  } catch (err) {
+    if ((err as Error).message === 'PASSWORD_TOO_SHORT') {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: { code: 'VALIDATION_ERROR', message: 'Password bawaan asisten minimal 4 karakter.' },
+      });
+      return;
+    }
+    next(err);
+  }
+});
+
 v1Router.post('/aslab/schedules/slot', requireAdminAuth, async (req, res, next) => {
   try {
     res.setHeader('Cache-Control', 'no-store');
@@ -3702,6 +3802,7 @@ v1Router.post('/aslab/schedules/slot', requireAdminAuth, async (req, res, next) 
       shiftNumber?: unknown;
       labName?: unknown;
       courseInfo?: unknown;
+      defaultRole?: unknown;
     };
     const memberId = Number(body.memberId);
     const shiftNumber = Number(body.shiftNumber);
@@ -3728,6 +3829,7 @@ v1Router.post('/aslab/schedules/slot', requireAdminAuth, async (req, res, next) 
       shiftNumber,
       labName: typeof body.labName === 'string' ? body.labName : undefined,
       courseInfo: typeof body.courseInfo === 'string' ? body.courseInfo : undefined,
+      defaultRole: typeof body.defaultRole === 'string' ? (body.defaultRole as ScheduleRole) : undefined,
     });
     res.status(201).json({ ok: true, data: created, error: null });
   } catch (err) {

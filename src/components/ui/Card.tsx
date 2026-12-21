@@ -3,7 +3,7 @@ import { useTheme } from '../../theme/ThemeContext';
 import type { CardLayoutPreset, CardSurfacePreset } from '../../theme/themeConfig';
 
 export interface CardProps {
-  title?: string;
+  title?: ReactNode;
   description?: string;
   action?: ReactNode;
   layoutPreset?: CardLayoutPreset;

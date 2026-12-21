@@ -6,11 +6,18 @@ import {
   SHIFT_DEFAULT_TIMES,
   type DayKey,
   type ParsedScheduleSlot,
+  type ScheduleRole,
 } from '../services/scheduleImportService.js';
 import { aslabRepository } from './aslabRepository.js';
 import { systemRepository } from './systemRepository.js';
 
 export const AT_LATE_NOTE_PREFIX = 'Toleransi AT Terlambat';
+
+function normalizeScheduleRole(raw: unknown): ScheduleRole {
+  const upper = String(raw || '').trim().toUpperCase();
+  if (upper === 'PJ' || upper === 'PJL' || upper === 'PENILAI') return upper;
+  return 'PENILAI';
+}
 
 export interface StoredScheduleSlot {
   id: number;
@@ -24,6 +31,7 @@ export interface StoredScheduleSlot {
   labName: string;
   courseInfo: string;
   assistantName: string;
+  defaultRole: ScheduleRole;
 }
 
 export interface AtLateConfirmationItem {
@@ -166,9 +174,11 @@ export const aslabScheduleRepository = {
       lab_name: string;
       course_info: string;
       assistant_name: string;
+      default_role: string | null;
     }>(
       `SELECT s.id, s.member_id, m.name AS member_name, ma.username,
-              s.day_key, s.shift_number, s.time_range, s.lab_name, s.course_info, s.assistant_name
+              s.day_key, s.shift_number, s.time_range, s.lab_name, s.course_info, s.assistant_name,
+              s.default_role
        FROM aslab_schedules s
        INNER JOIN members m ON m.id = s.member_id
        LEFT JOIN member_accounts ma ON ma.member_id = m.id
@@ -190,6 +200,7 @@ export const aslabScheduleRepository = {
         labName: r.lab_name || '',
         courseInfo: r.course_info || '',
         assistantName: r.assistant_name || r.member_name,
+        defaultRole: normalizeScheduleRole(r.default_role),
       }))
       .sort((a, b) => {
         const dDiff = dayOrder.indexOf(a.dayKey) - dayOrder.indexOf(b.dayKey);
@@ -336,8 +347,8 @@ export const aslabScheduleRepository = {
       seenKeys.add(dedupeKey);
 
       await db.execute(
-        `INSERT INTO aslab_schedules (member_id, day_key, shift_number, time_range, lab_name, course_info, assistant_name)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO aslab_schedules (member_id, day_key, shift_number, time_range, lab_name, course_info, assistant_name, default_role)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           member.id,
           slot.dayKey,
@@ -346,6 +357,7 @@ export const aslabScheduleRepository = {
           slot.labName.slice(0, 120),
           slot.courseInfo.slice(0, 500),
           member.name.slice(0, 120),
+          normalizeScheduleRole(slot.defaultRole),
         ]
       );
       totalSlotsSaved += 1;
@@ -358,12 +370,142 @@ export const aslabScheduleRepository = {
     };
   },
 
+  async replaceDaySchedule(params: {
+    dayKey: DayKey;
+    labName?: string;
+    defaultPassword?: string;
+    resetExistingPasswords?: boolean;
+    shifts: Array<{
+      shiftNumber: number;
+      labName?: string;
+      members: Array<{ name: string; role?: ScheduleRole }>;
+    }>;
+  }): Promise<{
+    createdUsers: Array<{ id: number; name: string; username: string }>;
+    existingUsers: Array<{ id: number; name: string; username: string }>;
+    totalSlotsSaved: number;
+  }> {
+    const db = getDb();
+    const defaultPwd = (params.defaultPassword || 'asisten').trim();
+    if (defaultPwd.length < 4) {
+      throw new Error('PASSWORD_TOO_SHORT');
+    }
+
+    const validDays = new Set<string>(['mon', 'tue', 'wed', 'thu', 'fri', 'sat']);
+    if (!validDays.has(params.dayKey)) {
+      throw new Error('INVALID_DAY');
+    }
+
+    // Load all existing members for deduplication
+    const existingRows = await db.query<{
+      id: number;
+      name: string;
+      code: string;
+      username: string | null;
+    }>(
+      `SELECT m.id, m.name, m.code, ma.username
+       FROM members m
+       LEFT JOIN member_accounts ma ON ma.member_id = m.id`
+    );
+
+    const byName = new Map<string, { id: number; name: string; username: string }>();
+    for (const r of existingRows) {
+      const key = r.name.trim().replace(/\s+/g, ' ').toLowerCase();
+      if (key && !byName.has(key)) {
+        byName.set(key, {
+          id: Number(r.id),
+          name: r.name,
+          username: r.username || r.code,
+        });
+      }
+    }
+
+    // Deduplicate unique assistant names across all shifts in this day
+    const uniqueAssistants = new Map<string, string>();
+    for (const shift of params.shifts) {
+      const sn = Number(shift.shiftNumber);
+      if (!Number.isInteger(sn) || sn < 1 || sn > 5) continue;
+      for (const m of shift.members || []) {
+        const cleanName = String(m.name || '').trim().replace(/\s+/g, ' ');
+        const key = cleanName.toLowerCase();
+        if (cleanName.length >= 2 && !uniqueAssistants.has(key)) {
+          uniqueAssistants.set(key, cleanName);
+        }
+      }
+    }
+
+    const createdUsers: Array<{ id: number; name: string; username: string }> = [];
+    const existingUsers: Array<{ id: number; name: string; username: string }> = [];
+    const resolvedMemberMap = new Map<string, { id: number; name: string; username: string }>();
+
+    for (const [key, displayName] of uniqueAssistants.entries()) {
+      const existing = byName.get(key);
+      if (existing) {
+        if (params.resetExistingPasswords) {
+          await aslabRepository.updateAssistantPassword(existing.id, defaultPwd);
+        }
+        resolvedMemberMap.set(key, existing);
+        existingUsers.push(existing);
+      } else {
+        const created = await aslabRepository.createSimpleAssistant({
+          name: displayName,
+          password: defaultPwd,
+        });
+        const entry = { id: created.id, name: created.name, username: created.username };
+        byName.set(key, entry);
+        resolvedMemberMap.set(key, entry);
+        createdUsers.push(entry);
+      }
+    }
+
+    // Replace ONLY this dayKey's schedule rows
+    await db.execute('DELETE FROM aslab_schedules WHERE day_key = ?', [params.dayKey]);
+
+    const seenKeys = new Set<string>();
+    const defaultLab = (params.labName || 'LAB J322 (OFFLINE)').trim().slice(0, 120);
+    let totalSlotsSaved = 0;
+
+    for (const shift of params.shifts) {
+      const sn = Number(shift.shiftNumber);
+      if (!Number.isInteger(sn) || sn < 1 || sn > 5) continue;
+      const labName = (shift.labName || defaultLab).trim().slice(0, 120) || 'LAB J322 (OFFLINE)';
+      const timeRange = SHIFT_DEFAULT_TIMES[sn]?.timeRange || '';
+
+      for (const m of shift.members || []) {
+        const cleanName = String(m.name || '').trim().replace(/\s+/g, ' ');
+        const member = resolvedMemberMap.get(cleanName.toLowerCase());
+        if (!member) continue;
+        const dedupeKey = `${member.id}:${sn}`;
+        if (seenKeys.has(dedupeKey)) continue;
+        seenKeys.add(dedupeKey);
+
+        await db.execute(
+          `INSERT INTO aslab_schedules (member_id, day_key, shift_number, time_range, lab_name, course_info, assistant_name, default_role)
+           VALUES (?, ?, ?, ?, ?, '', ?, ?)`,
+          [
+            member.id,
+            params.dayKey,
+            sn,
+            timeRange,
+            labName,
+            member.name.slice(0, 120),
+            normalizeScheduleRole(m.role),
+          ]
+        );
+        totalSlotsSaved += 1;
+      }
+    }
+
+    return { createdUsers, existingUsers, totalSlotsSaved };
+  },
+
   async addScheduleSlot(input: {
     memberId: number;
     dayKey: DayKey;
     shiftNumber: number;
     labName?: string;
     courseInfo?: string;
+    defaultRole?: ScheduleRole;
   }): Promise<StoredScheduleSlot> {
     const db = getDb();
     const mRows = await db.query<{ id: number; name: string; username: string | null }>(
@@ -378,13 +520,14 @@ export const aslabScheduleRepository = {
     const timeRange = SHIFT_DEFAULT_TIMES[input.shiftNumber]?.timeRange || '';
     const labName = (input.labName || 'LAB (OFFLINE)').trim().slice(0, 120);
     const courseInfo = (input.courseInfo || '').trim().slice(0, 500);
+    const defaultRole = normalizeScheduleRole(input.defaultRole);
 
     const insertSql =
       db.dialect === 'postgres'
-        ? `INSERT INTO aslab_schedules (member_id, day_key, shift_number, time_range, lab_name, course_info, assistant_name)
-           VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`
-        : `INSERT INTO aslab_schedules (member_id, day_key, shift_number, time_range, lab_name, course_info, assistant_name)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`;
+        ? `INSERT INTO aslab_schedules (member_id, day_key, shift_number, time_range, lab_name, course_info, assistant_name, default_role)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
+        : `INSERT INTO aslab_schedules (member_id, day_key, shift_number, time_range, lab_name, course_info, assistant_name, default_role)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
     const res = await db.execute(insertSql, [
       Number(member.id),
       input.dayKey,
@@ -393,6 +536,7 @@ export const aslabScheduleRepository = {
       labName,
       courseInfo,
       member.name,
+      defaultRole,
     ]);
 
     return {
@@ -407,6 +551,7 @@ export const aslabScheduleRepository = {
       labName,
       courseInfo,
       assistantName: member.name,
+      defaultRole,
     };
   },
 
