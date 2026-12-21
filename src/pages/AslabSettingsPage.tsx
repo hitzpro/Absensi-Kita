@@ -61,9 +61,6 @@ export function AslabSettingsPage({ onOpenArchiveDate }: AslabSettingsPageProps)
   const [maxAssignInput, setMaxAssignInput] = useState(() =>
     String(cachedSettings?.maxAssignPerShift ?? 6)
   );
-  const [graceMinutesInput, setGraceMinutesInput] = useState(() =>
-    String(cachedSettings?.atLateGraceMinutes ?? 10)
-  );
   const [savingSettings, setSavingSettings] = useState(false);
 
   const [archives, setArchives] = useState<AslabArchiveSummary[]>(
@@ -93,7 +90,6 @@ export function AslabSettingsPage({ onOpenArchiveDate }: AslabSettingsPageProps)
       setLateLimitInput(String(s.lateLimitMinutes));
       setDefaultRowsInput(String(s.defaultRowsCount));
       setMaxAssignInput(String(s.maxAssignPerShift));
-      setGraceMinutesInput(String(s.atLateGraceMinutes ?? 10));
     }
     if (archRes.status === 'fulfilled') {
       const list = archRes.value.data.archives || [];
@@ -140,13 +136,14 @@ export function AslabSettingsPage({ onOpenArchiveDate }: AslabSettingsPageProps)
   const handleSaveRules = async () => {
     setSavingSettings(true);
     try {
+      const globalLateMinutes = Math.max(0, Number(lateLimitInput) || 0);
       const res = await apiRequest<{ settings: AslabSettings }>('/aslab/settings', {
         method: 'PUT',
         body: {
-          lateLimitMinutes: Number(lateLimitInput),
+          lateLimitMinutes: globalLateMinutes,
+          atLateGraceMinutes: Math.max(1, globalLateMinutes),
           defaultRowsCount: Number(defaultRowsInput),
           maxAssignPerShift: Number(maxAssignInput),
-          atLateGraceMinutes: Number(graceMinutesInput),
         },
       });
       setCachedData(CACHE_KEY_SETTINGS, res.data.settings);
@@ -154,7 +151,7 @@ export function AslabSettingsPage({ onOpenArchiveDate }: AslabSettingsPageProps)
       pushToast({
         type: 'success',
         title: 'Pengaturan disimpan',
-        message: `Batas terlambat: ${res.data.settings.lateLimitMinutes} menit.`,
+        message: `Batas keterlambatan global (AT & asisten): ${res.data.settings.lateLimitMinutes} menit.`,
       });
     } catch (err) {
       pushToast({
@@ -276,26 +273,18 @@ export function AslabSettingsPage({ onOpenArchiveDate }: AslabSettingsPageProps)
                 Aturan Keterlambatan
               </h2>
               <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-                Asisten yang terlambat pada suatu shift hanya dinonaktifkan pada shift tersebut.
+                Batas keterlambatan berlaku global untuk asisten maupun batas konfirmasi saat AT terlambat.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <Input
-                label="Batas Keterlambatan (Menit)"
+                label="Batas Keterlambatan AT & Asisten (Menit)"
                 type="number"
-                min={0}
+                min={1}
                 max={120}
                 value={lateLimitInput}
                 onChange={(e) => setLateLimitInput(e.target.value)}
-              />
-              <Input
-                label="Batas Konfirmasi AT Telat (Menit)"
-                type="number"
-                min={1}
-                max={60}
-                value={graceMinutesInput}
-                onChange={(e) => setGraceMinutesInput(e.target.value)}
               />
               <Input
                 label="Maksimal Assign per Sesi"

@@ -1,11 +1,27 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+  type FormEvent,
+} from 'react';
+import {
+  ArrowRightLeft,
   ChevronDown,
   ChevronUp,
   Download,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
+  Info,
+  KeyRound,
+  MoreVertical,
   PencilLine,
   Plus,
+  Save,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -100,7 +116,6 @@ interface ManualMemberDraft {
 
 interface ManualShiftDraft {
   shiftNumber: number;
-  expanded: boolean;
   members: ManualMemberDraft[];
 }
 
@@ -146,6 +161,24 @@ export function ScheduleImportCard({
   const [state, setState] = useState<ScheduleState | null>(null);
   const [activeTab, setActiveTab] = useState<'manual' | 'excel'>('manual');
   const [activeDay, setActiveDay] = useState<ScheduleDayKey>('mon');
+  const [isDragging, setIsDragging] = useState(false);
+
+  // Absolute 3-dots popover menu state (keyed by `${section}:${slotId}`)
+  const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
+
+  // Assistant action modals (Reset Password, Rename, Move Shift)
+  const [resetPwSlot, setResetPwSlot] = useState<StoredScheduleSlot | null>(null);
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [showNewPw, setShowNewPw] = useState(false);
+  const [savingPw, setSavingPw] = useState(false);
+
+  const [renameSlot, setRenameSlot] = useState<StoredScheduleSlot | null>(null);
+  const [renameInput, setRenameInput] = useState('');
+  const [savingRename, setSavingRename] = useState(false);
+
+  const [moveSlot, setMoveSlot] = useState<StoredScheduleSlot | null>(null);
+  const [moveTargetShift, setMoveTargetShift] = useState<number>(1);
+  const [savingMove, setSavingMove] = useState(false);
 
   // Excel import modal state
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -155,19 +188,32 @@ export function ScheduleImportCard({
   const [previewLoading, setPreviewLoading] = useState(false);
   const [importing, setImporting] = useState(false);
   const [downloadingTemplate, setDownloadingTemplate] = useState(false);
-  const [defaultPassword, setDefaultPassword] = useState('asisten');
+  const [importPassword, setImportPassword] = useState('asisten');
   const [resetExistingPasswords, setResetExistingPasswords] = useState(false);
 
-  // Manual schedule modal state
+  // Manual schedule modal state (variant="info", single-expand accordion!)
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [manualDay, setManualDay] = useState<ScheduleDayKey>('mon');
-  const [manualLabName, setManualLabName] = useState('LAB J322 (OFFLINE)');
-  const [manualPassword, setManualPassword] = useState('asisten');
-  const [manualResetPw, setManualResetPw] = useState(false);
   const [manualShifts, setManualShifts] = useState<ManualShiftDraft[]>([
-    { shiftNumber: 1, expanded: true, members: [{ uid: makeUid(), name: '', role: 'PJ' }] },
+    { shiftNumber: 1, members: [{ uid: makeUid(), name: '', role: 'PJ' }] },
   ]);
+  const [expandedShiftNum, setExpandedShiftNum] = useState<number | null>(1);
   const [savingManual, setSavingManual] = useState(false);
+
+  // Close popover menu when clicking outside or pressing Escape
+  useEffect(() => {
+    if (!openMenuKey) return;
+    const handleClick = () => setOpenMenuKey(null);
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuKey(null);
+    };
+    window.addEventListener('click', handleClick);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('click', handleClick);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [openMenuKey]);
 
   const loadSchedules = useCallback(async () => {
     try {
@@ -188,66 +234,48 @@ export function ScheduleImportCard({
   }, [loadSchedules]);
 
   const buildShiftsDraftForDay = useCallback(
-    (dayKey: ScheduleDayKey, currentState: ScheduleState | null): { shifts: ManualShiftDraft[]; labName: string } => {
+    (dayKey: ScheduleDayKey, currentState: ScheduleState | null): ManualShiftDraft[] => {
       const daySlots = (currentState?.slots || []).filter((s) => s.dayKey === dayKey);
       if (daySlots.length === 0) {
-        return {
-          labName: 'LAB J322 (OFFLINE)',
-          shifts: [
-            {
-              shiftNumber: 1,
-              expanded: true,
-              members: [{ uid: makeUid(), name: '', role: 'PJ' }],
-            },
-          ],
-        };
+        return [{ shiftNumber: 1, members: [{ uid: makeUid(), name: '', role: 'PJ' }] }];
       }
-
-      const labName = daySlots.find((s) => s.labName)?.labName || 'LAB J322 (OFFLINE)';
       const byShift = new Map<number, StoredScheduleSlot[]>();
       for (const s of daySlots) {
         const list = byShift.get(s.shiftNumber) || [];
         list.push(s);
         byShift.set(s.shiftNumber, list);
       }
-
       const shiftNums = Array.from(byShift.keys()).sort((a, b) => a - b);
-      const shifts: ManualShiftDraft[] = shiftNums.map((sn, idx) => ({
+      return shiftNums.map((sn) => ({
         shiftNumber: sn,
-        expanded: idx === 0 || shiftNums.length <= 2,
         members: (byShift.get(sn) || []).map((slot) => ({
           uid: makeUid(),
           name: slot.memberName,
           role: slot.defaultRole || 'PENILAI',
         })),
       }));
-
-      return { labName, shifts };
     },
     []
   );
 
   const openManualModalForDay = (dayKey: ScheduleDayKey) => {
-    const built = buildShiftsDraftForDay(dayKey, state);
+    const shifts = buildShiftsDraftForDay(dayKey, state);
     setManualDay(dayKey);
-    setManualLabName(built.labName);
-    setManualShifts(built.shifts);
-    setManualPassword('asisten');
-    setManualResetPw(false);
+    setManualShifts(shifts);
+    setExpandedShiftNum(shifts[0]?.shiftNumber ?? 1);
     setManualModalOpen(true);
   };
 
   const handleManualDayChange = (nextDay: ScheduleDayKey) => {
+    const shifts = buildShiftsDraftForDay(nextDay, state);
     setManualDay(nextDay);
-    const built = buildShiftsDraftForDay(nextDay, state);
-    setManualLabName(built.labName);
-    setManualShifts(built.shifts);
+    setManualShifts(shifts);
+    setExpandedShiftNum(shifts[0]?.shiftNumber ?? 1);
   };
 
+  // Single-expand accordion: opening a shift automatically collapses the previously open shift
   const handleToggleShiftExpand = (shiftNumber: number) => {
-    setManualShifts((prev) =>
-      prev.map((s) => (s.shiftNumber === shiftNumber ? { ...s, expanded: !s.expanded } : s))
-    );
+    setExpandedShiftNum((prev) => (prev === shiftNumber ? null : shiftNumber));
   };
 
   const handleAddNextShift = () => {
@@ -255,32 +283,33 @@ export function ScheduleImportCard({
       const used = new Set(prev.map((s) => s.shiftNumber));
       const nextNum = [1, 2, 3, 4, 5].find((n) => !used.has(n));
       if (!nextNum) return prev;
-      const next = [
+      setExpandedShiftNum(nextNum);
+      return [
         ...prev,
         {
           shiftNumber: nextNum,
-          expanded: true,
           members: [{ uid: makeUid(), name: '', role: 'PENILAI' as ScheduleRole }],
         },
-      ];
-      return next.sort((a, b) => a.shiftNumber - b.shiftNumber);
+      ].sort((a, b) => a.shiftNumber - b.shiftNumber);
     });
   };
 
   const handleRemoveShift = (shiftNumber: number) => {
     setManualShifts((prev) => {
       if (prev.length <= 1) return prev;
-      return prev.filter((s) => s.shiftNumber !== shiftNumber);
+      const next = prev.filter((s) => s.shiftNumber !== shiftNumber);
+      setExpandedShiftNum((cur) => (cur === shiftNumber ? next[0]?.shiftNumber ?? null : cur));
+      return next;
     });
   };
 
   const handleAddMemberRow = (shiftNumber: number) => {
+    setExpandedShiftNum(shiftNumber);
     setManualShifts((prev) =>
       prev.map((s) =>
         s.shiftNumber === shiftNumber
           ? {
               ...s,
-              expanded: true,
               members: [...s.members, { uid: makeUid(), name: '', role: 'PENILAI' }],
             }
           : s
@@ -319,15 +348,10 @@ export function ScheduleImportCard({
 
   const handleSaveManualSchedule = async (e: FormEvent) => {
     e.preventDefault();
-    if (manualPassword.trim().length < 4) {
-      pushToast({ type: 'warning', title: 'Password bawaan minimal 4 karakter' });
-      return;
-    }
-
     const shiftsPayload = manualShifts
       .map((s) => ({
         shiftNumber: s.shiftNumber,
-        labName: manualLabName.trim() || 'LAB J322 (OFFLINE)',
+        labName: 'LAB J322 (OFFLINE)',
         members: s.members
           .map((m) => ({ name: m.name.trim(), role: m.role }))
           .filter((m) => m.name.length >= 2),
@@ -344,9 +368,9 @@ export function ScheduleImportCard({
       }>(`/aslab/schedules/day/${manualDay}`, {
         method: 'PUT',
         body: {
-          labName: manualLabName.trim() || 'LAB J322 (OFFLINE)',
-          defaultPassword: manualPassword.trim(),
-          resetExistingPasswords: manualResetPw,
+          labName: 'LAB J322 (OFFLINE)',
+          defaultPassword: 'asisten',
+          resetExistingPasswords: false,
           shifts: shiftsPayload,
         },
       });
@@ -357,7 +381,7 @@ export function ScheduleImportCard({
       pushToast({
         type: 'success',
         title: `Jadwal hari ${DAY_LABELS[manualDay]} tersimpan`,
-        message: `${res.data.totalSlotsSaved} slot disimpan · ${res.data.createdUsers.length} akun baru dibuat, ${res.data.existingUsers.length} akun lama dipakai ulang.`,
+        message: `${res.data.totalSlotsSaved} slot disimpan · ${res.data.createdUsers.length} akun baru dibuat.`,
       });
       onImported?.();
     } catch (err) {
@@ -371,6 +395,125 @@ export function ScheduleImportCard({
     }
   };
 
+  // Actions from 3-dots popover menu
+  const handleSaveResetPassword = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!resetPwSlot) return;
+    if (newPasswordInput.length < 4) {
+      pushToast({ type: 'warning', title: 'Password baru minimal 4 karakter' });
+      return;
+    }
+    setSavingPw(true);
+    try {
+      await apiRequest(`/aslab/assistants/${resetPwSlot.memberId}/password`, {
+        method: 'PUT',
+        body: { password: newPasswordInput },
+      });
+      pushToast({
+        type: 'success',
+        title: 'Password diperbarui',
+        message: `Password untuk ${resetPwSlot.memberName} berhasil direset.`,
+      });
+      setResetPwSlot(null);
+      setNewPasswordInput('');
+      setShowNewPw(false);
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Gagal mereset password',
+        message: err instanceof ApiError ? err.message : undefined,
+      });
+    } finally {
+      setSavingPw(false);
+    }
+  };
+
+  const handleSaveRename = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!renameSlot) return;
+    const cleanName = renameInput.trim();
+    if (cleanName.length < 2) {
+      pushToast({ type: 'warning', title: 'Nama minimal 2 karakter' });
+      return;
+    }
+    setSavingRename(true);
+    try {
+      await apiRequest(`/aslab/assistants/${renameSlot.memberId}/name`, {
+        method: 'PUT',
+        body: { name: cleanName },
+      });
+      await loadSchedules();
+      onImported?.();
+      pushToast({
+        type: 'success',
+        title: 'Nama diperbarui',
+        message: `Nama diubah menjadi ${cleanName}.`,
+      });
+      setRenameSlot(null);
+      setRenameInput('');
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Gagal mengganti nama',
+        message: err instanceof ApiError ? err.message : undefined,
+      });
+    } finally {
+      setSavingRename(false);
+    }
+  };
+
+  const handleSaveMoveShift = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!moveSlot) return;
+    if (moveTargetShift === moveSlot.shiftNumber) {
+      setMoveSlot(null);
+      return;
+    }
+    setSavingMove(true);
+    try {
+      const res = await apiRequest<{ scheduleState: ScheduleState }>(
+        `/aslab/schedules/slot/${moveSlot.id}/move`,
+        {
+          method: 'PUT',
+          body: { shiftNumber: moveTargetShift },
+        }
+      );
+      setState(res.data.scheduleState);
+      onSchedulesLoaded?.(res.data.scheduleState);
+      onImported?.();
+      pushToast({
+        type: 'success',
+        title: 'Shift berhasil dipindahkan',
+        message: `${moveSlot.memberName} dipindah ke Shift ${moveTargetShift}.`,
+      });
+      setMoveSlot(null);
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Gagal memindahkan shift',
+        message: err instanceof ApiError ? err.message : undefined,
+      });
+    } finally {
+      setSavingMove(false);
+    }
+  };
+
+  const handleDeleteSlot = async (slotId: number) => {
+    try {
+      await apiRequest(`/aslab/schedules/slot/${slotId}`, { method: 'DELETE' });
+      await loadSchedules();
+      onImported?.();
+      pushToast({ type: 'info', title: 'Slot jadwal dihapus' });
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Gagal menghapus slot',
+        message: err instanceof ApiError ? err.message : undefined,
+      });
+    }
+  };
+
+  // Excel import / Drag & Drop
   const handleDownloadTemplate = async () => {
     setDownloadingTemplate(true);
     try {
@@ -406,10 +549,16 @@ export function ScheduleImportCard({
     }
   };
 
-  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const processSelectedFile = async (file: File) => {
+    const lower = file.name.toLowerCase();
+    if (!lower.endsWith('.xlsx') && !lower.endsWith('.csv')) {
+      pushToast({
+        type: 'warning',
+        title: 'Format file tidak didukung',
+        message: 'Silakan pilih file Excel (.xlsx) atau CSV (.csv).',
+      });
+      return;
+    }
     try {
       const base64 = await readFileAsBase64(file);
       setUploadedFileName(file.name);
@@ -421,6 +570,32 @@ export function ScheduleImportCard({
     }
   };
 
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) await processSelectedFile(file);
+  };
+
+  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+  };
+
+  const handleDrop = async (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) await processSelectedFile(file);
+  };
+
   const handleSheetSwitch = async (nextIndex: number) => {
     if (!uploadedFileName || !uploadedBase64) return;
     await runPreview(uploadedFileName, uploadedBase64, nextIndex);
@@ -428,7 +603,7 @@ export function ScheduleImportCard({
 
   const handleCommitImport = async () => {
     if (!preview || preview.slots.length === 0) return;
-    if (defaultPassword.trim().length < 4) {
+    if (importPassword.trim().length < 4) {
       pushToast({ type: 'error', title: 'Password bawaan minimal 4 karakter' });
       return;
     }
@@ -443,7 +618,7 @@ export function ScheduleImportCard({
         method: 'POST',
         body: {
           slots: preview.slots,
-          defaultPassword: defaultPassword.trim(),
+          defaultPassword: importPassword.trim(),
           resetExistingPasswords,
           replaceExisting: true,
         },
@@ -466,20 +641,6 @@ export function ScheduleImportCard({
       });
     } finally {
       setImporting(false);
-    }
-  };
-
-  const handleDeleteSlot = async (slotId: number) => {
-    try {
-      await apiRequest(`/aslab/schedules/slot/${slotId}`, { method: 'DELETE' });
-      await loadSchedules();
-      pushToast({ type: 'info', title: 'Slot jadwal dihapus' });
-    } catch (err) {
-      pushToast({
-        type: 'error',
-        title: 'Gagal menghapus slot',
-        message: err instanceof ApiError ? err.message : undefined,
-      });
     }
   };
 
@@ -507,6 +668,76 @@ export function ScheduleImportCard({
 
   const canAddMoreShifts = manualShifts.length < 5;
 
+  const renderSlotActionMenu = (slot: StoredScheduleSlot, menuKey: string) => {
+    const isOpen = openMenuKey === menuKey;
+    return (
+      <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+        <button
+          type="button"
+          onClick={() => setOpenMenuKey((cur) => (cur === menuKey ? null : menuKey))}
+          aria-label={`Opsi untuk ${slot.memberName}`}
+          className="inline-flex items-center justify-center w-7 h-7 rounded-[var(--radius-sm)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
+        >
+          <MoreVertical className="w-4 h-4" aria-hidden="true" />
+        </button>
+
+        {isOpen && (
+          <div className="absolute right-0 top-8 z-30 w-44 rounded-[var(--radius-md)] border border-[var(--color-border-strong)]/40 bg-[var(--color-surface)] shadow-lg py-1 text-left">
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenuKey(null);
+                setResetPwSlot(slot);
+                setNewPasswordInput('');
+                setShowNewPw(false);
+              }}
+              className="w-full px-3 py-2 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] flex items-center gap-2 cursor-pointer"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-[var(--color-text-muted)]" aria-hidden="true" />
+              Reset Password
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenuKey(null);
+                setRenameSlot(slot);
+                setRenameInput(slot.memberName);
+              }}
+              className="w-full px-3 py-2 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] flex items-center gap-2 cursor-pointer"
+            >
+              <PencilLine className="w-3.5 h-3.5 text-[var(--color-text-muted)]" aria-hidden="true" />
+              Ganti Nama
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenuKey(null);
+                setMoveSlot(slot);
+                setMoveTargetShift(slot.shiftNumber === 5 ? 1 : slot.shiftNumber + 1);
+              }}
+              className="w-full px-3 py-2 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] flex items-center gap-2 cursor-pointer"
+            >
+              <ArrowRightLeft className="w-3.5 h-3.5 text-[var(--color-text-muted)]" aria-hidden="true" />
+              Pindah Shift
+            </button>
+            <div className="my-1 border-t border-[var(--color-border)]" />
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenuKey(null);
+                void handleDeleteSlot(slot.id);
+              }}
+              className="w-full px-3 py-2 text-xs font-medium text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)] flex items-center gap-2 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+              Hapus dari Shift
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-4">
       <Card>
@@ -525,46 +756,47 @@ export function ScheduleImportCard({
                 </strong>
               </p>
             </div>
+          </div>
 
-            {/* 2 Mode Tabs: Tambah Manual / Import Excel */}
-            <div
-              role="tablist"
-              aria-label="Mode Pengelolaan Jadwal"
-              className="inline-flex items-center gap-1 p-1 rounded-[var(--radius-md)] bg-[var(--color-bg)] border border-[var(--color-border)]"
+          {/* 2 Mode Underline Tabs (calm visual weight — NOT solid navy buttons) */}
+          <div
+            role="tablist"
+            aria-label="Mode Pengelolaan Jadwal"
+            className="flex items-center gap-5 border-b border-[var(--color-border)]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'manual'}
+              onClick={() => setActiveTab('manual')}
+              className={`pb-2.5 text-xs transition-colors border-b-2 -mb-px cursor-pointer ${
+                activeTab === 'manual'
+                  ? 'border-[var(--color-accent)] text-[var(--color-text)] font-semibold'
+                  : 'border-transparent text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+              }`}
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'manual'}
-                onClick={() => setActiveTab('manual')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
-                  activeTab === 'manual'
-                    ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] font-semibold'
-                    : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-                }`}
-              >
-                Tambah Manual
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'excel'}
-                onClick={() => setActiveTab('excel')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
-                  activeTab === 'excel'
-                    ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] font-semibold'
-                    : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-                }`}
-              >
-                Import Excel
-              </button>
-            </div>
+              Tambah Manual
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'excel'}
+              onClick={() => setActiveTab('excel')}
+              className={`pb-2.5 text-xs transition-colors border-b-2 -mb-px cursor-pointer ${
+                activeTab === 'excel'
+                  ? 'border-[var(--color-accent)] text-[var(--color-text)] font-semibold'
+                  : 'border-transparent text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+              }`}
+            >
+              Import Excel
+            </button>
           </div>
 
           {/* TAB 1: TAMBAH MANUAL */}
           {activeTab === 'manual' && (
-            <div className="space-y-4 pt-1 border-t border-[var(--color-border)]">
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                {/* Soft-tinted day selector so only the primary CTA is solid accent */}
                 <div className="flex flex-wrap gap-1.5">
                   {DAY_KEYS.map((day) => {
                     const count = (state?.slots || []).filter((s) => s.dayKey === day).length;
@@ -574,10 +806,10 @@ export function ScheduleImportCard({
                         key={day}
                         type="button"
                         onClick={() => setActiveDay(day)}
-                        className={`px-3 py-1.5 text-xs font-semibold rounded-[var(--radius-sm)] border transition-colors cursor-pointer ${
+                        className={`px-3 py-1.5 text-xs rounded-[var(--radius-sm)] border transition-colors cursor-pointer ${
                           active
-                            ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] border-[var(--color-accent)]'
-                            : 'bg-[var(--color-surface)] text-[var(--color-text)] border-[var(--color-border)] hover:bg-[var(--color-surface-muted)]'
+                            ? 'bg-[var(--color-accent)]/10 text-[var(--color-accent)] border-[var(--color-accent)]/40 font-semibold'
+                            : 'bg-[var(--color-surface)] text-[var(--color-text-muted)] border-[var(--color-border)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)]'
                         }`}
                       >
                         {DAY_LABELS[day]} ({count})
@@ -586,6 +818,7 @@ export function ScheduleImportCard({
                   })}
                 </div>
 
+                {/* Single Primary Solid CTA */}
                 <Button size="sm" onClick={() => openManualModalForDay(activeDay)}>
                   {activeDaySlots.length > 0 ? (
                     <PencilLine className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -617,20 +850,8 @@ export function ScheduleImportCard({
                           variant={roleBadgeVariant(slot.defaultRole || 'PENILAI')}
                           label={roleLabel(slot.defaultRole || 'PENILAI')}
                         />
-                        {slot.labName && (
-                          <span className="text-[11px] text-[var(--color-text-subtle)] truncate">
-                            {slot.labName}
-                          </span>
-                        )}
                       </div>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => void handleDeleteSlot(slot.id)}
-                        aria-label={`Hapus slot ${slot.memberName}`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      </Button>
+                      {renderSlotActionMenu(slot, `day:${slot.id}`)}
                     </div>
                   ))}
                 </div>
@@ -638,20 +859,14 @@ export function ScheduleImportCard({
             </div>
           )}
 
-          {/* TAB 2: IMPORT EXCEL */}
+          {/* TAB 2: IMPORT EXCEL (Drag & Drop Zone + Download Template) */}
           {activeTab === 'excel' && (
-            <div className="space-y-3 pt-3 border-t border-[var(--color-border)]">
-              <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
-                Unggah file Excel (.xlsx) atau CSV sesuai template. Sistem otomatis membaca <strong>Sheet 2</strong> dan hanya mengambil blok <strong>OFFLINE</strong>. Nama ganda otomatis digabung menjadi 1 akun asisten.
-              </p>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
-                  onChange={(e) => void handleFileChange(e)}
-                  className="hidden"
-                />
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
+                  Sistem otomatis membaca <strong>Sheet 2</strong> dan hanya mengambil blok{' '}
+                  <strong>OFFLINE</strong>. Nama ganda otomatis digabung menjadi 1 akun asisten.
+                </p>
                 <Button
                   variant="outline"
                   size="sm"
@@ -661,10 +876,46 @@ export function ScheduleImportCard({
                   <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   Download Template Excel
                 </Button>
-                <Button size="sm" onClick={() => fileRef.current?.click()}>
-                  <Upload className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  Import Excel / CSV
-                </Button>
+              </div>
+
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+                onChange={(e) => void handleFileChange(e)}
+                className="hidden"
+              />
+
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => fileRef.current?.click()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    fileRef.current?.click();
+                  }
+                }}
+                onDragOver={handleDragOver}
+                onDragLeave={handleDragLeave}
+                onDrop={(e) => void handleDrop(e)}
+                className={`rounded-[var(--radius-lg)] border-2 border-dashed p-8 text-center transition-colors cursor-pointer ${
+                  isDragging
+                    ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/5'
+                    : 'border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] hover:border-[var(--color-accent)]/60 hover:bg-[var(--color-surface-muted)]/60'
+                }`}
+              >
+                <div className="w-11 h-11 mx-auto mb-3 rounded-full bg-[var(--color-surface)] border border-[var(--color-border)] flex items-center justify-center text-[var(--color-accent)]">
+                  <Upload className="w-5 h-5" aria-hidden="true" />
+                </div>
+                <p className="text-sm font-semibold text-[var(--color-text)]">
+                  {isDragging
+                    ? 'Lepaskan file di sini'
+                    : 'Tarik & letakkan file Excel / CSV di sini'}
+                </p>
+                <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+                  atau <span className="underline font-medium text-[var(--color-text)]">klik untuk memilih file</span> (.xlsx / .csv)
+                </p>
               </div>
             </div>
           )}
@@ -706,15 +957,17 @@ export function ScheduleImportCard({
                       {members.map((slot) => (
                         <li
                           key={slot.id}
-                          className="flex items-center justify-between gap-1.5 text-xs"
+                          className="flex items-center justify-between gap-1 text-xs"
                         >
-                          <span className="font-medium text-[var(--color-text)] truncate">
-                            {slot.memberName}
-                          </span>
-                          <Badge
-                            variant={roleBadgeVariant(slot.defaultRole || 'PENILAI')}
-                            label={roleLabel(slot.defaultRole || 'PENILAI')}
-                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="font-medium text-[var(--color-text)] truncate">
+                              {slot.memberName}
+                            </p>
+                            <span className="text-[10px] text-[var(--color-text-muted)]">
+                              {roleLabel(slot.defaultRole || 'PENILAI')}
+                            </span>
+                          </div>
+                          {renderSlotActionMenu(slot, `today:${slot.id}`)}
                         </li>
                       ))}
                     </ul>
@@ -726,15 +979,17 @@ export function ScheduleImportCard({
         </Card>
       )}
 
-      {/* MANUAL SCHEDULE MODAL POP-UP */}
+      {/* MANUAL SCHEDULE MODAL (variant="info", 3 sections, single-expand scrollable Section 2) */}
       <Modal
         open={manualModalOpen}
+        variant="info"
         mode="drawer"
+        bodyScrollable={false}
         onClose={() => {
           if (!savingManual) setManualModalOpen(false);
         }}
         title={`Jadwal Manual · ${DAY_LABELS[manualDay]}`}
-        description="Atur asisten per shift beserta role bawaan. Akun asisten baru akan dibuat otomatis dengan password bawaan."
+        description="Susun daftar asisten per shift. Akun asisten baru dibuat otomatis."
         footer={
           <>
             <Button
@@ -759,7 +1014,7 @@ export function ScheduleImportCard({
         <form
           id="manual-schedule-form"
           onSubmit={(e) => void handleSaveManualSchedule(e)}
-          className="space-y-4 text-left"
+          className="flex flex-col flex-1 min-h-0 gap-4 text-left"
         >
           <datalist id="existing-aslab-names">
             {allMembers.map((m) => (
@@ -767,155 +1022,349 @@ export function ScheduleImportCard({
             ))}
           </datalist>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-medium text-[var(--color-text-muted)]">Hari</label>
-              <select
-                value={manualDay}
-                onChange={(e) => handleManualDayChange(e.target.value as ScheduleDayKey)}
-                className="h-9 px-2.5 text-xs font-medium rounded-[var(--radius-sm)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)]"
-              >
-                {DAY_KEYS.map((day) => (
-                  <option key={day} value={day}>
+          {/* SECTION 1: Hari (clickable buttons only, NO Nama Lab input) */}
+          <section className="shrink-0 space-y-2">
+            <p className="text-xs font-semibold text-[var(--color-text)]">Pilih Hari</p>
+            <div className="flex flex-wrap gap-1.5">
+              {DAY_KEYS.map((day) => {
+                const selected = manualDay === day;
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    onClick={() => handleManualDayChange(day)}
+                    className={`px-3 py-1.5 text-xs rounded-[var(--radius-sm)] border transition-colors cursor-pointer ${
+                      selected
+                        ? 'bg-[var(--color-accent)]/10 text-[var(--color-accent)] border-[var(--color-accent)]/40 font-semibold'
+                        : 'bg-[var(--color-surface)] text-[var(--color-text-muted)] border-[var(--color-border)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)]'
+                    }`}
+                  >
                     {DAY_LABELS[day]}
-                  </option>
-                ))}
-              </select>
+                  </button>
+                );
+              })}
             </div>
-            <Input
-              label="Nama Lab"
-              value={manualLabName}
-              onChange={(e) => setManualLabName(e.target.value)}
-              placeholder="LAB J322 (OFFLINE)"
-            />
-          </div>
+          </section>
 
-          <div className="space-y-2.5">
-            {manualShifts.map((shift) => (
-              <div
-                key={shift.shiftNumber}
-                className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] overflow-hidden"
-              >
-                {/* Shift header: Label + chevron dropdown + plus icon to add next shift */}
-                <div className="px-3 py-2 flex items-center justify-between gap-2 bg-[var(--color-surface)] border-b border-[var(--color-border)]">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-xs font-bold text-[var(--color-text)]">
-                      Shift {shift.shiftNumber}
-                    </span>
-                    <span className="text-[11px] font-mono text-[var(--color-text-subtle)]">
-                      {SHIFT_TIMES[shift.shiftNumber]}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleShiftExpand(shift.shiftNumber)}
-                      aria-label={shift.expanded ? `Tutup Shift ${shift.shiftNumber}` : `Buka Shift ${shift.shiftNumber}`}
-                      aria-expanded={shift.expanded}
-                      className="inline-flex items-center justify-center w-6 h-6 rounded-[var(--radius-sm)] text-[var(--color-text-muted)] hover:bg-[var(--color-surface-muted)] cursor-pointer"
-                    >
-                      {shift.expanded ? (
-                        <ChevronUp className="w-4 h-4" aria-hidden="true" />
-                      ) : (
-                        <ChevronDown className="w-4 h-4" aria-hidden="true" />
-                      )}
-                    </button>
-                    {canAddMoreShifts && (
+          {/* SECTION 2: Kelola Jadwal (ONLY scrollable section, single-expand accordion) */}
+          <section className="flex flex-col flex-1 min-h-0 gap-2 pt-3 border-t border-[var(--color-border)]">
+            <p className="shrink-0 text-xs font-semibold text-[var(--color-text)]">
+              Kelola Jadwal
+            </p>
+            <div className="flex-1 min-h-0 max-h-[42vh] overflow-y-auto space-y-2.5 pr-0.5">
+              {manualShifts.map((shift) => {
+                const isExpanded = expandedShiftNum === shift.shiftNumber;
+                return (
+                  <div
+                    key={shift.shiftNumber}
+                    className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] overflow-hidden"
+                  >
+                    {/* Shift header: justify-between -> Left: chevron + Shift N | Right: + Tambah Shift */}
+                    <div className="px-3 py-2 flex items-center justify-between gap-2 bg-[var(--color-surface)] border-b border-[var(--color-border)]">
                       <button
                         type="button"
-                        onClick={handleAddNextShift}
-                        title="Tambah shift berikutnya"
-                        aria-label="Tambah shift berikutnya"
-                        className="inline-flex items-center justify-center w-6 h-6 rounded-[var(--radius-sm)] bg-[var(--color-accent)] text-[var(--color-accent-text)] hover:opacity-90 cursor-pointer"
+                        onClick={() => handleToggleShiftExpand(shift.shiftNumber)}
+                        aria-expanded={isExpanded}
+                        className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
                       >
-                        <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                        {isExpanded ? (
+                          <ChevronUp className="w-4 h-4 text-[var(--color-text-muted)] shrink-0" aria-hidden="true" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4 text-[var(--color-text-muted)] shrink-0" aria-hidden="true" />
+                        )}
+                        <span className="text-xs font-bold text-[var(--color-text)]">
+                          Shift {shift.shiftNumber}
+                        </span>
+                        <span className="text-[11px] font-mono text-[var(--color-text-subtle)]">
+                          {SHIFT_TIMES[shift.shiftNumber]}
+                        </span>
                       </button>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {canAddMoreShifts && (
+                          <button
+                            type="button"
+                            onClick={handleAddNextShift}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-[var(--radius-sm)] border border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>Tambah Shift</span>
+                          </button>
+                        )}
+                        {manualShifts.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveShift(shift.shiftNumber)}
+                            title={`Hapus Shift ${shift.shiftNumber}`}
+                            aria-label={`Hapus Shift ${shift.shiftNumber}`}
+                            className="inline-flex items-center justify-center w-7 h-7 rounded-[var(--radius-sm)] text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-surface-muted)] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="p-3 space-y-2">
+                        {shift.members.map((member, mIdx) => (
+                          <div key={member.uid} className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              list="existing-aslab-names"
+                              value={member.name}
+                              onChange={(e) =>
+                                handleUpdateMemberField(shift.shiftNumber, member.uid, {
+                                  name: e.target.value,
+                                })
+                              }
+                              placeholder={`Nama asisten ${mIdx + 1}`}
+                              className="flex-1 min-w-0 h-8 px-2.5 text-xs rounded-[var(--radius-sm)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)]"
+                            />
+                            <select
+                              aria-label={`Role asisten ${mIdx + 1} Shift ${shift.shiftNumber}`}
+                              value={member.role}
+                              onChange={(e) =>
+                                handleUpdateMemberField(shift.shiftNumber, member.uid, {
+                                  role: e.target.value as ScheduleRole,
+                                })
+                              }
+                              className="w-24 h-8 px-2 text-xs font-medium rounded-[var(--radius-sm)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)]"
+                            >
+                              <option value="PJ">PJ</option>
+                              <option value="PJL">PJL</option>
+                              <option value="PENILAI">Penilai</option>
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveMemberRow(shift.shiftNumber, member.uid)}
+                              title="Hapus baris asisten"
+                              aria-label="Hapus baris asisten"
+                              className="inline-flex items-center justify-center w-8 h-8 rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-surface-muted)] shrink-0 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleAddMemberRow(shift.shiftNumber)}
+                              title="Tambah asisten di shift ini"
+                              aria-label="Tambah asisten di shift ini"
+                              className="inline-flex items-center justify-center w-8 h-8 rounded-[var(--radius-sm)] border border-[var(--color-border-strong)]/40 bg-[var(--color-surface)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] shrink-0 cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
                     )}
                   </div>
+                );
+              })}
+            </div>
+          </section>
 
-                  {manualShifts.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveShift(shift.shiftNumber)}
-                      title={`Hapus Shift ${shift.shiftNumber}`}
-                      aria-label={`Hapus Shift ${shift.shiftNumber}`}
-                      className="inline-flex items-center justify-center w-6 h-6 rounded-[var(--radius-sm)] text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-surface-muted)] cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
+          {/* SECTION 3: Information-only default password notice */}
+          <section className="shrink-0 pt-3 border-t border-[var(--color-border)]">
+            <div className="flex items-start gap-2.5 p-3 rounded-[var(--radius-md)] border border-[var(--color-info-border)] bg-[var(--color-info-soft)] text-xs text-[var(--color-text)]">
+              <Info className="w-4 h-4 text-[var(--color-info)] shrink-0 mt-0.5" aria-hidden="true" />
+              <p className="leading-relaxed">
+                Password bawaan untuk akun asisten baru adalah{' '}
+                <strong className="font-mono">asisten</strong>.
+              </p>
+            </div>
+          </section>
+        </form>
+      </Modal>
 
-                {/* Shift body: Name + Role rows with Trash + Plus icons */}
-                {shift.expanded && (
-                  <div className="p-3 space-y-2">
-                    {shift.members.map((member, mIdx) => (
-                      <div key={member.uid} className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          list="existing-aslab-names"
-                          value={member.name}
-                          onChange={(e) =>
-                            handleUpdateMemberField(shift.shiftNumber, member.uid, {
-                              name: e.target.value,
-                            })
-                          }
-                          placeholder={`Nama asisten ${mIdx + 1}`}
-                          className="flex-1 min-w-0 h-8 px-2.5 text-xs rounded-[var(--radius-sm)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)]"
-                        />
-                        <select
-                          aria-label={`Role asisten ${mIdx + 1} Shift ${shift.shiftNumber}`}
-                          value={member.role}
-                          onChange={(e) =>
-                            handleUpdateMemberField(shift.shiftNumber, member.uid, {
-                              role: e.target.value as ScheduleRole,
-                            })
-                          }
-                          className="w-24 h-8 px-2 text-xs font-medium rounded-[var(--radius-sm)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)]"
-                        >
-                          <option value="PJ">PJ</option>
-                          <option value="PJL">PJL</option>
-                          <option value="PENILAI">Penilai</option>
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveMemberRow(shift.shiftNumber, member.uid)}
-                          title="Hapus baris asisten"
-                          aria-label="Hapus baris asisten"
-                          className="inline-flex items-center justify-center w-8 h-8 rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-surface-muted)] shrink-0 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleAddMemberRow(shift.shiftNumber)}
-                          title="Tambah asisten di shift ini"
-                          aria-label="Tambah asisten di shift ini"
-                          className="inline-flex items-center justify-center w-8 h-8 rounded-[var(--radius-sm)] bg-[var(--color-accent)] text-[var(--color-accent-text)] hover:opacity-90 shrink-0 cursor-pointer"
-                        >
-                          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
+      {/* RESET PASSWORD MODAL (from 3-dots menu) */}
+      <Modal
+        open={Boolean(resetPwSlot)}
+        variant="info"
+        mode="dialog"
+        onClose={() => {
+          if (!savingPw) {
+            setResetPwSlot(null);
+            setNewPasswordInput('');
+            setShowNewPw(false);
+          }
+        }}
+        title="Reset Password Asisten"
+        description={
+          resetPwSlot ? `Atur password baru untuk ${resetPwSlot.memberName}.` : undefined
+        }
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={savingPw}
+              onClick={() => {
+                setResetPwSlot(null);
+                setNewPasswordInput('');
+                setShowNewPw(false);
+              }}
+            >
+              Batal
+            </Button>
+            <Button
+              size="sm"
+              type="submit"
+              form="slot-reset-password-form"
+              loading={savingPw}
+            >
+              <Save className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              Simpan Password
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="slot-reset-password-form"
+          onSubmit={(e) => void handleSaveResetPassword(e)}
+          className="space-y-3 text-left"
+        >
+          <Input
+            label="Password Baru"
+            type={showNewPw ? 'text' : 'password'}
+            value={newPasswordInput}
+            onChange={(e) => setNewPasswordInput(e.target.value)}
+            placeholder="Minimal 4 karakter"
+            autoFocus
+            required
+            rightSlot={
+              <button
+                type="button"
+                onClick={() => setShowNewPw((v) => !v)}
+                aria-label={showNewPw ? 'Sembunyikan password' : 'Lihat password'}
+                className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-text-subtle)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
+              >
+                {showNewPw ? (
+                  <EyeOff className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <Eye className="w-4 h-4" aria-hidden="true" />
                 )}
-              </div>
-            ))}
-          </div>
+              </button>
+            }
+          />
+        </form>
+      </Modal>
 
-          <div className="pt-2 border-t border-[var(--color-border)] space-y-2.5">
-            <Input
-              label="Password Bawaan (untuk akun asisten baru)"
-              value={manualPassword}
-              onChange={(e) => setManualPassword(e.target.value)}
-              placeholder="asisten"
-            />
-            <label className="flex items-center gap-2 text-xs text-[var(--color-text-muted)] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={manualResetPw}
-                onChange={(e) => setManualResetPw(e.target.checked)}
-              />
-              Reset juga password akun asisten yang sudah ada sebelumnya
-            </label>
+      {/* RENAME ASSISTANT MODAL (from 3-dots menu) */}
+      <Modal
+        open={Boolean(renameSlot)}
+        variant="info"
+        mode="dialog"
+        onClose={() => {
+          if (!savingRename) {
+            setRenameSlot(null);
+            setRenameInput('');
+          }
+        }}
+        title="Ganti Nama Asisten"
+        description={
+          renameSlot ? `Perbarui nama tampilan untuk ${renameSlot.memberName}.` : undefined
+        }
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={savingRename}
+              onClick={() => {
+                setRenameSlot(null);
+                setRenameInput('');
+              }}
+            >
+              Batal
+            </Button>
+            <Button
+              size="sm"
+              type="submit"
+              form="slot-rename-form"
+              loading={savingRename}
+            >
+              <Save className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              Simpan Nama
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="slot-rename-form"
+          onSubmit={(e) => void handleSaveRename(e)}
+          className="space-y-3 text-left"
+        >
+          <Input
+            label="Nama Baru"
+            value={renameInput}
+            onChange={(e) => setRenameInput(e.target.value)}
+            placeholder="Masukkan nama asisten"
+            autoFocus
+            required
+          />
+        </form>
+      </Modal>
+
+      {/* MOVE SHIFT MODAL (from 3-dots menu) */}
+      <Modal
+        open={Boolean(moveSlot)}
+        variant="info"
+        mode="dialog"
+        onClose={() => {
+          if (!savingMove) setMoveSlot(null);
+        }}
+        title="Pindah Shift"
+        description={
+          moveSlot
+            ? `Pindahkan ${moveSlot.memberName} dari Shift ${moveSlot.shiftNumber} (${DAY_LABELS[moveSlot.dayKey]}).`
+            : undefined
+        }
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={savingMove}
+              onClick={() => setMoveSlot(null)}
+            >
+              Batal
+            </Button>
+            <Button
+              size="sm"
+              type="submit"
+              form="slot-move-shift-form"
+              loading={savingMove}
+            >
+              <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              Pindahkan
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="slot-move-shift-form"
+          onSubmit={(e) => void handleSaveMoveShift(e)}
+          className="space-y-3 text-left"
+        >
+          <p className="text-xs font-medium text-[var(--color-text-muted)]">Pilih Shift Tujuan</p>
+          <div className="grid grid-cols-5 gap-2">
+            {[1, 2, 3, 4, 5].map((sn) => {
+              const selected = moveTargetShift === sn;
+              return (
+                <button
+                  key={sn}
+                  type="button"
+                  onClick={() => setMoveTargetShift(sn)}
+                  className={`h-10 rounded-[var(--radius-sm)] border text-xs font-semibold transition-colors cursor-pointer ${
+                    selected
+                      ? 'bg-[var(--color-accent)]/10 text-[var(--color-accent)] border-[var(--color-accent)]/40'
+                      : 'bg-[var(--color-surface)] text-[var(--color-text)] border-[var(--color-border)] hover:bg-[var(--color-surface-muted)]'
+                  }`}
+                >
+                  Shift {sn}
+                </button>
+              );
+            })}
           </div>
         </form>
       </Modal>
@@ -923,6 +1372,7 @@ export function ScheduleImportCard({
       {/* Preview & Confirm Import Modal */}
       <Modal
         open={importModalOpen}
+        variant="info"
         onClose={() => {
           if (!importing) setImportModalOpen(false);
         }}
@@ -1006,8 +1456,8 @@ export function ScheduleImportCard({
 
             <Input
               label="Password Bawaan (untuk akun asisten baru)"
-              value={defaultPassword}
-              onChange={(e) => setDefaultPassword(e.target.value)}
+              value={importPassword}
+              onChange={(e) => setImportPassword(e.target.value)}
               placeholder="asisten"
             />
 

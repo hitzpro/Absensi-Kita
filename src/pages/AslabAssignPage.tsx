@@ -3,21 +3,14 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   ClipboardCheck,
   Coffee,
   Copy,
   Download,
-  Eye,
-  EyeOff,
-  KeyRound,
   MoreVertical,
   RefreshCw,
   RotateCcw,
-  Save,
   SlidersHorizontal,
-  UserPlus,
   Users,
 } from 'lucide-react';
 import { Badge } from '../components/ui/Badge';
@@ -78,8 +71,6 @@ interface AslabDayStateResponse {
   attendances: AslabAttendanceEntry[];
   archive: AslabDailyArchive;
 }
-
-const ASSISTANTS_PAGE_SIZE = 5;
 
 type DraftRole = AslabRole | '';
 type AttendeeFilterMode = 'all' | 'present' | 'late';
@@ -180,27 +171,6 @@ export function AslabAssignPage({
   const [modalIsBackup, setModalIsBackup] = useState(false);
   const [modalBackupNote, setModalBackupNote] = useState('');
   const [modalRowLabel, setModalRowLabel] = useState('');
-
-  // Passive modal triggers for Daftar Asisten tab
-  const [addAssistantModalOpen, setAddAssistantModalOpen] = useState(false);
-  const [assistantListModalOpen, setAssistantListModalOpen] = useState(false);
-
-  // Simple Add Assistant form (ONLY Nama + Password)
-  const [newAslabName, setNewAslabName] = useState('');
-  const [newAslabPassword, setNewAslabPassword] = useState('');
-  const [showNewPassword, setShowNewPassword] = useState(false);
-  const [addingAslab, setAddingAslab] = useState(false);
-
-  // Paginated Assistants Table + Edit Password Modal
-  const [assistantsPage, setAssistantsPage] = useState(1);
-  const [editingPasswordMember, setEditingPasswordMember] = useState<{
-    id: number;
-    name: string;
-    code: string;
-  } | null>(null);
-  const [editPasswordInput, setEditPasswordInput] = useState('');
-  const [showEditPassword, setShowEditPassword] = useState(false);
-  const [savingEditPassword, setSavingEditPassword] = useState(false);
 
   useEffect(() => {
     if (externalDate) {
@@ -825,148 +795,6 @@ export function AslabAssignPage({
     }
   };
 
-  const handleAddSimpleAssistant = async (e: FormEvent) => {
-    e.preventDefault();
-    const name = newAslabName.trim();
-    const password = newAslabPassword;
-    if (name.length < 2 || password.length < 4) {
-      pushToast({
-        type: 'warning',
-        title: 'Lengkapi data asisten',
-        message: 'Nama (min. 2 huruf) dan Password (min. 4 karakter) wajib diisi.',
-      });
-      return;
-    }
-    setAddingAslab(true);
-    try {
-      const res = await apiRequest<{
-        assistant: { id: number; name: string; code: string; username: string };
-      }>('/aslab/assistants', {
-        method: 'POST',
-        body: { name, password },
-      });
-      const created = res.data.assistant;
-      pushToast({
-        type: 'success',
-        title: 'Asisten berhasil didaftarkan',
-        message: `${created.name} bisa langsung login menggunakan nama & password.`,
-      });
-      setNewAslabName('');
-      setNewAslabPassword('');
-      setShowNewPassword(false);
-      setAddAssistantModalOpen(false);
-      invalidateCachePrefix('aslab_day:');
-      invalidateCache('dashboard_snapshot');
-      await loadDayData(selectedDate, true);
-    } catch (err) {
-      pushToast({
-        type: 'error',
-        title: 'Gagal mendaftarkan asisten',
-        message: err instanceof ApiError ? err.message : undefined,
-      });
-    } finally {
-      setAddingAslab(false);
-    }
-  };
-
-  const handleSaveEditedPassword = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!editingPasswordMember) return;
-    const password = editPasswordInput;
-    if (password.length < 4) {
-      pushToast({
-        type: 'warning',
-        title: 'Password terlalu pendek',
-        message: 'Password baru minimal 4 karakter.',
-      });
-      return;
-    }
-    setSavingEditPassword(true);
-    try {
-      await apiRequest(`/aslab/assistants/${editingPasswordMember.id}/password`, {
-        method: 'PUT',
-        body: { password },
-      });
-      pushToast({
-        type: 'success',
-        title: 'Password diperbarui',
-        message: `Password untuk ${editingPasswordMember.name} berhasil diubah.`,
-      });
-      setEditingPasswordMember(null);
-      setEditPasswordInput('');
-      setShowEditPassword(false);
-    } catch (err) {
-      pushToast({
-        type: 'error',
-        title: 'Gagal mengubah password',
-        message: err instanceof ApiError ? err.message : undefined,
-      });
-    } finally {
-      setSavingEditPassword(false);
-    }
-  };
-
-  const allAssistants = useMemo(() => dayState?.allMembers || [], [dayState?.allMembers]);
-  const totalAssistantPages = Math.max(1, Math.ceil(allAssistants.length / ASSISTANTS_PAGE_SIZE));
-  const safeAssistantsPage = Math.min(assistantsPage, totalAssistantPages);
-  const paginatedAssistants = useMemo(() => {
-    const start = (safeAssistantsPage - 1) * ASSISTANTS_PAGE_SIZE;
-    return allAssistants.slice(start, start + ASSISTANTS_PAGE_SIZE);
-  }, [allAssistants, safeAssistantsPage]);
-
-  const assistantColumns = useMemo<
-    Array<
-      TableColumn<{
-        id: number;
-        name: string;
-        code: string;
-        username?: string;
-        isAdmin?: boolean;
-        isActive: boolean;
-      }>
-    >
-  >(
-    () => [
-      {
-        key: 'name',
-        header: 'Nama',
-        render: (row) => (
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="font-mono text-[11px] text-[var(--color-text-subtle)] shrink-0">
-              #{row.code}
-            </span>
-            <span className="font-medium text-[var(--color-text)] truncate">{row.name}</span>
-          </div>
-        ),
-      },
-      {
-        key: 'password',
-        header: 'Password',
-        align: 'right',
-        render: (row) => (
-          <div className="inline-flex items-center justify-end gap-2">
-            <span className="font-mono text-xs tracking-widest text-[var(--color-text-muted)] select-none hidden sm:inline">
-              ••••••••
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setEditingPasswordMember({ id: row.id, name: row.name, code: row.code });
-                setEditPasswordInput('');
-                setShowEditPassword(false);
-              }}
-            >
-              <KeyRound className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              Ubah
-            </Button>
-          </div>
-        ),
-      },
-    ],
-    []
-  );
-
   // 4-Column Active Inline Assign Table:
   // 1) Asisten, 2) Jam Masuk & Shift ("07:53 · 1"), 3) Status, 4) Role dropdown + 3-dots backup button
   const attendeeColumns = useMemo<Array<TableColumn<AttendeeTableRow>>>(
@@ -1098,17 +926,17 @@ export function AslabAssignPage({
         <div
           role="tablist"
           aria-label="Tab Assign Aslab"
-          className="inline-flex items-center gap-1 p-1 rounded-[var(--radius-md)] bg-[var(--color-bg)] border border-[var(--color-border)]"
+          className="inline-flex items-center gap-1 p-1 rounded-[var(--radius-md)] bg-[var(--color-surface-muted)] border border-[var(--color-border)]"
         >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'main'}
             onClick={() => setActiveTab('main')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
               activeTab === 'main'
-                ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] font-semibold'
-                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                ? 'bg-[var(--color-surface)] text-[var(--color-text)] font-semibold shadow-xs border border-[var(--color-border)]'
+                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
             }`}
           >
             <ClipboardCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -1119,10 +947,10 @@ export function AslabAssignPage({
             role="tab"
             aria-selected={activeTab === 'assistants'}
             onClick={() => setActiveTab('assistants')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
               activeTab === 'assistants'
-                ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] font-semibold'
-                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                ? 'bg-[var(--color-surface)] text-[var(--color-text)] font-semibold shadow-xs border border-[var(--color-border)]'
+                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
             }`}
           >
             <Users className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -1185,7 +1013,7 @@ export function AslabAssignPage({
                         isActive
                           ? s.isBreak
                             ? 'bg-[var(--color-warning-soft)] text-[var(--color-warning)] border-[var(--color-warning-border)]'
-                            : 'bg-[var(--color-accent)] text-[var(--color-accent-text)] border-[var(--color-accent)]'
+                            : 'bg-[var(--color-accent)]/10 text-[var(--color-accent)] border-[var(--color-accent)]/40'
                           : canClick
                             ? 'bg-[var(--color-surface)] text-[var(--color-text)] border-[var(--color-border)] hover:border-[var(--color-border-strong)] cursor-pointer'
                             : 'bg-[var(--color-surface)] text-[var(--color-text-muted)] border-[var(--color-border)] opacity-60 cursor-not-allowed'
@@ -1205,13 +1033,7 @@ export function AslabAssignPage({
                           </span>
                         ) : (
                           savedCount > 0 && (
-                            <span
-                              className={`inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded-full ${
-                                isActive
-                                  ? 'bg-white/20 text-[var(--color-accent-text)]'
-                                  : 'bg-[var(--color-success-soft)] text-[var(--color-success)]'
-                              }`}
-                            >
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-[var(--color-success-soft)] text-[var(--color-success)]">
                               <CheckCircle2 className="w-2.5 h-2.5" aria-hidden="true" />
                               {savedCount}
                             </span>
@@ -1220,7 +1042,7 @@ export function AslabAssignPage({
                       </div>
                       <span
                         className={`block text-[10px] font-mono tabular-nums mt-0.5 ${
-                          isActive && !s.isBreak ? 'opacity-85' : 'text-[var(--color-text-subtle)]'
+                          isActive && !s.isBreak ? 'text-[var(--color-accent)]/80' : 'text-[var(--color-text-subtle)]'
                         }`}
                       >
                         {s.startTime}–{s.endTime}
@@ -1395,7 +1217,7 @@ export function AslabAssignPage({
                       <div
                         role="group"
                         aria-label="Filter daftar asisten"
-                        className="inline-flex items-center gap-1 p-0.5 rounded-[var(--radius-sm)] bg-[var(--color-bg)] border border-[var(--color-border)] font-normal"
+                        className="inline-flex items-center gap-1 p-0.5 rounded-[var(--radius-sm)] bg-[var(--color-surface-muted)] border border-[var(--color-border)] font-normal"
                       >
                         {(
                           [
@@ -1412,8 +1234,8 @@ export function AslabAssignPage({
                               onClick={() => setAttendeeFilter(tab.id)}
                               className={`px-2 py-1 text-[11px] rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
                                 active
-                                  ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] font-semibold'
-                                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                                  ? 'bg-[var(--color-surface)] text-[var(--color-text)] font-semibold shadow-xs border border-[var(--color-border)]'
+                                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
                               }`}
                             >
                               {tab.label}
@@ -1506,26 +1328,6 @@ export function AslabAssignPage({
               void loadSchedules();
             }}
           />
-
-          {/* Passive buttons opening Modals for Daftarkan Asisten Baru & Daftar Asisten */}
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setAddAssistantModalOpen(true)}
-            >
-              <UserPlus className="w-4 h-4 shrink-0" aria-hidden="true" />
-              Daftarkan Asisten Baru
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setAssistantListModalOpen(true)}
-            >
-              <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
-              Daftar Asisten ({allAssistants.length})
-            </Button>
-          </div>
         </div>
       )}
 
@@ -1575,8 +1377,8 @@ export function AslabAssignPage({
                     onClick={() => setRowsCount(n)}
                     className={`h-10 rounded-[var(--radius-sm)] border text-sm font-mono font-bold transition-colors cursor-pointer ${
                       selected
-                        ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] border-[var(--color-accent)]'
-                        : 'bg-[var(--color-surface)] text-[var(--color-text)] border-[var(--color-border-strong)]/40 hover:border-[var(--color-accent)]'
+                        ? 'bg-[var(--color-accent)]/10 text-[var(--color-accent)] border-[var(--color-accent)]/40'
+                        : 'bg-[var(--color-surface)] text-[var(--color-text)] border-[var(--color-border-strong)]/40 hover:border-[var(--color-accent)]/60'
                     }`}
                   >
                     {n}
@@ -1704,216 +1506,6 @@ export function AslabAssignPage({
               placeholder="Kosongkan untuk otomatis (mis. A, B, E1)"
             />
           )}
-        </form>
-      </Modal>
-
-      {/* MODAL: DAFTARKAN ASISTEN BARU (Passive button trigger) */}
-      <Modal
-        open={addAssistantModalOpen}
-        variant="info"
-        mode="dialog"
-        onClose={() => {
-          if (!addingAslab) setAddAssistantModalOpen(false);
-        }}
-        title="Daftarkan Asisten Baru"
-        description="Cukup isi nama dan password agar asisten langsung bisa login dan scan QR."
-        footer={
-          <>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={addingAslab}
-              onClick={() => setAddAssistantModalOpen(false)}
-            >
-              Batal
-            </Button>
-            <Button
-              type="submit"
-              form="add-simple-aslab-form"
-              size="sm"
-              loading={addingAslab}
-            >
-              <UserPlus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              Daftar Asisten
-            </Button>
-          </>
-        }
-      >
-        <form
-          id="add-simple-aslab-form"
-          onSubmit={(e) => void handleAddSimpleAssistant(e)}
-          className="space-y-3.5 text-left"
-        >
-          <Input
-            label="Nama"
-            value={newAslabName}
-            onChange={(e) => setNewAslabName(e.target.value)}
-            placeholder="Masukkan nama asisten"
-            autoFocus
-            required
-          />
-          <Input
-            label="Password"
-            type={showNewPassword ? 'text' : 'password'}
-            value={newAslabPassword}
-            onChange={(e) => setNewAslabPassword(e.target.value)}
-            placeholder="Minimal 4 karakter"
-            required
-            rightSlot={
-              <button
-                type="button"
-                onClick={() => setShowNewPassword((v) => !v)}
-                aria-label={showNewPassword ? 'Sembunyikan password' : 'Lihat password'}
-                className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-text-subtle)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
-              >
-                {showNewPassword ? (
-                  <EyeOff className="w-4 h-4" aria-hidden="true" />
-                ) : (
-                  <Eye className="w-4 h-4" aria-hidden="true" />
-                )}
-              </button>
-            }
-          />
-        </form>
-      </Modal>
-
-      {/* MODAL: DAFTAR ASISTEN & PASSWORD (Passive button trigger) */}
-      <Modal
-        open={assistantListModalOpen}
-        variant="info"
-        mode="drawer"
-        onClose={() => setAssistantListModalOpen(false)}
-        title={`Daftar Asisten (${allAssistants.length})`}
-        description="Edit password apabila asisten lupa kata sandi akunnya."
-        footer={
-          <Button variant="outline" size="sm" onClick={() => setAssistantListModalOpen(false)}>
-            Tutup
-          </Button>
-        }
-      >
-        {allAssistants.length === 0 ? (
-          <div className="py-6 flex flex-col items-center text-center gap-3">
-            <StoryIllustration variant="empty" className="w-36" />
-            <p className="text-xs text-[var(--color-text-muted)]">
-              Belum ada asisten yang terdaftar.
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-3 text-left">
-            <Table
-              columns={assistantColumns}
-              rows={paginatedAssistants}
-              rowKey={(r) => r.id}
-              emptyText="Belum ada asisten yang terdaftar."
-            />
-
-            {allAssistants.length > ASSISTANTS_PAGE_SIZE && (
-              <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-1">
-                <span className="text-xs text-[var(--color-text-muted)]">
-                  Menampilkan {(safeAssistantsPage - 1) * ASSISTANTS_PAGE_SIZE + 1}–
-                  {Math.min(safeAssistantsPage * ASSISTANTS_PAGE_SIZE, allAssistants.length)} dari{' '}
-                  {allAssistants.length} asisten
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={safeAssistantsPage <= 1}
-                    onClick={() => setAssistantsPage((p) => Math.max(1, p - 1))}
-                    aria-label="Halaman sebelumnya"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  </Button>
-                  <span className="px-2.5 text-xs font-mono text-[var(--color-text-muted)]">
-                    {safeAssistantsPage} / {totalAssistantPages}
-                  </span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={safeAssistantsPage >= totalAssistantPages}
-                    onClick={() =>
-                      setAssistantsPage((p) => Math.min(totalAssistantPages, p + 1))
-                    }
-                    aria-label="Halaman berikutnya"
-                  >
-                    <ChevronRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  </Button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </Modal>
-
-      {/* EDIT ASSISTANT PASSWORD MODAL */}
-      <Modal
-        open={Boolean(editingPasswordMember)}
-        variant="info"
-        mode="dialog"
-        onClose={() => {
-          setEditingPasswordMember(null);
-          setEditPasswordInput('');
-          setShowEditPassword(false);
-        }}
-        title="Ubah Password Asisten"
-        description={
-          editingPasswordMember
-            ? `Atur password baru untuk ${editingPasswordMember.name} (#${editingPasswordMember.code}).`
-            : undefined
-        }
-        footer={
-          <>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setEditingPasswordMember(null);
-                setEditPasswordInput('');
-                setShowEditPassword(false);
-              }}
-            >
-              Batal
-            </Button>
-            <Button
-              size="sm"
-              type="submit"
-              form="edit-aslab-password-form"
-              loading={savingEditPassword}
-            >
-              <Save className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              Simpan Password
-            </Button>
-          </>
-        }
-      >
-        <form
-          id="edit-aslab-password-form"
-          onSubmit={(e) => void handleSaveEditedPassword(e)}
-          className="space-y-3 text-left"
-        >
-          <Input
-            label="Password Baru"
-            type={showEditPassword ? 'text' : 'password'}
-            value={editPasswordInput}
-            onChange={(e) => setEditPasswordInput(e.target.value)}
-            placeholder="Minimal 4 karakter"
-            autoFocus
-            required
-            rightSlot={
-              <button
-                type="button"
-                onClick={() => setShowEditPassword((v) => !v)}
-                aria-label={showEditPassword ? 'Sembunyikan password' : 'Lihat password'}
-                className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-text-subtle)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
-              >
-                {showEditPassword ? (
-                  <EyeOff className="w-4 h-4" aria-hidden="true" />
-                ) : (
-                  <Eye className="w-4 h-4" aria-hidden="true" />
-                )}
-              </button>
-            }
-          />
         </form>
       </Modal>
 

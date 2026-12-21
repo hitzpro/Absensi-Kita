@@ -844,6 +844,34 @@ export const aslabRepository = {
     };
   },
 
+  async updateAssistantName(
+    memberId: number,
+    newName: string
+  ): Promise<{ id: number; name: string; code: string }> {
+    const db = getDb();
+    const cleanName = newName.trim().replace(/\s+/g, ' ').slice(0, 100);
+    if (cleanName.length < 2) {
+      throw new Error('INVALID_NAME');
+    }
+    const existing = await db.query<{ id: number; code: string }>(
+      'SELECT id, code FROM members WHERE id = ? LIMIT 1',
+      [memberId]
+    );
+    if (existing.length === 0) {
+      throw new Error('ASSISTANT_NOT_FOUND');
+    }
+    await db.execute('UPDATE members SET name = ? WHERE id = ?', [cleanName, memberId]);
+    try {
+      await db.execute('UPDATE aslab_schedules SET assistant_name = ? WHERE member_id = ?', [
+        cleanName,
+        memberId,
+      ]);
+    } catch {
+      // ignore if table not present
+    }
+    return { id: Number(existing[0].id), name: cleanName, code: existing[0].code };
+  },
+
   async createPasswordResetRequest(input: {
     name: string;
     phone: string;

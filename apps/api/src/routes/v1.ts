@@ -3427,6 +3427,51 @@ v1Router.put(
 );
 
 v1Router.put(
+  '/aslab/assistants/:memberId/name',
+  requireAdminAuth,
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const memberId = Number(req.params.memberId);
+      const body = req.body as { name?: unknown } | undefined;
+      const name = typeof body?.name === 'string' ? body.name.trim() : '';
+
+      if (!Number.isSafeInteger(memberId) || memberId <= 0 || name.length < 2) {
+        res.status(400).json({
+          ok: false,
+          data: null,
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Nama baru minimal 2 karakter wajib diisi.',
+          },
+        });
+        return;
+      }
+
+      const updated = await aslabRepository.updateAssistantName(memberId, name);
+      if (req.admin) {
+        await systemRepository.logAudit(
+          req.admin.sub,
+          'ASLAB_ASSISTANT_RENAMED',
+          `${updated.code}:${updated.name}`
+        );
+      }
+      res.json({ ok: true, data: { assistant: updated }, error: null });
+    } catch (err) {
+      if ((err as Error).message === 'ASSISTANT_NOT_FOUND') {
+        res.status(404).json({
+          ok: false,
+          data: null,
+          error: { code: 'NOT_FOUND', message: 'Asisten tidak ditemukan.' },
+        });
+        return;
+      }
+      next(err);
+    }
+  }
+);
+
+v1Router.put(
   '/aslab/assistants/:memberId/admin-role',
   requireAdminAuth,
   async (_req: AuthenticatedRequest, res) => {
@@ -3841,6 +3886,42 @@ v1Router.post('/aslab/schedules/slot', requireAdminAuth, async (req, res, next) 
       });
       return;
     }
+    next(err);
+  }
+});
+
+v1Router.put('/aslab/schedules/slot/:id/move', requireAdminAuth, async (req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const id = Number(req.params.id);
+    const body = (req.body || {}) as { shiftNumber?: unknown };
+    const shiftNumber = Number(body.shiftNumber);
+    if (
+      !Number.isInteger(id) ||
+      id <= 0 ||
+      !Number.isInteger(shiftNumber) ||
+      shiftNumber < 1 ||
+      shiftNumber > 5
+    ) {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: { code: 'VALIDATION_ERROR', message: 'ID slot atau nomor shift tidak valid.' },
+      });
+      return;
+    }
+    const moved = await aslabScheduleRepository.moveScheduleSlot(id, shiftNumber);
+    if (!moved) {
+      res.status(404).json({
+        ok: false,
+        data: null,
+        error: { code: 'NOT_FOUND', message: 'Slot jadwal tidak ditemukan.' },
+      });
+      return;
+    }
+    const scheduleState = await aslabScheduleRepository.getAllSchedules();
+    res.json({ ok: true, data: { moved: true, scheduleState }, error: null });
+  } catch (err) {
     next(err);
   }
 });

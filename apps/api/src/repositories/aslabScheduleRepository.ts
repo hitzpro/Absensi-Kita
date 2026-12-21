@@ -146,9 +146,10 @@ async function getGraceMinutesSetting(): Promise<number> {
   const raw = await systemRepository.getSetting('aslab_settings');
   if (!raw) return 10;
   try {
-    const parsed = JSON.parse(raw) as { atLateGraceMinutes?: unknown };
-    const n = Number(parsed?.atLateGraceMinutes);
-    if (Number.isFinite(n) && n >= 1 && n <= 60) return Math.floor(n);
+    const parsed = JSON.parse(raw) as { lateLimitMinutes?: unknown; atLateGraceMinutes?: unknown };
+    const candidate = parsed?.lateLimitMinutes ?? parsed?.atLateGraceMinutes;
+    const n = Number(candidate);
+    if (Number.isFinite(n) && n >= 1 && n <= 120) return Math.floor(n);
     return 10;
   } catch {
     return 10;
@@ -553,6 +554,19 @@ export const aslabScheduleRepository = {
       assistantName: member.name,
       defaultRole,
     };
+  },
+
+  async moveScheduleSlot(slotId: number, targetShiftNumber: number): Promise<boolean> {
+    const db = getDb();
+    if (!Number.isInteger(targetShiftNumber) || targetShiftNumber < 1 || targetShiftNumber > 5) {
+      throw new Error('INVALID_SHIFT');
+    }
+    const timeRange = SHIFT_DEFAULT_TIMES[targetShiftNumber]?.timeRange || '';
+    const res = await db.execute(
+      'UPDATE aslab_schedules SET shift_number = ?, time_range = ? WHERE id = ?',
+      [targetShiftNumber, timeRange, slotId]
+    );
+    return res.rowCount > 0;
   },
 
   async deleteScheduleSlot(slotId: number): Promise<boolean> {
