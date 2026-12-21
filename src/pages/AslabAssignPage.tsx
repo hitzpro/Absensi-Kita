@@ -3,6 +3,7 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
+  ChevronDown,
   ClipboardCheck,
   Coffee,
   Copy,
@@ -10,6 +11,7 @@ import {
   MoreVertical,
   RefreshCw,
   RotateCcw,
+  Search,
   SlidersHorizontal,
   Users,
 } from 'lucide-react';
@@ -73,7 +75,7 @@ interface AslabDayStateResponse {
 }
 
 type DraftRole = AslabRole | '';
-type AttendeeFilterMode = 'all' | 'present' | 'late';
+type AttendeeFilterMode = 'all' | 'present' | 'late' | 'absent';
 
 interface InlineOverride {
   role?: DraftRole;
@@ -169,7 +171,9 @@ export function AslabAssignPage({
   // Row 3-dots Settings / Backup Modal state
   const [settingsRow, setSettingsRow] = useState<AttendeeTableRow | null>(null);
   const [modalIsBackup, setModalIsBackup] = useState(false);
-  const [modalBackupNote, setModalBackupNote] = useState('');
+  const [selectedBackupByName, setSelectedBackupByName] = useState('');
+  const [backupSearchQuery, setBackupSearchQuery] = useState('');
+  const [backupDropdownOpen, setBackupDropdownOpen] = useState(false);
   const [modalRowLabel, setModalRowLabel] = useState('');
 
   useEffect(() => {
@@ -486,7 +490,8 @@ export function AslabAssignPage({
   const filterCounts = useMemo(() => {
     const present = attendeeTableRows.filter((r) => r.hasCheckedIn && !r.isLate).length;
     const late = attendeeTableRows.filter((r) => r.isLate).length;
-    return { all: attendeeTableRows.length, present, late };
+    const absent = attendeeTableRows.filter((r) => !r.hasCheckedIn).length;
+    return { all: attendeeTableRows.length, present, late, absent };
   }, [attendeeTableRows]);
 
   const filteredTableRows = useMemo(() => {
@@ -495,6 +500,9 @@ export function AslabAssignPage({
     }
     if (attendeeFilter === 'late') {
       return attendeeTableRows.filter((r) => r.isLate);
+    }
+    if (attendeeFilter === 'absent') {
+      return attendeeTableRows.filter((r) => !r.hasCheckedIn);
     }
     return attendeeTableRows;
   }, [attendeeFilter, attendeeTableRows]);
@@ -508,10 +516,10 @@ export function AslabAssignPage({
 
       // Candidate pool:
       // - All on-time checked-in assistants
-      // - Any assistant explicitly flagged isBackup (even if late!)
-      // - Optionally absent scheduled assistants (when includeAbsent=true or if no one has checked in yet)
+      // - Absent assistants explicitly flagged isBackup (late assistants CANNOT be backed up)
+      // - Optionally other absent scheduled assistants (when includeAbsent=true)
       const candidates = attendeeTableRows.filter((row) => {
-        if (row.isBackup) return true;
+        if (!row.hasCheckedIn && row.isBackup) return true;
         if (row.hasCheckedIn && !row.isLate) return true;
         if (!row.hasCheckedIn && includeAbsent) return true;
         return false;
@@ -630,22 +638,52 @@ export function AslabAssignPage({
     [pushToast, usedPjlElsewhereSet]
   );
 
+  const backupAssistantCandidates = useMemo(() => {
+    const q = backupSearchQuery.trim().toLowerCase();
+    return (dayState?.allMembers || [])
+      .filter((m) => m.id !== settingsRow?.memberId)
+      .filter((m) => {
+        if (!q) return true;
+        return (
+          m.name.toLowerCase().includes(q) ||
+          m.code.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => a.name.localeCompare(b.name, 'id'));
+  }, [backupSearchQuery, dayState?.allMembers, settingsRow?.memberId]);
+
   const openRowSettingsModal = useCallback((row: AttendeeTableRow) => {
     setSettingsRow(row);
-    setModalIsBackup(row.isBackup);
-    setModalBackupNote(row.note);
+    const canBackup = !row.hasCheckedIn && !row.isLate;
+    setModalIsBackup(canBackup ? row.isBackup : false);
+    const existingName = (row.note || '')
+      .replace(/^(dibackup|backup)\s+/i, '')
+      .trim();
+    setSelectedBackupByName(existingName);
+    setBackupSearchQuery('');
+    setBackupDropdownOpen(false);
     setModalRowLabel(row.rowLabel);
   }, []);
 
   const handleSaveRowSettings = (e: FormEvent) => {
     e.preventDefault();
     if (!settingsRow) return;
+    const canBackup = !settingsRow.hasCheckedIn && !settingsRow.isLate;
+    const effectiveIsBackup = canBackup && modalIsBackup;
+    if (effectiveIsBackup && !selectedBackupByName.trim()) {
+      pushToast({
+        type: 'warning',
+        title: 'Pilih asisten pengganti',
+        message: 'Silakan pilih nama asisten yang nge-backup terlebih dahulu.',
+      });
+      return;
+    }
     setInlineOverrides((prev) => ({
       ...prev,
       [settingsRow.memberId]: {
         ...prev[settingsRow.memberId],
-        isBackup: modalIsBackup,
-        note: modalIsBackup ? modalBackupNote.trim() || 'Backup' : '',
+        isBackup: effectiveIsBackup,
+        note: effectiveIsBackup ? `Dibackup ${selectedBackupByName.trim()}` : '',
         rowLabel: modalRowLabel.trim().toUpperCase(),
       },
     }));
@@ -657,7 +695,9 @@ export function AslabAssignPage({
     if (!dayState || isShiftLocked || isBreakShift) return;
     const defaultRows = savedCurrentShift?.rowsCount || dayState.settings.defaultRowsCount || 5;
     setRowsCount(defaultRows);
-    const hasAnyPresent = attendeeTableRows.some((r) => (r.hasCheckedIn && !r.isLate) || r.isBackup);
+    const hasAnyPresent = attendeeTableRows.some(
+      (r) => (r.hasCheckedIn && !r.isLate) || (!r.hasCheckedIn && r.isBackup)
+    );
     setIncludeAbsentInConfirm(!hasAnyPresent && absentCountInTable > 0);
     setConfirmAssignOpen(true);
   };
@@ -883,15 +923,23 @@ export function AslabAssignPage({
                 <option value="PENILAI">Penilai</option>
               </select>
 
-              {/* 3-dots backup/settings button stays ENABLED even for late rows! */}
+              {/* 3-dots backup/settings button: disabled when shift locked or row is late */}
               <button
                 type="button"
-                disabled={isShiftLocked}
+                disabled={isShiftLocked || row.isLate}
                 onClick={() => openRowSettingsModal(row)}
-                title={`Pengaturan backup ${row.name}`}
-                aria-label={`Pengaturan backup ${row.name}`}
+                title={
+                  row.isLate
+                    ? 'Asisten terlambat tidak dapat di-backup'
+                    : `Pengaturan backup ${row.name}`
+                }
+                aria-label={
+                  row.isLate
+                    ? 'Asisten terlambat tidak dapat di-backup'
+                    : `Pengaturan backup ${row.name}`
+                }
                 className={`inline-flex items-center justify-center w-8 h-8 rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] transition-colors ${
-                  isShiftLocked
+                  isShiftLocked || row.isLate
                     ? 'opacity-40 cursor-not-allowed'
                     : 'hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] cursor-pointer'
                 }`}
@@ -1224,6 +1272,7 @@ export function AslabAssignPage({
                             { id: 'all', label: `Semua (${filterCounts.all})` },
                             { id: 'present', label: `Hadir (${filterCounts.present})` },
                             { id: 'late', label: `Terlambat (${filterCounts.late})` },
+                            { id: 'absent', label: `Belum Hadir (${filterCounts.absent})` },
                           ] as const
                         ).map((tab) => {
                           const active = attendeeFilter === tab.id;
@@ -1271,7 +1320,9 @@ export function AslabAssignPage({
                         ? 'Belum ada asisten yang hadir tepat waktu.'
                         : attendeeFilter === 'late'
                           ? 'Tidak ada asisten yang terlambat pada shift ini.'
-                          : 'Belum ada jadwal atau asisten yang hadir hari ini.'
+                          : attendeeFilter === 'absent'
+                            ? 'Semua asisten yang terjadwal sudah hadir.'
+                            : 'Belum ada jadwal atau asisten yang hadir hari ini.'
                     }
                   />
                 )}
@@ -1430,21 +1481,33 @@ export function AslabAssignPage({
         </div>
       </Modal>
 
-      {/* 3-DOTS BACKUP & ROW SETTINGS MODAL (Enabled even on late rows!) */}
+      {/* 3-DOTS BACKUP & ROW SETTINGS MODAL (Backup allowed ONLY for Belum Hadir rows) */}
       <Modal
         open={Boolean(settingsRow)}
         variant="info"
         mode="dialog"
-        onClose={() => setSettingsRow(null)}
+        onClose={() => {
+          setSettingsRow(null);
+          setBackupDropdownOpen(false);
+        }}
         title={`Pengaturan · ${settingsRow?.name || ''}`}
         description={
           settingsRow?.isLate
-            ? `Asisten ini tercatat terlambat (+${settingsRow.lateByMinutes}m). Aktifkan backup apabila ada pengganti/dispensasi.`
-            : 'Atur status backup atau label baris khusus untuk asisten ini.'
+            ? `Asisten ini tercatat terlambat (+${settingsRow.lateByMinutes}m) sehingga tidak dapat di-backup.`
+            : settingsRow?.hasCheckedIn
+              ? 'Asisten ini sudah hadir. Anda dapat mengatur label baris khusus jika bertugas sebagai Penilai.'
+              : 'Atur asisten pengganti (backup) untuk menggantikan asisten yang tidak hadir ini.'
         }
         footer={
           <>
-            <Button variant="outline" size="sm" onClick={() => setSettingsRow(null)}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setSettingsRow(null);
+                setBackupDropdownOpen(false);
+              }}
+            >
               Batal
             </Button>
             <Button size="sm" type="submit" form="row-settings-form">
@@ -1453,60 +1516,163 @@ export function AslabAssignPage({
           </>
         }
       >
-        <form
-          id="row-settings-form"
-          onSubmit={handleSaveRowSettings}
-          className="space-y-4 text-left"
-        >
-          <div className="flex items-center justify-between gap-3 p-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)]">
-            <div>
-              <p className="text-xs font-semibold text-[var(--color-text)]">
-                Mode Backup / Pengganti
-              </p>
-              <p className="text-[11px] text-[var(--color-text-muted)]">
-                Sertakan asisten ini ke dalam teks assign meskipun terlambat / belum absen.
-              </p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={modalIsBackup}
-              aria-label="Aktifkan mode backup"
-              onClick={() => setModalIsBackup((v) => !v)}
-              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
-                modalIsBackup
-                  ? 'bg-[var(--color-accent)] border-[var(--color-accent)]'
-                  : 'bg-slate-200 dark:bg-slate-700 border-slate-300 dark:border-slate-600'
-              }`}
+        {(() => {
+          const canBackup = Boolean(settingsRow && !settingsRow.hasCheckedIn && !settingsRow.isLate);
+          return (
+            <form
+              id="row-settings-form"
+              onSubmit={handleSaveRowSettings}
+              className="space-y-4 text-left"
             >
-              <span
-                className={`inline-block h-3.5 w-3.5 transform rounded-full shadow-xs transition-transform ${
-                  modalIsBackup
-                    ? 'translate-x-[17px] bg-[var(--color-accent-text)]'
-                    : 'translate-x-[2px] bg-white dark:bg-slate-300'
+              <div
+                className={`flex items-center justify-between gap-3 p-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] ${
+                  canBackup ? '' : 'opacity-60'
                 }`}
-              />
-            </button>
-          </div>
+              >
+                <div>
+                  <p className="text-xs font-semibold text-[var(--color-text)]">
+                    Mode Backup / Pengganti
+                  </p>
+                  <p className="text-[11px] text-[var(--color-text-muted)]">
+                    Sertakan asisten ini sebagai pengganti ( backup ) untuk{' '}
+                    {settingsRow?.name || 'asisten'} karena tidak hadir.
+                  </p>
+                  {!canBackup && (
+                    <p className="text-[11px] text-[var(--color-danger)] mt-1">
+                      Hanya asisten berstatus Belum Hadir yang dapat di-backup.
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  disabled={!canBackup}
+                  aria-checked={canBackup && modalIsBackup}
+                  aria-label="Aktifkan mode backup"
+                  onClick={() => {
+                    if (!canBackup) return;
+                    setModalIsBackup((v) => {
+                      const next = !v;
+                      if (!next) setBackupDropdownOpen(false);
+                      return next;
+                    });
+                  }}
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
+                    !canBackup ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
+                  } ${
+                    canBackup && modalIsBackup
+                      ? 'bg-[var(--color-accent)] border-[var(--color-accent)]'
+                      : 'bg-slate-200 dark:bg-slate-700 border-slate-300 dark:border-slate-600'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 transform rounded-full shadow-xs transition-transform ${
+                      canBackup && modalIsBackup
+                        ? 'translate-x-[17px] bg-[var(--color-accent-text)]'
+                        : 'translate-x-[2px] bg-white dark:bg-slate-300'
+                    }`}
+                  />
+                </button>
+              </div>
 
-          {modalIsBackup && (
-            <Input
-              label="Keterangan / Nama yang Di-backup"
-              value={modalBackupNote}
-              onChange={(e) => setModalBackupNote(e.target.value)}
-              placeholder="Contoh: Backup Budi Santoso"
-            />
-          )}
+              {canBackup && modalIsBackup && (
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-[var(--color-text)]">
+                    Keterangan / Nama yang Nge-backup
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setBackupDropdownOpen((o) => !o)}
+                    aria-expanded={backupDropdownOpen}
+                    className="w-full h-10 px-3 flex items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-sm text-left hover:border-[var(--color-accent)]/60 transition-colors cursor-pointer"
+                  >
+                    <span
+                      className={
+                        selectedBackupByName
+                          ? 'text-[var(--color-text)] font-medium truncate'
+                          : 'text-[var(--color-text-subtle)] truncate'
+                      }
+                    >
+                      {selectedBackupByName || 'Pilih asisten yang nge-backup...'}
+                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 text-[var(--color-text-muted)] shrink-0 transition-transform ${
+                        backupDropdownOpen ? 'rotate-180' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </button>
 
-          {settingsRow?.role === 'PENILAI' && (
-            <Input
-              label="Label Baris Khusus (Opsional)"
-              value={modalRowLabel}
-              onChange={(e) => setModalRowLabel(e.target.value.toUpperCase())}
-              placeholder="Kosongkan untuk otomatis (mis. A, B, E1)"
-            />
-          )}
-        </form>
+                  {backupDropdownOpen && (
+                    <div className="rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] overflow-hidden shadow-sm">
+                      <div className="relative p-2 border-b border-[var(--color-border)] bg-[var(--color-bg)]">
+                        <Search
+                          className="w-3.5 h-3.5 text-[var(--color-text-subtle)] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
+                          aria-hidden="true"
+                        />
+                        <input
+                          type="text"
+                          value={backupSearchQuery}
+                          onChange={(e) => setBackupSearchQuery(e.target.value)}
+                          placeholder="Cari nama atau kode asisten..."
+                          autoFocus
+                          className="w-full h-8 pl-8 pr-2.5 text-xs rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)] placeholder:text-[var(--color-text-subtle)] focus:outline-none focus:border-[var(--color-accent)]"
+                        />
+                      </div>
+
+                      <div className="max-h-44 overflow-y-auto divide-y divide-[var(--color-border)]/60">
+                        {backupAssistantCandidates.length === 0 ? (
+                          <p className="px-3 py-4 text-xs text-center text-[var(--color-text-muted)]">
+                            Tidak ada asisten yang cocok.
+                          </p>
+                        ) : (
+                          backupAssistantCandidates.map((m) => {
+                            const selected =
+                              selectedBackupByName.toLowerCase() === m.name.toLowerCase();
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedBackupByName(m.name);
+                                  setBackupDropdownOpen(false);
+                                }}
+                                className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs transition-colors cursor-pointer ${
+                                  selected
+                                    ? 'bg-[var(--color-accent)]/10 text-[var(--color-accent)] font-semibold'
+                                    : 'text-[var(--color-text)] hover:bg-[var(--color-surface-muted)]'
+                                }`}
+                              >
+                                <span className="truncate">{m.name}</span>
+                                <span className="inline-flex items-center gap-1.5 shrink-0">
+                                  <span className="text-[10px] font-mono text-[var(--color-text-subtle)]">
+                                    {m.code}
+                                  </span>
+                                  {selected && (
+                                    <Check className="w-3.5 h-3.5 text-[var(--color-accent)]" aria-hidden="true" />
+                                  )}
+                                </span>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {settingsRow?.role === 'PENILAI' && (
+                <Input
+                  label="Label Baris Khusus (Opsional)"
+                  value={modalRowLabel}
+                  onChange={(e) => setModalRowLabel(e.target.value.toUpperCase())}
+                  placeholder="Kosongkan untuk otomatis (mis. A, B, E1)"
+                />
+              )}
+            </form>
+          );
+        })()}
       </Modal>
 
       {/* CONFIRM SHIFT TAMAT (PERMANENT JAM KOS) MODAL */}

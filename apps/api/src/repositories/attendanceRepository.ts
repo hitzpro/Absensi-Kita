@@ -3,6 +3,7 @@ import { isPinAlreadyUsed, pinAdapter } from '../credentials/pin.js';
 import { isRfidAlreadyUsed, normalizeRfidUid, rfidAdapter } from '../credentials/rfid.js';
 import type { IdentifiedMember } from '../credentials/types.js';
 import { getDb } from '../db/connection.js';
+import { SHIFT_DEFAULT_TIMES } from '../services/scheduleImportService.js';
 import { systemRepository } from './systemRepository.js';
 
 export interface MemberListRow {
@@ -215,18 +216,127 @@ export function extractAtHolderNameFromNote(note: string | null | undefined): st
   return extracted.length >= 2 ? extracted : null;
 }
 
-function mapAttendanceRow(r: {
-  id: number;
-  member_id: number;
-  member_name: string;
-  member_code: string;
-  date: string;
-  check_in_at: string;
-  check_out_at: string | null;
-  status: string;
-  source: string;
-  note: string | null;
-}): AttendanceListRow {
+const WEEKDAY_KEYS_SHORT = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
+type WeekdayShort = (typeof WEEKDAY_KEYS_SHORT)[number];
+
+interface ScheduleLateLookup {
+  lateLimitMinutes: number;
+  firstShiftByMemberDay: Map<string, number>;
+}
+
+function getWeekdayKeyFromIsoDate(isoDate: string): WeekdayShort | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!m) return null;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0));
+  if (Number.isNaN(d.getTime())) return null;
+  return WEEKDAY_KEYS_SHORT[d.getUTCDay()] ?? null;
+}
+
+function getMinutesSinceMidnightInTz(isoTimestamp: string | null): number | null {
+  if (!isoTimestamp) return null;
+  const d = new Date(isoTimestamp);
+  if (Number.isNaN(d.getTime())) return null;
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: env.tz,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(d);
+  const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? NaN) % 24;
+  const min = Number(parts.find((p) => p.type === 'minute')?.value ?? NaN);
+  if (!Number.isFinite(hour) || !Number.isFinite(min)) return null;
+  return hour * 60 + min;
+}
+
+async function loadScheduleLateLookup(): Promise<ScheduleLateLookup> {
+  let lateLimitMinutes = 10;
+  try {
+    const raw = await systemRepository.getSetting('aslab_settings');
+    if (raw) {
+      const parsed = JSON.parse(raw) as {
+        lateLimitMinutes?: unknown;
+        atLateGraceMinutes?: unknown;
+      };
+      const candidate = Number(parsed?.lateLimitMinutes ?? parsed?.atLateGraceMinutes);
+      if (Number.isFinite(candidate) && candidate >= 0 && candidate <= 120) {
+        lateLimitMinutes = Math.floor(candidate);
+      }
+    }
+  } catch {
+    // keep default late limit
+  }
+
+  const firstShiftByMemberDay = new Map<string, number>();
+  try {
+    const db = getDb();
+    const rows = await db.query<{
+      member_id: number;
+      day_key: string;
+      first_shift: number | string;
+    }>(
+      'SELECT member_id, day_key, MIN(shift_number) AS first_shift FROM aslab_schedules GROUP BY member_id, day_key'
+    );
+    for (const r of rows) {
+      const shiftNum = Number(r.first_shift);
+      if (Number.isFinite(shiftNum) && shiftNum >= 1 && shiftNum <= 5) {
+        firstShiftByMemberDay.set(`${Number(r.member_id)}:${String(r.day_key).trim()}`, shiftNum);
+      }
+    }
+  } catch {
+    // schedule table may be unavailable before migration
+  }
+
+  return { lateLimitMinutes, firstShiftByMemberDay };
+}
+
+function resolveScheduleAwareStatus(
+  row: {
+    member_id: number;
+    date: string;
+    check_in_at: string;
+    status: string;
+    note: string | null;
+  },
+  lookup: ScheduleLateLookup
+): 'on_time' | 'late' {
+  const noteText = row.note || '';
+  if (noteText.includes('Toleransi AT Terlambat')) {
+    return 'on_time';
+  }
+  if (noteText.includes(AT_HOLDER_NOTE_PREFIX)) {
+    return row.status === 'late' ? 'late' : 'on_time';
+  }
+
+  const dayKey = getWeekdayKeyFromIsoDate(row.date);
+  if (!dayKey) return 'on_time';
+
+  const firstShift = lookup.firstShiftByMemberDay.get(`${Number(row.member_id)}:${dayKey}`);
+  if (!firstShift) {
+    return 'on_time';
+  }
+
+  const shiftDef = SHIFT_DEFAULT_TIMES[firstShift];
+  const checkInMin = getMinutesSinceMidnightInTz(row.check_in_at);
+  if (!shiftDef || checkInMin === null) return 'on_time';
+
+  return checkInMin > shiftDef.startMin + lookup.lateLimitMinutes ? 'late' : 'on_time';
+}
+
+function mapAttendanceRow(
+  r: {
+    id: number;
+    member_id: number;
+    member_name: string;
+    member_code: string;
+    date: string;
+    check_in_at: string;
+    check_out_at: string | null;
+    status: string;
+    source: string;
+    note: string | null;
+  },
+  statusOverride?: 'on_time' | 'late'
+): AttendanceListRow {
   const resolvedName = extractAtHolderNameFromNote(r.note) || r.member_name;
   return {
     id: Number(r.id),
@@ -239,7 +349,7 @@ function mapAttendanceRow(r: {
     checkOutAt: r.check_out_at,
     checkInTime: formatTimeInTz(r.check_in_at),
     checkOutTime: formatTimeInTz(r.check_out_at),
-    status: r.status === 'late' ? 'late' : 'on_time',
+    status: statusOverride ?? (r.status === 'late' ? 'late' : 'on_time'),
     source: r.source,
     note: r.note,
   };
@@ -554,16 +664,61 @@ export const attendanceRepository = {
       conditions.push('(LOWER(m.name) LIKE LOWER(?) OR LOWER(m.code) LIKE LOWER(?))');
       params.push(`%${search}%`, `%${search}%`);
     }
-    if (status === 'on_time' || status === 'late') {
-      conditions.push('a.status = ?');
-      params.push(status);
-    }
     if (/^\d{4}-\d{2}-\d{2}$/.test(dateFilter)) {
       conditions.push('a.date = ?');
       params.push(dateFilter);
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const scheduleLookup = await loadScheduleLateLookup();
+
+    const maxRows = await db.query<{ latest_id: number | string | null }>(
+      'SELECT MAX(id) AS latest_id FROM attendances'
+    );
+    const latestId = Number(maxRows[0]?.latest_id ?? 0);
+
+    if (status === 'on_time' || status === 'late') {
+      const allRows = await db.query<{
+        id: number;
+        member_id: number;
+        member_name: string;
+        member_code: string;
+        date: string;
+        check_in_at: string;
+        check_out_at: string | null;
+        status: string;
+        source: string;
+        note: string | null;
+      }>(
+        `SELECT a.id, a.member_id, m.name AS member_name, m.code AS member_code,
+                a.date, a.check_in_at, a.check_out_at, a.status, a.source, a.note
+         FROM attendances a
+         INNER JOIN members m ON m.id = a.member_id
+         ${whereClause}
+         ORDER BY a.id DESC`,
+        params
+      );
+
+      const filtered = allRows
+        .map((r) => ({ row: r, resolvedStatus: resolveScheduleAwareStatus(r, scheduleLookup) }))
+        .filter((item) => item.resolvedStatus === status);
+
+      const total = filtered.length;
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
+      const safePage = Math.min(page, totalPages);
+      const safeOffset = (safePage - 1) * pageSize;
+
+      return {
+        items: filtered
+          .slice(safeOffset, safeOffset + pageSize)
+          .map((item) => mapAttendanceRow(item.row, item.resolvedStatus)),
+        total,
+        page: safePage,
+        pageSize,
+        totalPages,
+        latestId,
+      };
+    }
 
     const countRows = await db.query<{ total: number | string }>(
       `SELECT COUNT(*) AS total
@@ -574,11 +729,6 @@ export const attendanceRepository = {
     );
     const total = Number(countRows[0]?.total ?? 0);
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
-
-    const maxRows = await db.query<{ latest_id: number | string | null }>(
-      'SELECT MAX(id) AS latest_id FROM attendances'
-    );
-    const latestId = Number(maxRows[0]?.latest_id ?? 0);
 
     const rows = await db.query<{
       id: number;
@@ -603,7 +753,9 @@ export const attendanceRepository = {
     );
 
     return {
-      items: rows.map(mapAttendanceRow),
+      items: rows.map((r) =>
+        mapAttendanceRow(r, resolveScheduleAwareStatus(r, scheduleLookup))
+      ),
       total,
       page: Math.min(page, totalPages),
       pageSize,
@@ -617,48 +769,63 @@ export const attendanceRepository = {
     const nowInfo = getNowInAppTz();
     const activeVal = db.dialect === 'postgres' ? true : 1;
 
-    const [activeMembersRows, todayRows, maxAttendanceRows, maxMemberRows, recentRows] =
-      await Promise.all([
-        db.query<{ total: number | string }>(
-          'SELECT COUNT(*) AS total FROM members WHERE is_active = ?',
-          [activeVal]
-        ),
-        db.query<{ status: string }>(
-          'SELECT status FROM attendances WHERE date = ?',
-          [nowInfo.isoDate]
-        ),
-        db.query<{ latest_id: number | string | null }>(
-          'SELECT MAX(id) AS latest_id FROM attendances'
-        ),
-        db.query<{ latest_id: number | string | null }>(
-          'SELECT MAX(id) AS latest_id FROM members'
-        ),
-        db.query<{
-          id: number;
-          member_id: number;
-          member_name: string;
-          member_code: string;
-          date: string;
-          check_in_at: string;
-          check_out_at: string | null;
-          status: string;
-          source: string;
-          note: string | null;
-        }>(
-          `SELECT a.id, a.member_id, m.name AS member_name, m.code AS member_code,
-                  a.date, a.check_in_at, a.check_out_at, a.status, a.source, a.note
-           FROM attendances a
-           INNER JOIN members m ON m.id = a.member_id
-           WHERE a.date = ?
-           ORDER BY a.id DESC
-           LIMIT 50`,
-          [nowInfo.isoDate]
-        ),
-      ]);
+    const [
+      activeMembersRows,
+      todayRows,
+      maxAttendanceRows,
+      maxMemberRows,
+      recentRows,
+      scheduleLookup,
+    ] = await Promise.all([
+      db.query<{ total: number | string }>(
+        'SELECT COUNT(*) AS total FROM members WHERE is_active = ?',
+        [activeVal]
+      ),
+      db.query<{
+        member_id: number;
+        date: string;
+        check_in_at: string;
+        status: string;
+        note: string | null;
+      }>(
+        'SELECT member_id, date, check_in_at, status, note FROM attendances WHERE date = ?',
+        [nowInfo.isoDate]
+      ),
+      db.query<{ latest_id: number | string | null }>(
+        'SELECT MAX(id) AS latest_id FROM attendances'
+      ),
+      db.query<{ latest_id: number | string | null }>(
+        'SELECT MAX(id) AS latest_id FROM members'
+      ),
+      db.query<{
+        id: number;
+        member_id: number;
+        member_name: string;
+        member_code: string;
+        date: string;
+        check_in_at: string;
+        check_out_at: string | null;
+        status: string;
+        source: string;
+        note: string | null;
+      }>(
+        `SELECT a.id, a.member_id, m.name AS member_name, m.code AS member_code,
+                a.date, a.check_in_at, a.check_out_at, a.status, a.source, a.note
+         FROM attendances a
+         INNER JOIN members m ON m.id = a.member_id
+         WHERE a.date = ?
+         ORDER BY a.id DESC
+         LIMIT 50`,
+        [nowInfo.isoDate]
+      ),
+      loadScheduleLateLookup(),
+    ]);
 
     const totalActiveMembers = Number(activeMembersRows[0]?.total ?? 0);
     const presentToday = todayRows.length;
-    const lateToday = todayRows.filter((r) => r.status === 'late').length;
+    const lateToday = todayRows.filter(
+      (r) => resolveScheduleAwareStatus(r, scheduleLookup) === 'late'
+    ).length;
 
     return {
       todayDate: nowInfo.isoDate,
@@ -669,7 +836,9 @@ export const attendanceRepository = {
       totalActiveMembers,
       latestAttendanceId: Number(maxAttendanceRows[0]?.latest_id ?? 0),
       latestMemberId: Number(maxMemberRows[0]?.latest_id ?? 0),
-      recent: recentRows.map(mapAttendanceRow),
+      recent: recentRows.map((r) =>
+        mapAttendanceRow(r, resolveScheduleAwareStatus(r, scheduleLookup))
+      ),
     };
   },
 
@@ -772,8 +941,24 @@ export const attendanceRepository = {
 
       const workStartMin = parseMinutes(workStartTime, 8 * 60);
       const deadlineMin = workStartMin + Math.max(0, lateTolerance);
-      const status: 'on_time' | 'late' =
+      const baseStatus: 'on_time' | 'late' =
         nowInfo.minutesSinceMidnight <= deadlineMin ? 'on_time' : 'late';
+
+      // For regular assistants, evaluate status strictly against their earliest scheduled shift today
+      // (unscheduled assistants default to 'on_time'). AT holder keeps the global AT check-in deadline.
+      const isAtHolderNote = Boolean(note && note.includes(AT_HOLDER_NOTE_PREFIX));
+      const status: 'on_time' | 'late' = isAtHolderNote
+        ? baseStatus
+        : resolveScheduleAwareStatus(
+            {
+              member_id: identified.id,
+              date: nowInfo.isoDate,
+              check_in_at: nowIso,
+              status: baseStatus,
+              note: note || null,
+            },
+            await loadScheduleLateLookup()
+          );
 
       const insertSql =
         db.dialect === 'postgres'
