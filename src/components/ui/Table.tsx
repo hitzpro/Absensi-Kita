@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { useTheme } from '../../theme/ThemeContext';
 import type { TableStylePreset } from '../../theme/themeConfig';
+import { StoryIllustration } from './StoryIllustration';
 
 export interface TableColumn<T> {
   key: string;
@@ -61,9 +62,12 @@ export function Table<T>({
             <tr>
               <td
                 colSpan={columns.length}
-                className="py-8 px-4 text-center text-sm text-[var(--color-text-subtle)]"
+                className="py-8 px-4 text-center"
               >
-                {emptyText}
+                <div className="flex flex-col items-center justify-center gap-2.5">
+                  <StoryIllustration variant="empty" className="w-28" />
+                  <p className="text-sm text-[var(--color-text-subtle)]">{emptyText}</p>
+                </div>
               </td>
             </tr>
           ) : (

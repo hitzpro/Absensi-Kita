@@ -841,9 +841,12 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
             ]}
           />
         ) : filteredRecent.length === 0 ? (
-          <p className="py-8 text-center text-sm text-[var(--color-text-muted)]">
-            {loading ? 'Memuat data absensi...' : 'Belum ada absensi hari ini.'}
-          </p>
+          <div className="py-8 flex flex-col items-center text-center gap-2.5">
+            {!loading && <StoryIllustration variant="empty" className="w-32" />}
+            <p className="text-sm text-[var(--color-text-muted)]">
+              {loading ? 'Memuat data absensi...' : 'Belum ada absensi hari ini.'}
+            </p>
+          </div>
         ) : (
           <div className="space-y-2.5 text-left">
             {filteredRecent.map((r) => (
@@ -892,13 +895,16 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
         description="Daftar permintaan reset password yang dikirim asisten dari halaman login."
       >
         {resetRequests.length === 0 ? (
-          <div className="py-8 text-center space-y-1.5">
-            <p className="text-sm font-medium text-[var(--color-text)]">
-              Belum ada permintaan masuk
-            </p>
-            <p className="text-xs text-[var(--color-text-muted)]">
-              Permintaan reset password dari asisten akan muncul di sini.
-            </p>
+          <div className="py-8 flex flex-col items-center text-center gap-2.5">
+            <StoryIllustration variant="empty" className="w-32" />
+            <div className="space-y-1">
+              <p className="text-sm font-medium text-[var(--color-text)]">
+                Belum ada permintaan masuk
+              </p>
+              <p className="text-xs text-[var(--color-text-muted)]">
+                Permintaan reset password dari asisten akan muncul di sini.
+              </p>
+            </div>
           </div>
         ) : (
           <div className="space-y-4 text-left max-h-[60vh] overflow-y-auto pr-1">
@@ -3880,9 +3886,9 @@ export function KioskWireframe({
                 {errorMessage && (
                   <div
                     role="alert"
-                    className="px-4 py-2.5 rounded-[var(--radius-md)] border border-[var(--color-danger)] bg-[var(--color-danger-bg)] text-xs text-[var(--color-danger)] flex items-center justify-center gap-2"
+                    className="px-4 py-3 rounded-[var(--radius-md)] border border-[var(--color-danger)] bg-[var(--color-danger-bg)] text-xs text-[var(--color-danger)] flex flex-col items-center justify-center gap-2 text-center"
                   >
-                    <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <StoryIllustration variant="error" className="w-24" />
                     <span>{errorMessage}</span>
                   </div>
                 )}
@@ -4012,9 +4018,9 @@ export function KioskWireframe({
             {errorMessage && (
               <div
                 role="alert"
-                className="w-full max-w-xs px-4 py-2.5 rounded-[var(--radius-md)] border border-[var(--color-danger)] bg-[var(--color-danger-bg)] text-xs text-[var(--color-danger)] flex items-center gap-2"
+                className="w-full max-w-xs px-4 py-3 rounded-[var(--radius-md)] border border-[var(--color-danger)] bg-[var(--color-danger-bg)] text-xs text-[var(--color-danger)] flex flex-col items-center gap-2 text-center"
               >
-                <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <StoryIllustration variant="error" className="w-24" />
                 <span>{errorMessage}</span>
               </div>
             )}

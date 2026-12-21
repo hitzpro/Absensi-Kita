@@ -151,11 +151,15 @@ export function LoginPage({
     const phoneDigits = cleanPhone.replace(/\D+/g, '');
 
     if (cleanName.length < 2) {
-      setResetError('Nama minimal 2 karakter.');
+      const msg = 'Nama minimal 2 karakter.';
+      setResetError(msg);
+      pushToast({ type: 'warning', title: 'Permintaan ditolak', message: msg });
       return;
     }
     if (phoneDigits.length < 8 || phoneDigits.length > 15) {
-      setResetError('Masukkan nomor telepon yang valid (8–15 digit angka).');
+      const msg = 'Masukkan nomor telepon yang valid (8–15 digit angka).';
+      setResetError(msg);
+      pushToast({ type: 'warning', title: 'Permintaan ditolak', message: msg });
       return;
     }
 

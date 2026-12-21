@@ -15,7 +15,6 @@ import {
   Download,
   Eye,
   EyeOff,
-  FileSpreadsheet,
   Info,
   KeyRound,
   MoreVertical,
@@ -30,6 +29,7 @@ import { Button } from './ui/Button';
 import { Card } from './ui/Card';
 import { Input } from './ui/Input';
 import { Modal } from './ui/Modal';
+import { StoryIllustration } from './ui/StoryIllustration';
 import { useToast } from './ui/Toast';
 import { apiDownload, apiRequest, ApiError } from '../services/api';
 
@@ -215,19 +215,29 @@ export function ScheduleImportCard({
     };
   }, [openMenuKey]);
 
+  const onSchedulesLoadedRef = useRef(onSchedulesLoaded);
+  const hasInitializedDayRef = useRef(false);
+
+  useEffect(() => {
+    onSchedulesLoadedRef.current = onSchedulesLoaded;
+  }, [onSchedulesLoaded]);
+
   const loadSchedules = useCallback(async () => {
     try {
       const res = await apiRequest<ScheduleState>('/aslab/schedules');
       setState(res.data);
-      onSchedulesLoaded?.(res.data);
-      const todayKey = res.data.todayDayKey;
-      if (DAY_KEYS.includes(todayKey as ScheduleDayKey)) {
-        setActiveDay(todayKey as ScheduleDayKey);
+      onSchedulesLoadedRef.current?.(res.data);
+      if (!hasInitializedDayRef.current) {
+        hasInitializedDayRef.current = true;
+        const todayKey = res.data.todayDayKey;
+        if (DAY_KEYS.includes(todayKey as ScheduleDayKey)) {
+          setActiveDay(todayKey as ScheduleDayKey);
+        }
       }
     } catch {
       // ignore if empty
     }
-  }, [onSchedulesLoaded]);
+  }, []);
 
   useEffect(() => {
     void loadSchedules();
@@ -278,11 +288,19 @@ export function ScheduleImportCard({
   };
 
   const handleAddNextShift = () => {
+    const used = new Set(manualShifts.map((s) => s.shiftNumber));
+    const nextNum = [1, 2, 3, 4, 5].find((n) => !used.has(n));
+    if (!nextNum) {
+      pushToast({
+        type: 'warning',
+        title: 'Batas shift tercapai',
+        message: 'Maksimal hanya tersedia Shift 1 s/d Shift 5 per hari.',
+      });
+      return;
+    }
+    setExpandedShiftNum(nextNum);
     setManualShifts((prev) => {
-      const used = new Set(prev.map((s) => s.shiftNumber));
-      const nextNum = [1, 2, 3, 4, 5].find((n) => !used.has(n));
-      if (!nextNum) return prev;
-      setExpandedShiftNum(nextNum);
+      if (prev.some((s) => s.shiftNumber === nextNum)) return prev;
       return [
         ...prev,
         {
@@ -628,7 +646,14 @@ export function ScheduleImportCard({
   };
 
   const handleCommitImport = async () => {
-    if (!preview || preview.slots.length === 0) return;
+    if (!preview || preview.slots.length === 0) {
+      pushToast({
+        type: 'warning',
+        title: 'Import ditolak',
+        message: 'Tidak ada data jadwal OFFLINE valid yang dapat diimpor.',
+      });
+      return;
+    }
     if (importPassword.trim().length < 4) {
       pushToast({ type: 'error', title: 'Password bawaan minimal 4 karakter' });
       return;
@@ -820,20 +845,17 @@ export function ScheduleImportCard({
     <div className="space-y-4">
       <Card>
         <div className="space-y-4 text-left">
-          {/* Header + single active-today summary */}
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="text-base font-semibold text-[var(--color-text)] flex items-center gap-2">
-                <FileSpreadsheet className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
-                Jadwal Jaga Asisten (OFFLINE)
-              </h2>
-              <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-                Bertugas hari ini:{' '}
-                <strong className="text-[var(--color-text)]">
-                  {state?.todayScheduledCount ?? 0} orang
-                </strong>
-              </p>
-            </div>
+          {/* Header + active-today label aligned right */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-[var(--color-text)]">
+              Jadwal Jaga Asisten (OFFLINE)
+            </h2>
+            <span className="inline-flex items-center px-2.5 py-1 rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface-muted)] text-xs text-[var(--color-text-muted)] shrink-0">
+              Bertugas hari ini:{' '}
+              <strong className="ml-1 font-semibold text-[var(--color-text)]">
+                {state?.todayScheduledCount ?? 0} orang
+              </strong>
+            </span>
           </div>
 
           {/* Mode Underline Tabs (Import Excel tab hidden after an import until Hapus Semua) */}
@@ -924,10 +946,13 @@ export function ScheduleImportCard({
               </div>
 
               {activeDaySlots.length === 0 ? (
-                <p className="text-xs text-[var(--color-text-muted)] py-2">
-                  Belum ada jadwal OFFLINE untuk hari {DAY_LABELS[activeDay]}. Klik tombol di atas
-                  untuk menyusun Shift 1 s/d Shift 5.
-                </p>
+                <div className="py-6 px-4 flex flex-col items-center text-center gap-3">
+                  <StoryIllustration variant="empty" className="w-32" />
+                  <p className="text-xs text-[var(--color-text-muted)] max-w-md leading-relaxed">
+                    Belum ada jadwal OFFLINE untuk hari {DAY_LABELS[activeDay]}. Klik tombol di atas
+                    untuk menyusun Shift 1 s/d Shift 5.
+                  </p>
+                </div>
               ) : (
                 renderShiftGrid(activeDaySlotsByShift, `day-${activeDay}`)
               )}

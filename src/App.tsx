@@ -445,7 +445,9 @@ function AppShell() {
       if (atSubmitting) return;
       const cleanName = atHolderInput.trim().replace(/\s+/g, ' ');
       if (cleanName.length < 2) {
-        setAtModalError('Masukkan nama pemegang akun AT (minimal 2 karakter).');
+        const msg = 'Masukkan nama pemegang akun AT (minimal 2 karakter).';
+        setAtModalError(msg);
+        pushToast({ type: 'warning', title: 'Input ditolak', message: msg });
         return;
       }
 
@@ -1114,12 +1116,7 @@ function AppShell() {
             />
           ) : safeActivePage === 'settings' ? (
             aslabMode ? (
-              <AslabSettingsPage
-                onOpenArchiveDate={(date) => {
-                  setRequestedArchiveDate(date);
-                  setActivePage('assign');
-                }}
-              />
+              <AslabSettingsPage isSplitPane={kioskSplitMode} />
             ) : (
               <SettingsWireframe />
             )

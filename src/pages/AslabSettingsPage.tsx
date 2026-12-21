@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { Download, Save, Upload } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { ChevronLeft, ChevronRight, Download, Eye, Save, Upload } from 'lucide-react';
+import { ArchiveSimulationModal } from '../components/ArchiveSimulationModal';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Input } from '../components/ui/Input';
@@ -36,14 +37,16 @@ interface AslabDaySettingsResponse {
 }
 
 export interface AslabSettingsPageProps {
+  isSplitPane?: boolean;
   onOpenArchiveDate?: (date: string) => void;
 }
 
 const CACHE_KEY_LOCK = 'aslab_admin_lock';
 const CACHE_KEY_SETTINGS = 'aslab_settings_snapshot';
 const CACHE_KEY_ARCHIVES = 'aslab_archives_list';
+const BACKUP_PAGE_SIZE = 6;
 
-export function AslabSettingsPage({ onOpenArchiveDate }: AslabSettingsPageProps) {
+export function AslabSettingsPage({ isSplitPane = false }: AslabSettingsPageProps) {
   const { pushToast } = useToast();
 
   const [adminLock, setAdminLock] = useState<AdminLockState | null>(() =>
@@ -67,8 +70,28 @@ export function AslabSettingsPage({ onOpenArchiveDate }: AslabSettingsPageProps)
     () => getCachedData<AslabArchiveSummary[]>(CACHE_KEY_ARCHIVES) || []
   );
   const [loadingArchives, setLoadingArchives] = useState(() => !getCachedData(CACHE_KEY_ARCHIVES));
+  const [archivePage, setArchivePage] = useState(1);
+
+  // Fullscreen custom simulation modal state
+  const [simModalOpen, setSimModalOpen] = useState(false);
+  const [simLoading, setSimLoading] = useState(false);
+  const [simError, setSimError] = useState<string | null>(null);
+  const [simArchive, setSimArchive] = useState<AslabDailyArchive | null>(null);
 
   const importFileRef = useRef<HTMLInputElement | null>(null);
+
+  const totalArchivePages = Math.max(1, Math.ceil(archives.length / BACKUP_PAGE_SIZE));
+
+  useEffect(() => {
+    if (archivePage > totalArchivePages) {
+      setArchivePage(totalArchivePages);
+    }
+  }, [archivePage, totalArchivePages]);
+
+  const paginatedArchives = useMemo(() => {
+    const start = (archivePage - 1) * BACKUP_PAGE_SIZE;
+    return archives.slice(start, start + BACKUP_PAGE_SIZE);
+  }, [archivePage, archives]);
 
   const loadSettingsData = useCallback(async () => {
     const deviceId = getOrCreateDeviceId();
@@ -189,6 +212,27 @@ export function AslabSettingsPage({ onOpenArchiveDate }: AslabSettingsPageProps)
     }
   };
 
+  const handleOpenSimulation = async (date: string) => {
+    setSimModalOpen(true);
+    setSimLoading(true);
+    setSimError(null);
+    setSimArchive(null);
+    try {
+      const res = await apiRequest<{ archive: AslabDailyArchive }>(`/aslab/archives/${date}`);
+      setSimArchive(res.data.archive);
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Gagal memuat data arsip.';
+      setSimError(msg);
+      pushToast({
+        type: 'error',
+        title: 'Gagal memuat arsip',
+        message: msg,
+      });
+    } finally {
+      setSimLoading(false);
+    }
+  };
+
   const handleImportJsonFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -202,16 +246,17 @@ export function AslabSettingsPage({ onOpenArchiveDate }: AslabSettingsPageProps)
       });
       invalidateCache(CACHE_KEY_ARCHIVES);
       invalidateCachePrefix('aslab_day:');
+      setArchivePage(1);
       pushToast({
         type: 'success',
         title: 'Arsip JSON berhasil diimpor',
         message: `Data tanggal ${res.data.archive.date} tersimpan.`,
       });
-      if (onOpenArchiveDate) {
-        onOpenArchiveDate(res.data.archive.date);
-      } else {
-        void loadSettingsData();
-      }
+      await loadSettingsData();
+      setSimArchive(res.data.archive);
+      setSimError(null);
+      setSimLoading(false);
+      setSimModalOpen(true);
     } catch (err) {
       pushToast({
         type: 'error',
@@ -220,6 +265,9 @@ export function AslabSettingsPage({ onOpenArchiveDate }: AslabSettingsPageProps)
       });
     }
   };
+
+  const rangeStart = archives.length === 0 ? 0 : (archivePage - 1) * BACKUP_PAGE_SIZE + 1;
+  const rangeEnd = Math.min(archivePage * BACKUP_PAGE_SIZE, archives.length);
 
   return (
     <div className="space-y-6">
@@ -277,32 +325,63 @@ export function AslabSettingsPage({ onOpenArchiveDate }: AslabSettingsPageProps)
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <Input
-                label="Batas Keterlambatan AT & Asisten (Menit)"
-                type="number"
-                min={1}
-                max={120}
-                value={lateLimitInput}
-                onChange={(e) => setLateLimitInput(e.target.value)}
-              />
-              <Input
-                label="Maksimal Assign per Sesi"
-                type="number"
-                min={2}
-                max={10}
-                value={maxAssignInput}
-                onChange={(e) => setMaxAssignInput(e.target.value)}
-              />
-              <Input
-                label="Jumlah Baris Default"
-                type="number"
-                min={1}
-                max={6}
-                value={defaultRowsInput}
-                onChange={(e) => setDefaultRowsInput(e.target.value)}
-              />
-            </div>
+            {isSplitPane ? (
+              <div className="space-y-4">
+                <Input
+                  label="Batas Keterlambatan AT & Asisten (Menit)"
+                  type="number"
+                  min={1}
+                  max={120}
+                  value={lateLimitInput}
+                  onChange={(e) => setLateLimitInput(e.target.value)}
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <Input
+                    label="Maksimal Assign per Sesi"
+                    type="number"
+                    min={2}
+                    max={10}
+                    value={maxAssignInput}
+                    onChange={(e) => setMaxAssignInput(e.target.value)}
+                  />
+                  <Input
+                    label="Jumlah Baris Default"
+                    type="number"
+                    min={1}
+                    max={6}
+                    value={defaultRowsInput}
+                    onChange={(e) => setDefaultRowsInput(e.target.value)}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <Input
+                  label="Batas Keterlambatan AT & Asisten (Menit)"
+                  type="number"
+                  min={1}
+                  max={120}
+                  value={lateLimitInput}
+                  onChange={(e) => setLateLimitInput(e.target.value)}
+                />
+                <Input
+                  label="Maksimal Assign per Sesi"
+                  type="number"
+                  min={2}
+                  max={10}
+                  value={maxAssignInput}
+                  onChange={(e) => setMaxAssignInput(e.target.value)}
+                />
+                <Input
+                  label="Jumlah Baris Default"
+                  type="number"
+                  min={1}
+                  max={6}
+                  value={defaultRowsInput}
+                  onChange={(e) => setDefaultRowsInput(e.target.value)}
+                />
+              </div>
+            )}
 
             <div className="flex justify-end">
               <Button
@@ -316,13 +395,13 @@ export function AslabSettingsPage({ onOpenArchiveDate }: AslabSettingsPageProps)
             </div>
           </section>
 
-          {/* SECTION 3: BACKUP DATA */}
+          {/* SECTION 3: BACKUP DATA (Rounded Table · 6 rows/page = 1 working week) */}
           <section className="pt-6 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="text-base font-semibold text-[var(--color-text)]">Backup Data</h2>
                 <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-                  Setiap hasil assign harian tersimpan otomatis dalam format JSON dan dapat diunduh atau diimpor kembali.
+                  Setiap hasil assign harian tersimpan otomatis dalam format JSON. Ditampilkan 6 data per halaman (1 minggu hari masuk).
                 </p>
               </div>
               <div className="shrink-0">
@@ -349,55 +428,118 @@ export function AslabSettingsPage({ onOpenArchiveDate }: AslabSettingsPageProps)
                 Memuat daftar arsip...
               </p>
             ) : archives.length === 0 ? (
-              <div className="py-6 flex flex-col items-center text-center gap-3">
+              <div className="py-6 flex flex-col items-center text-center gap-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)]">
                 <StoryIllustration variant="empty" className="w-36" />
                 <p className="text-xs text-[var(--color-text-muted)]">
                   Belum ada arsip penugasan yang tersimpan.
                 </p>
               </div>
             ) : (
-              <div className="divide-y divide-[var(--color-border)] border-t border-[var(--color-border)]">
-                {archives.map((item) => (
-                  <div
-                    key={item.date}
-                    className="py-3 last:pb-0 flex flex-wrap items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-[var(--color-text)]">
-                        {item.dayLabel}
-                      </p>
-                      <p className="text-xs text-[var(--color-text-muted)]">
-                        <span className="font-mono tabular-nums">{item.date}</span> · {item.shiftCount} shift ·{' '}
-                        {item.assignedCount} penugasan
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      {onOpenArchiveDate && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => onOpenArchiveDate(item.date)}
+              <div className="space-y-3">
+                <div className="overflow-x-auto rounded-[var(--radius-md)] border border-[var(--color-border)]">
+                  <table className="w-full text-left text-sm border-collapse">
+                    <thead className="bg-[var(--color-surface)] border-b border-[var(--color-border)] text-xs text-[var(--color-text-muted)]">
+                      <tr>
+                        <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Hari</th>
+                        <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Tanggal</th>
+                        <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Shift</th>
+                        <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Penugasan</th>
+                        <th className="py-2.5 px-4 font-semibold whitespace-nowrap text-right">
+                          Aksi
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--color-border)] bg-[var(--color-bg)]">
+                      {paginatedArchives.map((item) => (
+                        <tr
+                          key={item.date}
+                          className="hover:bg-[var(--color-surface-muted)] transition-colors"
                         >
-                          Muat Data
-                        </Button>
-                      )}
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => void handleDownloadArchiveByDate(item.date)}
-                        title="Unduh JSON"
-                        aria-label={`Unduh JSON ${item.date}`}
-                      >
-                        <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      </Button>
-                    </div>
+                          <td className="py-3 px-4 font-medium text-[var(--color-text)] whitespace-nowrap">
+                            {item.dayLabel}
+                          </td>
+                          <td className="py-3 px-4 font-mono text-xs tabular-nums text-[var(--color-text-muted)] whitespace-nowrap">
+                            {item.date}
+                          </td>
+                          <td className="py-3 px-4 text-xs text-[var(--color-text-muted)] whitespace-nowrap">
+                            {item.shiftCount} shift
+                          </td>
+                          <td className="py-3 px-4 text-xs text-[var(--color-text-muted)] whitespace-nowrap">
+                            {item.assignedCount} penugasan
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => void handleOpenSimulation(item.date)}
+                              >
+                                <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                Muat Data
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => void handleDownloadArchiveByDate(item.date)}
+                                title="Unduh JSON"
+                                aria-label={`Unduh JSON ${item.date}`}
+                              >
+                                <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Pagination bar (6 items per page = 1 work week) */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--color-text-muted)]">
+                  <span>
+                    Menampilkan <strong className="font-mono text-[var(--color-text)]">{rangeStart}–{rangeEnd}</strong> dari{' '}
+                    <strong className="font-mono text-[var(--color-text)]">{archives.length}</strong> data · Halaman{' '}
+                    <strong className="font-mono text-[var(--color-text)]">{archivePage}</strong> / {totalArchivePages}
+                  </span>
+                  <div className="inline-flex items-center gap-1.5">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={archivePage <= 1}
+                      onClick={() => setArchivePage((p) => Math.max(1, p - 1))}
+                      aria-label="Halaman sebelumnya"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      Sebelumnya
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={archivePage >= totalArchivePages}
+                      onClick={() => setArchivePage((p) => Math.min(totalArchivePages, p + 1))}
+                      aria-label="Halaman berikutnya"
+                    >
+                      Berikutnya
+                      <ChevronRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    </Button>
                   </div>
-                ))}
+                </div>
               </div>
             )}
           </section>
         </div>
       </Card>
+
+      {/* Custom Nearly-Fullscreen Archive Simulation Modal */}
+      <ArchiveSimulationModal
+        open={simModalOpen}
+        loading={simLoading}
+        error={simError}
+        archive={simArchive}
+        onClose={() => setSimModalOpen(false)}
+        onDownload={handleDownloadJson}
+      />
     </div>
   );
 }
+

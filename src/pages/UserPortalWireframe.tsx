@@ -2459,8 +2459,8 @@ export function UserPortalWireframe({
               />
             </div>
           ) : qrPhase === 'error' ? (
-            <div className="py-6 flex flex-col items-center justify-center gap-2 text-center">
-              <AlertCircle className="w-9 h-9 text-[var(--color-danger)]" aria-hidden="true" />
+            <div className="py-6 flex flex-col items-center justify-center gap-2.5 text-center">
+              <StoryIllustration variant="error" className="w-32" />
               <p className="text-sm font-semibold">Gagal Memproses QR Absensi</p>
               <p className="text-xs text-[var(--color-text-muted)]">{qrErrorMsg}</p>
             </div>

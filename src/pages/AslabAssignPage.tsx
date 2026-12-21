@@ -4,7 +4,6 @@ import {
   Check,
   CheckCircle2,
   ClipboardCheck,
-  Coffee,
   Copy,
   Download,
   RefreshCw,
@@ -673,20 +672,45 @@ export function AslabAssignPage({
       .sort((a, b) => a.name.localeCompare(b.name, 'id'));
   }, [activeShiftScheduledMemberIds, backupSearchQuery, dayState?.allMembers, settingsRow?.memberId]);
 
-  const openBackupPickerModal = useCallback((row: AttendeeTableRow) => {
-    if (row.hasCheckedIn || row.isLate) return;
-    setSettingsRow(row);
-    const existingName = (row.note || '')
-      .replace(/^(dibackup|backup)\s+/i, '')
-      .trim();
-    setSelectedBackupByName(existingName);
-    setBackupSearchQuery('');
-  }, []);
+  const openBackupPickerModal = useCallback(
+    (row: AttendeeTableRow) => {
+      if (row.isLate) {
+        pushToast({
+          type: 'warning',
+          title: 'Tidak dapat di-backup',
+          message: `Asisten ${row.name} berstatus Terlambat dan tidak dapat digantikan oleh backup.`,
+        });
+        return;
+      }
+      if (row.hasCheckedIn) {
+        pushToast({
+          type: 'info',
+          title: 'Tidak perlu backup',
+          message: `Asisten ${row.name} sudah hadir pada shift ini.`,
+        });
+        return;
+      }
+      setSettingsRow(row);
+      const existingName = (row.note || '')
+        .replace(/^(dibackup|backup)\s+/i, '')
+        .trim();
+      setSelectedBackupByName(existingName);
+      setBackupSearchQuery('');
+    },
+    [pushToast]
+  );
 
   const handleSaveBackupPicker = (e: FormEvent) => {
     e.preventDefault();
     if (!settingsRow) return;
-    if (settingsRow.hasCheckedIn || settingsRow.isLate) return;
+    if (settingsRow.hasCheckedIn || settingsRow.isLate) {
+      pushToast({
+        type: 'warning',
+        title: 'Backup ditolak',
+        message: 'Hanya asisten dengan status Belum Hadir yang dapat di-backup.',
+      });
+      return;
+    }
     if (!selectedBackupByName.trim()) {
       pushToast({
         type: 'warning',
@@ -729,7 +753,23 @@ export function AslabAssignPage({
   };
 
   const openConfirmAssignModal = () => {
-    if (!dayState || isShiftLocked || isBreakShift) return;
+    if (!dayState) return;
+    if (isShiftLocked) {
+      pushToast({
+        type: 'warning',
+        title: 'Shift terkunci',
+        message: 'Shift ini sudah selesai atau merupakan arsip sehingga tidak dapat diubah.',
+      });
+      return;
+    }
+    if (isBreakShift) {
+      pushToast({
+        type: 'warning',
+        title: 'Tidak dapat di-assign',
+        message: 'Shift ini berstatus Jam Kos / Istirahat.',
+      });
+      return;
+    }
     const defaultRows = savedCurrentShift?.rowsCount || dayState.settings.defaultRowsCount || 5;
     setRowsCount(defaultRows);
     const hasAnyPresent = attendeeTableRows.some(
@@ -1351,18 +1391,21 @@ export function AslabAssignPage({
                 }
               >
                 {isBreakShift ? (
-                  <div className="py-8 px-4 text-center space-y-2">
-                    <div className="w-10 h-10 mx-auto rounded-full bg-[var(--color-warning-soft)] border border-[var(--color-warning-border)] flex items-center justify-center text-[var(--color-warning)]">
-                      <Coffee className="w-5 h-5" aria-hidden="true" />
+                  <div className="py-8 px-4 flex flex-col items-center text-center gap-3">
+                    <StoryIllustration
+                      variant={currentShiftDef.isCompletedShift ? 'off-hours' : 'holiday'}
+                      className="w-36"
+                    />
+                    <div className="space-y-1">
+                      <p className="text-sm font-semibold text-[var(--color-text)]">
+                        {currentShiftDef.breakLabel || 'Jam Kos / Istirahat'}
+                      </p>
+                      <p className="text-xs text-[var(--color-text-muted)] max-w-md">
+                        {currentShiftDef.isCompletedShift
+                          ? `${currentShiftDef.label} (${scheduleInfo.weekdayName}) telah ditandai tidak ada pertemuan lagi ke depannya.`
+                          : `Tidak ada sesi praktikum pada pukul ${currentShiftDef.startTime} – ${currentShiftDef.endTime}.`}
+                      </p>
                     </div>
-                    <p className="text-sm font-semibold text-[var(--color-text)]">
-                      {currentShiftDef.breakLabel || 'Jam Kos / Istirahat'}
-                    </p>
-                    <p className="text-xs text-[var(--color-text-muted)]">
-                      {currentShiftDef.isCompletedShift
-                        ? `${currentShiftDef.label} (${scheduleInfo.weekdayName}) telah ditandai tidak ada pertemuan lagi ke depannya.`
-                        : `Tidak ada sesi praktikum pada pukul ${currentShiftDef.startTime} – ${currentShiftDef.endTime}.`}
-                    </p>
                   </div>
                 ) : (
                   <Table
@@ -1426,7 +1469,7 @@ export function AslabAssignPage({
           {/* Jadwal Jaga Asisten (2 Tab: Tambah Manual / Import Excel + Container Shift 1–5 Hari Ini) */}
           <ScheduleImportCard
             allMembers={dayState?.allMembers || []}
-            onSchedulesLoaded={(nextState) => setScheduleState(nextState)}
+            onSchedulesLoaded={setScheduleState}
             onImported={() => {
               invalidateCachePrefix('aslab_day:');
               void loadDayData(selectedDate, true);
@@ -1509,9 +1552,12 @@ export function AslabAssignPage({
               Apakah pembagian berikut sudah benar? ({previewFinalizedMembers.length} orang)
             </p>
             {previewFinalizedMembers.length === 0 ? (
-              <p className="text-xs text-[var(--color-text-muted)]">
-                Belum ada asisten yang hadir tepat waktu untuk di-assign.
-              </p>
+              <div className="py-3 flex flex-col items-center text-center gap-2">
+                <StoryIllustration variant="empty" className="w-24" />
+                <p className="text-xs text-[var(--color-text-muted)]">
+                  Belum ada asisten yang hadir tepat waktu untuk di-assign.
+                </p>
+              </div>
             ) : (
               <ul className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
                 {previewFinalizedMembers.map((m) => (
@@ -1600,9 +1646,12 @@ export function AslabAssignPage({
 
               <div className="max-h-56 overflow-y-auto divide-y divide-[var(--color-border)]/60">
                 {backupAssistantCandidates.length === 0 ? (
-                  <p className="px-3 py-6 text-xs text-center text-[var(--color-text-muted)]">
-                    Tidak ada asisten lain yang tersedia di luar {currentShiftDef?.label || 'shift ini'}.
-                  </p>
+                  <div className="px-3 py-5 flex flex-col items-center text-center gap-2">
+                    <StoryIllustration variant="empty" className="w-24" />
+                    <p className="text-xs text-[var(--color-text-muted)]">
+                      Tidak ada asisten lain yang tersedia di luar {currentShiftDef?.label || 'shift ini'}.
+                    </p>
+                  </div>
                 ) : (
                   backupAssistantCandidates.map((m) => {
                     const selected =

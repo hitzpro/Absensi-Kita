@@ -60,7 +60,41 @@ Perintah `node scripts/start.mjs` akan otomatis menjalankan:
 
 ---
 
-## 5. Akun Demo & Panduan Uji Cepat
+## 5. Download & Install Aplikasi (Android `.apk` & Desktop `.exe`)
+
+### A. Aplikasi Mobile Android (`.apk` — Khusus Asisten / User)
+
+Unduh file installer **APK Android** langsung melalui halaman build Expo berikut:
+
+- **Link Download APK:** https://expo.dev/accounts/chidz/projects/absensi-aslab-mobile/builds/bfa7e5e0-c91a-40f2-86a7-7dffdc809fc2
+
+**Cara install di HP Android:**
+1. Buka link di atas melalui browser di HP Android.
+2. Klik tombol **Install / Download** untuk mengunduh file `.apk`.
+3. Buka file `.apk` yang sudah terunduh; jika muncul peringatan keamanan, aktifkan izin **Install dari sumber tidak dikenal** (*Install unknown apps*) untuk browser Anda.
+4. Selesaikan instalasi, lalu buka aplikasi **Absensi** dan login dengan akun Anda.
+
+### B. Aplikasi Desktop Windows (`.exe` — Khusus Admin)
+
+Versi desktop membungkus panel **Admin** (`https://absensi-kita-three.vercel.app/login-admin`) secara ringan menggunakan **Tauri v2 + Edge WebView2** (~3–5 MB), langsung mengarah ke halaman login Admin (terpisah dari portal user biasa).
+
+**Cara mendapatkan file `.exe` (melalui GitHub Actions):**
+1. Buka repository GitHub Anda, lalu masuk ke tab **Actions**.
+2. Di daftar kiri, pilih workflow **Build Windows Desktop (.exe)**.
+3. Klik tombol **Run workflow** (jika belum pernah dijalankan) dan tunggu hingga selesai (~3–5 menit, bertanda centang hijau).
+4. Buka hasil run yang sudah selesai, lalu gulir ke bagian **Artifacts** di bagian bawah halaman.
+5. Unduh salah satu file sesuai kebutuhan:
+   - **`Open-Attendance-Installer-Windows`** — installer Windows (`*_x64-setup.exe`).
+   - **`Open-Attendance-Portable-Windows`** — versi portabel langsung jalan tanpa install (`Open-Attendance-Portable.exe`).
+6. **Ekstrak file `.zip` yang terunduh** (klik kanan → **Extract All...**) karena GitHub Actions selalu membungkus artifact dalam format `.zip`, lalu jalankan file **`.exe`** di dalamnya.
+
+> **Catatan Pembaruan:** Setiap kali ada update UI/fitur web yang di-push ke GitHub dan selesai di-deploy ke Vercel, tampilan di aplikasi desktop `.exe` akan **otomatis ikut terupdate** (cukup refresh / tekan `F5` atau `Ctrl+R`) tanpa perlu mengunduh ulang `.exe`.
+
+*(Untuk panduan build lokal di Windows, lihat [src-tauri/README.md](./src-tauri/README.md).)*
+
+---
+
+## 6. Akun Demo & Panduan Uji Cepat
 
 - **Admin Awal:** Saat database pertama kali jalan, buka `/` lalu buat username & password Admin awal (min. 8 karakter).
 - **Akun Demo User:**
