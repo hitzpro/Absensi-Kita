@@ -7,3 +7,6 @@ coverage/
 .env*
 !.env.example
 .data/
+src-tauri/target/
+src-tauri/gen/
+desktop-artifacts/
