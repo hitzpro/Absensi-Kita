@@ -256,6 +256,7 @@ function AppShell() {
   const [activePage, setActivePage] = useState<AdminPageId>('dashboard');
   const [requestedArchiveDate, setRequestedArchiveDate] = useState<string | undefined>(undefined);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [kioskSplitMode, setKioskSplitMode] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() =>
     Object.fromEntries([...STANDARD_MENU_GROUPS, ...ASLAB_MENU_GROUPS].map((g) => [g.title, true]))
   );
@@ -598,6 +599,7 @@ function AppShell() {
       setAtStatus(null);
       setAtBannerPhase('idle');
       setUserPortalView(null);
+      setKioskSplitMode(false);
       setActivePage('dashboard');
       if (window.location.pathname !== '/login-admin') {
         window.history.pushState({}, '', '/login-admin');
@@ -735,14 +737,22 @@ function AppShell() {
     !aslabMode && draftTheme.navMode === 'capsule' && draftTheme.capsulePosition === 'bottom';
 
   const selectPage = (page: AdminPageId) => {
+    if (kioskSplitMode && page === 'kiosk') {
+      setMobileSidebarOpen(false);
+      pushToast({
+        type: 'info',
+        title: 'Layar Kiosk sudah terbuka di panel kanan.',
+      });
+      return;
+    }
     setActivePage(page);
     setMobileSidebarOpen(false);
   };
 
   return (
     <div className="min-h-screen bg-[var(--color-surface)] text-[var(--color-text)]">
-      {/* FIXED LEFT SIDEBAR */}
-      {isSidebarMode && (
+      {/* FIXED LEFT SIDEBAR (hidden during Kiosk Split Mode — collapses to burger drawer) */}
+      {isSidebarMode && !kioskSplitMode && (
         <aside className="hidden md:flex md:fixed md:inset-y-0 md:left-0 md:w-64 z-30 flex-col justify-between bg-[var(--color-bg)] border-r border-[var(--color-border)] p-4 overflow-y-auto">
           <div className="space-y-4">
             <nav className="space-y-3" aria-label="Navigasi Panel Admin">
@@ -833,10 +843,10 @@ function AppShell() {
         </aside>
       )}
 
-      {/* MOBILE SLIDE-OVER SIDEBAR DRAWER (when navMode === 'sidebar') */}
+      {/* SLIDE-OVER SIDEBAR DRAWER (mobile always, desktop when Kiosk Split Mode is active) */}
       {isSidebarMode && mobileSidebarOpen && (
         <div
-          className="fixed inset-0 z-50 md:hidden flex"
+          className={`fixed inset-0 z-50 flex ${kioskSplitMode ? '' : 'md:hidden'}`}
           role="dialog"
           aria-modal="true"
           aria-label="Menu Navigasi"
@@ -967,57 +977,69 @@ function AppShell() {
         </div>
       )}
 
-      {/* Main Content Wrapper */}
-      <div className={`min-h-screen flex flex-col ${isSidebarMode ? 'md:pl-64 print-main-wrapper' : ''}`}>
-        {/* Top Navbar: Mobile Sidebar = Burger Left + Clock Right | Desktop = Clock */}
-        <header className="sticky top-0 z-30 bg-[var(--color-bg)] border-b border-[var(--color-border)]">
-          <div className="px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3 shrink-0">
-              {isSidebarMode && (
-                <button
-                  type="button"
-                  onClick={() => setMobileSidebarOpen(true)}
-                  aria-label="Buka menu navigasi"
-                  className="md:hidden w-9 h-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
-                >
-                  <Menu className="w-4 h-4" aria-hidden="true" />
-                </button>
-              )}
-              {!isCapsuleTop && (
-                <div className={isSidebarMode ? 'hidden md:block' : ''}>
-                  <LiveClock compact />
-                </div>
-              )}
-            </div>
-
-            {/* Center: Compact Upper Capsule Inline inside Navbar */}
-            {isCapsuleTop && (
-              <div className="hidden sm:flex items-center justify-center min-w-0">
-                <CapsuleDock
-                  compact
-                  menuGroups={activeMenuGroups}
-                  itemById={itemById}
-                  activePage={safeActivePage}
-                  pendingRequestsCount={pendingRequestsCount}
-                  onSelect={selectPage}
-                  onLogout={() => void executeLogout()}
-                />
-              </div>
-            )}
-
-            {/* Right: Clock on mobile sidebar mode or when capsule top is active */}
-            <div className="flex items-center gap-3 shrink-0">
-              {isCapsuleTop ? (
-                <LiveClock compact />
-              ) : (
-                isSidebarMode && (
-                  <div className="md:hidden">
+      {/* Main Content Wrapper (70% Left Admin + 30% Right Kiosk when Split Mode is active) */}
+      <div className={kioskSplitMode ? 'flex w-full min-h-screen' : 'w-full min-h-screen'}>
+        <div
+          className={`min-h-screen flex flex-col min-w-0 ${
+            kioskSplitMode
+              ? 'w-full md:w-[70%]'
+              : isSidebarMode
+                ? 'md:pl-64 print-main-wrapper'
+                : ''
+          }`}
+        >
+          {/* Top Navbar: Burger menu on mobile OR during Kiosk Split Mode */}
+          <header className="sticky top-0 z-30 bg-[var(--color-bg)] border-b border-[var(--color-border)]">
+            <div className="px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3 shrink-0">
+                {isSidebarMode && (
+                  <button
+                    type="button"
+                    onClick={() => setMobileSidebarOpen(true)}
+                    aria-label="Buka menu navigasi"
+                    className={`${
+                      kioskSplitMode ? '' : 'md:hidden'
+                    } w-9 h-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer`}
+                  >
+                    <Menu className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                )}
+                {!isCapsuleTop && (
+                  <div className={isSidebarMode && !kioskSplitMode ? 'hidden md:block' : ''}>
                     <LiveClock compact />
                   </div>
-                )
+                )}
+              </div>
+
+              {/* Center: Compact Upper Capsule Inline inside Navbar */}
+              {isCapsuleTop && (
+                <div className="hidden sm:flex items-center justify-center min-w-0">
+                  <CapsuleDock
+                    compact
+                    menuGroups={activeMenuGroups}
+                    itemById={itemById}
+                    activePage={safeActivePage}
+                    pendingRequestsCount={pendingRequestsCount}
+                    onSelect={selectPage}
+                    onLogout={() => void executeLogout()}
+                  />
+                </div>
               )}
+
+              {/* Right: Clock on mobile sidebar mode or when capsule top is active */}
+              <div className="flex items-center gap-3 shrink-0">
+                {isCapsuleTop ? (
+                  <LiveClock compact />
+                ) : (
+                  isSidebarMode &&
+                  !kioskSplitMode && (
+                    <div className="md:hidden">
+                      <LiveClock compact />
+                    </div>
+                  )
+                )}
+              </div>
             </div>
-          </div>
 
           {/* Mobile Capsule Top fallback row */}
           {isCapsuleTop && (
@@ -1102,9 +1124,33 @@ function AppShell() {
               <SettingsWireframe />
             )
           ) : (
-            <KioskWireframe scheduleConfig={scheduleSopConfig} aslabMode={aslabMode} />
+            <KioskWireframe
+              scheduleConfig={scheduleSopConfig}
+              aslabMode={aslabMode}
+              onEnterSplit={() => {
+                setKioskSplitMode(true);
+                setActivePage('dashboard');
+                setMobileSidebarOpen(false);
+              }}
+            />
           )}
         </main>
+        </div>
+
+        {/* Right 30% Sticky Kiosk Split Pane */}
+        {kioskSplitMode && (
+          <aside
+            aria-label="Layar Kiosk Split"
+            className="hidden md:flex md:w-[30%] shrink-0 sticky top-0 h-screen border-l border-[var(--color-border)] bg-[var(--color-surface)] flex-col overflow-y-auto"
+          >
+            <KioskWireframe
+              scheduleConfig={scheduleSopConfig}
+              aslabMode={aslabMode}
+              isSplitPane
+              onExitSplit={() => setKioskSplitMode(false)}
+            />
+          </aside>
+        )}
       </div>
 
       {/* Daily AT (Asisten Tetap) Holder Input Modal */}
