@@ -1,4 +1,4 @@
-import webpush from 'web-push';
+import { generateVAPIDKeys, sendNotification, setVapidDetails } from 'web-push';
 import { getDb } from '../db/connection.js';
 import { systemRepository } from '../repositories/systemRepository.js';
 
@@ -35,7 +35,7 @@ async function getOrCreateVapidKeys(): Promise<{ publicKey: string; privateKey: 
     return cachedVapid;
   }
 
-  const generated = webpush.generateVAPIDKeys();
+  const generated = generateVAPIDKeys();
   await Promise.all([
     systemRepository.upsertSetting(VAPID_PUBLIC_KEY_SETTING, generated.publicKey),
     systemRepository.upsertSetting(VAPID_PRIVATE_KEY_SETTING, generated.privateKey),
@@ -140,7 +140,7 @@ export const pushService = {
       try {
         const vapid = await getOrCreateVapidKeys();
         const contact = (process.env.VAPID_SUBJECT || 'mailto:admin@absensi-aslab.local').trim();
-        webpush.setVapidDetails(contact, vapid.publicKey, vapid.privateKey);
+        setVapidDetails(contact, vapid.publicKey, vapid.privateKey);
         const serializedPayload = JSON.stringify({
           title: payload.title,
           body: payload.body,
@@ -152,7 +152,7 @@ export const pushService = {
           webSubs.map(async (sub) => {
             try {
               const parsed = JSON.parse(sub.subscription_json);
-              await webpush.sendNotification(parsed, serializedPayload, { TTL: 900 });
+              await sendNotification(parsed, serializedPayload, { TTL: 900 });
               webSent += 1;
             } catch (err) {
               failed += 1;
