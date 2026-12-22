@@ -92,7 +92,7 @@ export function Modal({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex justify-center bg-slate-950/55 backdrop-blur-[2px] ${
+      className={`oa-modal-backdrop fixed inset-0 z-50 flex justify-center bg-slate-950/55 backdrop-blur-[2px] ${
         isDrawer ? 'items-end sm:items-center p-0 sm:p-4' : 'items-center p-4'
       }`}
       role="dialog"
@@ -101,7 +101,7 @@ export function Modal({
       onClick={onClose}
     >
       <div
-        className={`w-full bg-[var(--color-surface)] border shadow-2xl flex flex-col max-h-[90vh] ${meta.border} ${
+        className={`${isDrawer ? 'oa-drawer-panel' : 'oa-modal-panel'} w-full bg-[var(--color-surface)] border shadow-2xl flex flex-col max-h-[90vh] ${meta.border} ${
           isDrawer
             ? 'sm:max-w-lg rounded-t-2xl sm:rounded-[var(--radius-lg)] p-5 sm:p-6 border-b-0 sm:border-b'
             : 'max-w-lg rounded-[var(--radius-lg)] p-6'
@@ -153,7 +153,7 @@ export function Modal({
             type="button"
             onClick={onClose}
             aria-label="Tutup dialog"
-            className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-text-subtle)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer shrink-0"
+            className="oa-press p-1.5 rounded-[var(--radius-sm)] text-[var(--color-text-subtle)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>

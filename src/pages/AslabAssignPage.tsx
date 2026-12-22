@@ -22,9 +22,17 @@ import {
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Modal } from '../components/ui/Modal';
+import { SegmentedSwitch } from '../components/ui/SegmentedSwitch';
+import {
+  AssignSkeleton,
+  NoInternetState,
+  useOfflineTimeout,
+} from '../components/ui/Skeleton';
 import { StoryIllustration } from '../components/ui/StoryIllustration';
 import { Table, type TableColumn } from '../components/ui/Table';
 import { useToast } from '../components/ui/Toast';
+import { useOnlineStatus } from '../hooks/usePWAInstall';
+import { useRefreshCooldown } from '../hooks/useRefreshCooldown';
 import {
   ASLAB_ALL_SHIFTS,
   distributeLabRows,
@@ -137,6 +145,9 @@ export function AslabAssignPage({
   onConsumeExternalDate,
 }: AslabAssignPageProps) {
   const { pushToast } = useToast();
+  const isOnline = useOnlineStatus();
+  const offlineTimedOut = useOfflineTimeout(isOnline, 5000);
+  const { tryRefresh, isCoolingDown, remainingSeconds } = useRefreshCooldown(4000);
 
   const [activeTab, setActiveTab] = useState<'main' | 'assistants'>('main');
   const [selectedDate, setSelectedDate] = useState<string | undefined>(externalDate);
@@ -1065,45 +1076,36 @@ export function AslabAssignPage({
           )}
         </div>
 
-        <div
-          role="tablist"
-          aria-label="Tab Assign Aslab"
-          className="inline-flex items-center gap-1 p-1 rounded-[var(--radius-md)] bg-[var(--color-surface-muted)] border border-[var(--color-border)]"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'main'}
-            onClick={() => setActiveTab('main')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
-              activeTab === 'main'
-                ? 'bg-[var(--color-surface)] text-[var(--color-text)] font-semibold shadow-xs border border-[var(--color-border)]'
-                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
-            }`}
-          >
-            <ClipboardCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Assign</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'assistants'}
-            onClick={() => setActiveTab('assistants')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
-              activeTab === 'assistants'
-                ? 'bg-[var(--color-surface)] text-[var(--color-text)] font-semibold shadow-xs border border-[var(--color-border)]'
-                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Daftar Asisten</span>
-          </button>
-        </div>
+        <SegmentedSwitch
+          ariaLabel="Tab Assign Aslab"
+          value={activeTab}
+          onChange={setActiveTab}
+          options={[
+            {
+              id: 'main',
+              label: (
+                <>
+                  <ClipboardCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Assign</span>
+                </>
+              ),
+            },
+            {
+              id: 'assistants',
+              label: (
+                <>
+                  <Users className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Daftar Asisten</span>
+                </>
+              ),
+            },
+          ]}
+        />
       </div>
 
       {/* TAB 1: ASSIGN (ACTIVE INLINE TABLE) */}
       {activeTab === 'main' && (
-        <div className="space-y-5">
+        <div key="tab-main" className="oa-tab-panel space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <CalendarDays className="w-4 h-4 text-[var(--color-accent)] shrink-0" aria-hidden="true" />
@@ -1123,10 +1125,13 @@ export function AslabAssignPage({
                 variant="outline"
                 size="sm"
                 loading={loading}
-                onClick={() => {
-                  void loadDayData(selectedDate, true);
-                  void loadSchedules();
-                }}
+                title={isCoolingDown ? `Tunggu ${remainingSeconds}d` : 'Segarkan'}
+                onClick={() =>
+                  tryRefresh(async () => {
+                    invalidateCachePrefix('aslab_day:');
+                    await Promise.all([loadDayData(selectedDate, true), loadSchedules()]);
+                  })
+                }
               >
                 <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 Segarkan
@@ -1134,6 +1139,21 @@ export function AslabAssignPage({
             </div>
           </div>
 
+          {offlineTimedOut ? (
+            <NoInternetState
+              onReload={() => {
+                if (navigator.onLine) {
+                  void loadDayData(selectedDate, true);
+                  void loadSchedules();
+                } else {
+                  window.location.reload();
+                }
+              }}
+            />
+          ) : loading || !isOnline ? (
+            <AssignSkeleton />
+          ) : (
+            <>
           {/* Shift Bar */}
           {!isHolidayDay && (
             <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-[var(--radius-md)] bg-[var(--color-bg)] border border-[var(--color-border)]">
@@ -1354,38 +1374,20 @@ export function AslabAssignPage({
                         : `Asisten Hadir ${currentShiftDef.label}`}
                     </span>
 
-                    {/* Filter buttons beside table title */}
+                    {/* Sliding smart-animate filter switch beside table title */}
                     {!isBreakShift && (
-                      <div
-                        role="group"
-                        aria-label="Filter daftar asisten"
-                        className="inline-flex items-center gap-1 p-0.5 rounded-[var(--radius-sm)] bg-[var(--color-surface-muted)] border border-[var(--color-border)] font-normal"
-                      >
-                        {(
-                          [
-                            { id: 'all', label: `Semua (${filterCounts.all})` },
-                            { id: 'present', label: `Hadir (${filterCounts.present})` },
-                            { id: 'late', label: `Terlambat (${filterCounts.late})` },
-                            { id: 'absent', label: `Belum Hadir (${filterCounts.absent})` },
-                          ] as const
-                        ).map((tab) => {
-                          const active = attendeeFilter === tab.id;
-                          return (
-                            <button
-                              key={tab.id}
-                              type="button"
-                              onClick={() => setAttendeeFilter(tab.id)}
-                              className={`px-2 py-1 text-[11px] rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
-                                active
-                                  ? 'bg-[var(--color-surface)] text-[var(--color-text)] font-semibold shadow-xs border border-[var(--color-border)]'
-                                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-transparent'
-                              }`}
-                            >
-                              {tab.label}
-                            </button>
-                          );
-                        })}
-                      </div>
+                      <SegmentedSwitch
+                        ariaLabel="Filter daftar asisten"
+                        size="xs"
+                        value={attendeeFilter}
+                        onChange={setAttendeeFilter}
+                        options={[
+                          { id: 'all', label: `Semua (${filterCounts.all})` },
+                          { id: 'present', label: `Hadir (${filterCounts.present})` },
+                          { id: 'late', label: `Terlambat (${filterCounts.late})` },
+                          { id: 'absent', label: `Belum Hadir (${filterCounts.absent})` },
+                        ]}
+                      />
                     )}
                   </div>
                 }
@@ -1409,6 +1411,7 @@ export function AslabAssignPage({
                   </div>
                 ) : (
                   <Table
+                    animateKey={`${selectedShiftNum ?? 'none'}:${attendeeFilter}`}
                     columns={attendeeColumns}
                     rows={filteredTableRows}
                     rowKey={(r) => r.memberId}
@@ -1460,12 +1463,14 @@ export function AslabAssignPage({
               )}
             </>
           )}
+            </>
+          )}
         </div>
       )}
 
       {/* TAB 2: DAFTAR ASISTEN */}
       {activeTab === 'assistants' && (
-        <div className="space-y-5">
+        <div key="tab-assistants" className="oa-tab-panel space-y-5">
           {/* Jadwal Jaga Asisten (2 Tab: Tambah Manual / Import Excel + Container Shift 1–5 Hari Ini) */}
           <ScheduleImportCard
             allMembers={dayState?.allMembers || []}

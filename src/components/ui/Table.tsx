@@ -16,6 +16,8 @@ export interface TableProps<T> {
   rowKey: (row: T) => string | number;
   emptyText?: string;
   stylePreset?: TableStylePreset;
+  /** Changing this key replays the sequential row stagger animation (e.g. active filter id). */
+  animateKey?: string | number;
 }
 
 export function Table<T>({
@@ -24,6 +26,7 @@ export function Table<T>({
   rowKey,
   emptyText = 'Belum ada data untuk ditampilkan.',
   stylePreset,
+  animateKey,
 }: TableProps<T>) {
   const { draftTheme } = useTheme();
   const activeStyle = stylePreset || draftTheme.tableStyle;
@@ -57,9 +60,9 @@ export function Table<T>({
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-[var(--color-border)] bg-[var(--color-bg)]">
+        <tbody key={animateKey} className="divide-y divide-[var(--color-border)] bg-[var(--color-bg)]">
           {rows.length === 0 ? (
-            <tr>
+            <tr className="oa-smart-pop">
               <td
                 colSpan={columns.length}
                 className="py-8 px-4 text-center"
@@ -74,7 +77,8 @@ export function Table<T>({
             rows.map((row, idx) => (
               <tr
                 key={rowKey(row)}
-                className={`transition-colors hover:bg-[var(--color-surface-muted)] ${
+                style={{ animationDelay: `${Math.min(idx * 25, 250)}ms` }}
+                className={`oa-row-stagger transition-colors hover:bg-[var(--color-surface-muted)] ${
                   isStriped && idx % 2 === 1 ? 'bg-[var(--color-surface)]' : ''
                 }`}
               >

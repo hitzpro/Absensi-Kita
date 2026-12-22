@@ -4,8 +4,14 @@ import { ArchiveSimulationModal } from '../components/ArchiveSimulationModal';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Input } from '../components/ui/Input';
+import {
+  NoInternetState,
+  SettingsSkeleton,
+  useOfflineTimeout,
+} from '../components/ui/Skeleton';
 import { StoryIllustration } from '../components/ui/StoryIllustration';
 import { useToast } from '../components/ui/Toast';
+import { useOnlineStatus } from '../hooks/usePWAInstall';
 import type {
   AslabArchiveSummary,
   AslabDailyArchive,
@@ -48,6 +54,8 @@ const BACKUP_PAGE_SIZE = 6;
 
 export function AslabSettingsPage({ isSplitPane = false }: AslabSettingsPageProps) {
   const { pushToast } = useToast();
+  const isOnline = useOnlineStatus();
+  const offlineTimedOut = useOfflineTimeout(isOnline, 5000);
 
   const [adminLock, setAdminLock] = useState<AdminLockState | null>(() =>
     getCachedData<AdminLockState>(CACHE_KEY_LOCK)
@@ -275,7 +283,20 @@ export function AslabSettingsPage({ isSplitPane = false }: AslabSettingsPageProp
         <h1 className="text-2xl font-bold tracking-tight">Pengaturan</h1>
       </div>
 
-      {/* Single unified Card with 3 clean sections separated by subtle hairline dividers */}
+      {offlineTimedOut ? (
+        <NoInternetState
+          onReload={() => {
+            if (navigator.onLine) {
+              void loadSettingsData();
+            } else {
+              window.location.reload();
+            }
+          }}
+        />
+      ) : (loadingArchives && archives.length === 0) || !isOnline ? (
+        <SettingsSkeleton isSplitPane={isSplitPane} />
+      ) : (
+      /* Single unified Card with 3 clean sections separated by subtle hairline dividers */
       <Card>
         <div className="divide-y divide-[var(--color-border)] text-left">
           {/* SECTION 1: GENERAL */}
@@ -449,11 +470,12 @@ export function AslabSettingsPage({ isSplitPane = false }: AslabSettingsPageProp
                         </th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[var(--color-border)] bg-[var(--color-bg)]">
-                      {paginatedArchives.map((item) => (
+                    <tbody key={archivePage} className="divide-y divide-[var(--color-border)] bg-[var(--color-bg)]">
+                      {paginatedArchives.map((item, idx) => (
                         <tr
                           key={item.date}
-                          className="hover:bg-[var(--color-surface-muted)] transition-colors"
+                          style={{ animationDelay: `${Math.min(idx * 25, 200)}ms` }}
+                          className="oa-row-stagger hover:bg-[var(--color-surface-muted)] transition-colors"
                         >
                           <td className="py-3 px-4 font-medium text-[var(--color-text)] whitespace-nowrap">
                             {item.dayLabel}
@@ -529,6 +551,7 @@ export function AslabSettingsPage({ isSplitPane = false }: AslabSettingsPageProp
           </section>
         </div>
       </Card>
+      )}
 
       {/* Custom Nearly-Fullscreen Archive Simulation Modal */}
       <ArchiveSimulationModal

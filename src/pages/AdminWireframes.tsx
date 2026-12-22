@@ -47,7 +47,6 @@ import {
   X,
 } from 'lucide-react';
 import { Badge } from '../components/ui/Badge';
-import { AtLateOverviewPanel } from '../components/AtLateOverviewPanel';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Input } from '../components/ui/Input';
@@ -55,9 +54,16 @@ import { LiveClock } from '../components/ui/LiveClock';
 import { Modal } from '../components/ui/Modal';
 import { Pagination } from '../components/ui/Pagination';
 import { PinPad } from '../components/ui/PinPad';
+import {
+  DashboardSkeleton,
+  NoInternetState,
+  useOfflineTimeout,
+} from '../components/ui/Skeleton';
 import { StoryIllustration } from '../components/ui/StoryIllustration';
 import { Table } from '../components/ui/Table';
 import { useToast } from '../components/ui/Toast';
+import { useOnlineStatus } from '../hooks/usePWAInstall';
+import { useRefreshCooldown } from '../hooks/useRefreshCooldown';
 import {
   getCurrentWeekdayKey,
   type ScheduleSopConfig,
@@ -390,6 +396,9 @@ function AttendanceMethodIcon({ source }: { source?: string }) {
 export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: number }) {
   const { draftTheme } = useTheme();
   const { pushToast } = useToast();
+  const isOnline = useOnlineStatus();
+  const offlineTimedOut = useOfflineTimeout(isOnline, 5000);
+  const { tryRefresh, isCoolingDown, remainingSeconds } = useRefreshCooldown(4000);
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(() =>
     getCachedData<DashboardSnapshot>('dashboard_snapshot')
   );
@@ -639,7 +648,7 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
                 : 'Notifikasi reset password'
             }
             title="Notifikasi Reset Password"
-            className={`relative h-9 w-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border transition-colors cursor-pointer ${
+            className={`oa-press relative h-9 w-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border transition-colors cursor-pointer ${
               pendingResetCount > 0
                 ? 'border-[var(--color-accent)] bg-[var(--color-surface-elevated)] text-[var(--color-accent)] hover:bg-[var(--color-surface-muted)]'
                 : 'border-[var(--color-border-strong)] bg-[var(--color-surface-elevated)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)]'
@@ -655,9 +664,14 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
           <Button
             variant="outline"
             size="sm"
-            onClick={() => void loadDashboard(false)}
+            onClick={() =>
+              tryRefresh(async () => {
+                invalidateCache('dashboard_snapshot');
+                await loadDashboard(false);
+              })
+            }
             aria-label="Segarkan"
-            title="Segarkan"
+            title={isCoolingDown ? `Tunggu ${remainingSeconds}d` : 'Segarkan'}
             className="px-2.5"
           >
             <RefreshCw className={`w-4 h-4 shrink-0 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
@@ -665,8 +679,20 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
         </div>
       </div>
 
-      <AtLateOverviewPanel refreshTrigger={refreshTrigger} />
-
+      {offlineTimedOut ? (
+        <NoInternetState
+          onReload={() => {
+            if (navigator.onLine) {
+              void loadDashboard(false);
+            } else {
+              window.location.reload();
+            }
+          }}
+        />
+      ) : loading || !isOnline ? (
+        <DashboardSkeleton />
+      ) : (
+      <>
       {draftTheme.showDashboardKpi && (
         <StatsCarousel
           items={[
@@ -710,7 +736,7 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
                 aria-label="Filter absensi terbaru"
                 aria-expanded={filterOpen}
                 title="Filter"
-                className={`relative h-9 w-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border-[1.5px] transition-colors cursor-pointer ${
+                className={`oa-press relative h-9 w-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border-[1.5px] transition-colors cursor-pointer ${
                   filterOpen || activeFilterCount > 0
                     ? 'border-[var(--color-accent)] bg-[var(--color-surface-muted)] text-[var(--color-text)]'
                     : 'border-[var(--color-border-strong)] bg-[var(--color-bg)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
@@ -723,7 +749,7 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
               </button>
 
               {filterOpen && (
-                <div className="absolute right-0 top-full mt-2 z-30 w-64 p-4 rounded-[var(--radius-lg)] bg-[var(--color-surface)] border-2 border-[var(--color-border-strong)] shadow-xl space-y-3.5 text-left">
+                <div className="oa-smart-pop origin-top-right absolute right-0 top-full mt-2 z-30 w-64 p-4 rounded-[var(--radius-lg)] bg-[var(--color-surface)] border-2 border-[var(--color-border-strong)] shadow-xl space-y-3.5 text-left">
                   <div>
                     <label className="block text-xs font-medium text-[var(--color-text-muted)] mb-1.5">
                       Status
@@ -817,6 +843,7 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
 
         {recentViewMode === 'table' ? (
           <Table
+            animateKey={`${appliedStatus}:${appliedMethod}:${recentSearch}:${loading}`}
             rows={filteredRecent}
             rowKey={(r) => r.id}
             emptyText={loading ? 'Memuat data absensi...' : 'Belum ada absensi hari ini.'}
@@ -841,18 +868,19 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
             ]}
           />
         ) : filteredRecent.length === 0 ? (
-          <div className="py-8 flex flex-col items-center text-center gap-2.5">
+          <div className="oa-smart-pop py-8 flex flex-col items-center text-center gap-2.5">
             {!loading && <StoryIllustration variant="empty" className="w-32" />}
             <p className="text-sm text-[var(--color-text-muted)]">
               {loading ? 'Memuat data absensi...' : 'Belum ada absensi hari ini.'}
             </p>
           </div>
         ) : (
-          <div className="space-y-2.5 text-left">
-            {filteredRecent.map((r) => (
+          <div key={`${appliedStatus}:${appliedMethod}:${recentSearch}`} className="space-y-2.5 text-left">
+            {filteredRecent.map((r, idx) => (
               <div
                 key={r.id}
-                className="p-3.5 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] hover:bg-[var(--color-surface)] transition-colors space-y-2.5 sm:space-y-0 sm:flex sm:items-center sm:justify-between sm:gap-4"
+                style={{ animationDelay: `${Math.min(idx * 25, 250)}ms` }}
+                className="oa-row-stagger p-3.5 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] hover:bg-[var(--color-surface)] transition-colors space-y-2.5 sm:space-y-0 sm:flex sm:items-center sm:justify-between sm:gap-4"
               >
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-semibold text-[var(--color-text)] truncate">
@@ -886,6 +914,8 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
           </div>
         )}
       </Card>
+      </>
+      )}
 
       {/* Modal Daftar Notifikasi Permintaan Reset Password */}
       <Modal

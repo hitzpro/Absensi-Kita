@@ -192,11 +192,11 @@ export function ArchiveSimulationModal({
       aria-modal="true"
       aria-label="Simulasi Tabel Assign Arsip"
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-2 sm:p-4"
+      className="oa-modal-backdrop fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-2 sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-[96vw] h-[92vh] max-w-[1600px] rounded-[var(--radius-lg)] border border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] shadow-2xl flex flex-col overflow-hidden text-left"
+        className="oa-modal-panel w-[96vw] h-[92vh] max-w-[1600px] rounded-[var(--radius-lg)] border border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] shadow-2xl flex flex-col overflow-hidden text-left"
       >
         {/* Top Header */}
         <header className="shrink-0 px-5 py-4 bg-[var(--color-surface)] border-b border-[var(--color-border)] flex flex-wrap items-center justify-between gap-3">
@@ -372,11 +372,12 @@ export function ArchiveSimulationModal({
                             </th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[var(--color-border)]">
-                          {simulatedRows.map((row) => (
+                        <tbody key={selectedShift} className="divide-y divide-[var(--color-border)]">
+                          {simulatedRows.map((row, idx) => (
                             <tr
                               key={`${selectedShift}-${row.memberId}`}
-                              className="hover:bg-[var(--color-surface-muted)] transition-colors"
+                              style={{ animationDelay: `${Math.min(idx * 25, 250)}ms` }}
+                              className="oa-row-stagger hover:bg-[var(--color-surface-muted)] transition-colors"
                             >
                               <td className="py-3 px-4">
                                 <div className="flex flex-wrap items-center gap-2">

@@ -20,6 +20,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { AtLateOverviewPanel } from './components/AtLateOverviewPanel';
 import { Button } from './components/ui/Button';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { Input } from './components/ui/Input';
@@ -1064,7 +1065,7 @@ function AppShell() {
           <div
             role="status"
             aria-live="polite"
-            className="border-b transition-colors bg-[var(--color-warning-bg)] border-[var(--color-warning)]/35 text-[var(--color-warning)]"
+            className="oa-banner-in border-b transition-colors bg-[var(--color-warning-bg)] border-[var(--color-warning)]/35 text-[var(--color-warning)]"
           >
             <div className="w-full max-w-7xl mx-auto px-4 sm:px-8 py-3 flex items-center gap-2">
               <p className="text-sm font-semibold flex items-center gap-2">
@@ -1076,6 +1077,9 @@ function AppShell() {
             </div>
           </div>
         )}
+
+        {/* Full-width dismissible AT Late Tolerance banner directly below header */}
+        {aslabMode && <AtLateOverviewPanel refreshTrigger={dashboardRefreshTick} />}
 
         <main
           className={`flex-1 w-full max-w-7xl mx-auto px-4 sm:px-8 py-7 ${

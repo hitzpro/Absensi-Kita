@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Clock, RotateCcw } from 'lucide-react';
+import { ChevronDown, ChevronUp, Clock, RotateCcw, X } from 'lucide-react';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
-import { Card } from './ui/Card';
 import { useToast } from './ui/Toast';
 import { apiRequest, ApiError } from '../services/api';
 
@@ -49,13 +48,18 @@ export function AtLateOverviewPanel({ refreshTrigger = 0 }: { refreshTrigger?: n
   const { pushToast } = useToast();
   const [overview, setOverview] = useState<AtLateTodayOverview | null>(null);
   const [revokingId, setRevokingId] = useState<number | null>(null);
+  const [dismissed, setDismissed] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
     let active = true;
     apiRequest<AtLateTodayOverview>('/admin/at-late/today')
       .then((res) => {
-        if (active) setOverview(res.data);
+        if (active) {
+          setOverview(res.data);
+          setDismissed(false);
+        }
       })
       .catch(() => {});
     return () => {
@@ -69,7 +73,7 @@ export function AtLateOverviewPanel({ refreshTrigger = 0 }: { refreshTrigger?: n
     return () => window.clearInterval(id);
   }, [overview?.hasEvent, overview?.isExpired]);
 
-  if (!overview?.hasEvent) return null;
+  if (!overview?.hasEvent || dismissed) return null;
 
   const remaining = overview.expiresAt
     ? Math.max(0, Math.floor((new Date(overview.expiresAt).getTime() - Date.now()) / 1000))
@@ -100,14 +104,24 @@ export function AtLateOverviewPanel({ refreshTrigger = 0 }: { refreshTrigger?: n
   };
 
   return (
-    <Card>
-      <div className="space-y-4 text-left">
+    <div
+      role="status"
+      aria-live="polite"
+      className="oa-banner-in w-full border-b border-[var(--color-warning)]/35 bg-[var(--color-warning-bg)] text-left"
+    >
+      <div className="w-full max-w-7xl mx-auto px-4 sm:px-8 py-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-[var(--color-text)]">
-              Konfirmasi Toleransi AT Terlambat
-            </h2>
-            <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-sm font-semibold text-[var(--color-text)]">
+                Konfirmasi Toleransi AT Terlambat
+              </p>
+              <span className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold px-2 py-0.5 rounded-[var(--radius-sm)] border border-[var(--color-warning)]/40 bg-[var(--color-bg)] text-[var(--color-warning)]">
+                <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
+                {remaining > 0 ? `Sisa ${formatCountdown(remaining)}` : 'Waktu habis'}
+              </span>
+            </div>
+            <p className="text-xs text-[var(--color-text-muted)]">
               Shift terdampak:{' '}
               <span className="font-medium text-[var(--color-text)]">
                 {overview.affectedShifts.length > 0
@@ -119,23 +133,47 @@ export function AtLateOverviewPanel({ refreshTrigger = 0 }: { refreshTrigger?: n
                 {overview.expiresTimeLabel || '—'}
               </span>
             </p>
+            {overview.items.length === 0 && (
+              <p className="text-xs text-[var(--color-text-muted)]">
+                Tidak ada asisten OFFLINE terjadwal yang belum absen pada shift terdampak (pastikan jadwal sudah di-import di menu Assign).
+              </p>
+            )}
           </div>
-          <div className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold px-3 py-1 rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface-muted)]">
-            <Clock className="w-3.5 h-3.5 text-[var(--color-warning)]" aria-hidden="true" />
-            <span>{remaining > 0 ? `Sisa ${formatCountdown(remaining)}` : 'Waktu habis'}</span>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {overview.items.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setExpanded((v) => !v)}
+                className="oa-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--color-warning)]/40 bg-[var(--color-bg)] text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] cursor-pointer"
+              >
+                <span>{expanded ? 'Sembunyikan' : `Daftar (${overview.items.length})`}</span>
+                {expanded ? (
+                  <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setDismissed(true)}
+              aria-label="Tutup banner keterlambatan AT"
+              title="Tutup"
+              className="oa-press inline-flex items-center justify-center w-8 h-8 rounded-[var(--radius-sm)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-bg)]/70 transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
           </div>
         </div>
 
-        {overview.items.length === 0 ? (
-          <p className="text-xs text-[var(--color-text-muted)] py-2">
-            Tidak ada asisten OFFLINE terjadwal yang belum absen pada shift terdampak (pastikan jadwal sudah di-import di menu Assign).
-          </p>
-        ) : (
-          <div className="divide-y divide-[var(--color-border)] border-t border-[var(--color-border)]">
-            {overview.items.map((item) => (
+        {expanded && overview.items.length > 0 && (
+          <div className="oa-smart-pop mt-3 pt-3 border-t border-[var(--color-warning)]/25 divide-y divide-[var(--color-border)] bg-[var(--color-bg)] rounded-[var(--radius-md)] border px-3">
+            {overview.items.map((item, idx) => (
               <div
                 key={item.memberId}
-                className="py-2.5 flex flex-wrap items-center justify-between gap-3"
+                style={{ animationDelay: `${Math.min(idx * 25, 200)}ms` }}
+                className="oa-row-stagger py-2.5 flex flex-wrap items-center justify-between gap-3"
               >
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-[var(--color-text)]">{item.memberName}</p>
@@ -172,6 +210,6 @@ export function AtLateOverviewPanel({ refreshTrigger = 0 }: { refreshTrigger?: n
           </div>
         )}
       </div>
-    </Card>
+    </div>
   );
 }

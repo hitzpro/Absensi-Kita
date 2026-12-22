@@ -29,6 +29,7 @@ import { Button } from './ui/Button';
 import { Card } from './ui/Card';
 import { Input } from './ui/Input';
 import { Modal } from './ui/Modal';
+import { SegmentedSwitch } from './ui/SegmentedSwitch';
 import { StoryIllustration } from './ui/StoryIllustration';
 import { useToast } from './ui/Toast';
 import { apiDownload, apiRequest, ApiError } from '../services/api';
@@ -750,7 +751,7 @@ export function ScheduleImportCard({
         </button>
 
         {isOpen && (
-          <div className="absolute right-0 top-8 z-30 w-44 rounded-[var(--radius-md)] border border-[var(--color-border-strong)]/40 bg-[var(--color-surface)] shadow-lg py-1 text-left">
+          <div className="oa-smart-pop origin-top-right absolute right-0 top-8 z-30 w-44 rounded-[var(--radius-md)] border border-[var(--color-border-strong)]/40 bg-[var(--color-surface)] shadow-lg py-1 text-left">
             <button
               type="button"
               onClick={() => {
@@ -807,13 +808,14 @@ export function ScheduleImportCard({
   };
 
   const renderShiftGrid = (slotsByShift: Map<number, StoredScheduleSlot[]>, prefix: string) => (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-left">
-      {[1, 2, 3, 4, 5].map((sn) => {
+    <div key={prefix} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-left">
+      {[1, 2, 3, 4, 5].map((sn, idx) => {
         const members = slotsByShift.get(sn) || [];
         return (
           <div
             key={sn}
-            className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] p-3 space-y-2"
+            style={{ animationDelay: `${Math.min(idx * 30, 200)}ms` }}
+            className="oa-row-stagger rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] p-3 space-y-2"
           >
             <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[var(--color-border)]">
               <span className="text-xs font-bold text-[var(--color-text)]">Shift {sn}</span>
@@ -858,45 +860,25 @@ export function ScheduleImportCard({
             </span>
           </div>
 
-          {/* Mode Underline Tabs (Import Excel tab hidden after an import until Hapus Semua) */}
-          <div
-            role="tablist"
-            aria-label="Mode Pengelolaan Jadwal"
-            className="flex items-center gap-5 border-b border-[var(--color-border)]"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'manual'}
-              onClick={() => setActiveTab('manual')}
-              className={`pb-2.5 text-xs transition-colors border-b-2 -mb-px cursor-pointer ${
-                activeTab === 'manual'
-                  ? 'border-[var(--color-accent)] text-[var(--color-text)] font-semibold'
-                  : 'border-transparent text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-              }`}
-            >
-              Tambah Manual
-            </button>
-            {!importLocked && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'excel'}
-                onClick={() => setActiveTab('excel')}
-                className={`pb-2.5 text-xs transition-colors border-b-2 -mb-px cursor-pointer ${
-                  activeTab === 'excel'
-                    ? 'border-[var(--color-accent)] text-[var(--color-text)] font-semibold'
-                    : 'border-transparent text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-                }`}
-              >
-                Import Excel
-              </button>
-            )}
-          </div>
+          {/* Mode Underline Tabs with sliding indicator */}
+          <SegmentedSwitch
+            ariaLabel="Mode Pengelolaan Jadwal"
+            variant="underline"
+            value={activeTab}
+            onChange={setActiveTab}
+            options={
+              importLocked
+                ? [{ id: 'manual', label: 'Tambah Manual' }]
+                : [
+                    { id: 'manual', label: 'Tambah Manual' },
+                    { id: 'excel', label: 'Import Excel' },
+                  ]
+            }
+          />
 
           {/* TAB 1: TAMBAH MANUAL (3-column Shift Cards directly inside Card 1 — NO Card 2) */}
           {activeTab === 'manual' && (
-            <div className="space-y-4">
+            <div key="sched-manual" className="oa-tab-panel space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 {/* Soft-tinted day selector so only the primary CTA is solid accent */}
                 <div className="flex flex-wrap gap-1.5">
@@ -961,7 +943,7 @@ export function ScheduleImportCard({
 
           {/* TAB 2: IMPORT EXCEL (Drag & Drop Zone + Download Template) */}
           {!importLocked && activeTab === 'excel' && (
-            <div className="space-y-4">
+            <div key="sched-excel" className="oa-tab-panel space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
                   Sistem otomatis membaca <strong>Sheet 2</strong> dan hanya mengambil blok{' '}
