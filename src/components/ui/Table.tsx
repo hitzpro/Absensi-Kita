@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { useTheme } from '../../theme/ThemeContext';
 import type { TableStylePreset } from '../../theme/themeConfig';
 import { StoryIllustration } from './StoryIllustration';
@@ -7,6 +8,9 @@ export interface TableColumn<T> {
   key: string;
   header: string;
   align?: 'left' | 'right';
+  sortable?: boolean;
+  sortDirection?: 'asc' | 'desc' | null;
+  onSort?: () => void;
   render: (row: T) => ReactNode;
 }
 
@@ -48,16 +52,47 @@ export function Table<T>({
       <table className="w-full text-left text-sm border-collapse">
         <thead className="bg-[var(--color-surface)] border-b border-[var(--color-border)] text-xs text-[var(--color-text-muted)]">
           <tr>
-            {columns.map((col) => (
-              <th
-                key={col.key}
-                className={`${cellPadding} font-semibold whitespace-nowrap ${
-                  col.align === 'right' ? 'text-right' : 'text-left'
-                } ${isBordered ? 'border-r last:border-r-0 border-[var(--color-border)]' : ''}`}
-              >
-                {col.header}
-              </th>
-            ))}
+            {columns.map((col) => {
+              const isSorted = col.sortDirection === 'asc' || col.sortDirection === 'desc';
+              const ariaSort = col.sortable
+                ? col.sortDirection === 'asc'
+                  ? 'ascending'
+                  : col.sortDirection === 'desc'
+                    ? 'descending'
+                    : 'none'
+                : undefined;
+
+              return (
+                <th
+                  key={col.key}
+                  aria-sort={ariaSort}
+                  className={`${cellPadding} font-semibold whitespace-nowrap ${
+                    col.align === 'right' ? 'text-right' : 'text-left'
+                  } ${isBordered ? 'border-r last:border-r-0 border-[var(--color-border)]' : ''}`}
+                >
+                  {col.sortable && col.onSort ? (
+                    <button
+                      type="button"
+                      onClick={col.onSort}
+                      className={`inline-flex items-center gap-1.5 cursor-pointer select-none transition-colors hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] rounded-[var(--radius-sm)] ${
+                        col.align === 'right' ? 'flex-row-reverse ml-auto' : ''
+                      } ${isSorted ? 'text-[var(--color-text)]' : ''}`}
+                    >
+                      <span>{col.header}</span>
+                      {col.sortDirection === 'asc' ? (
+                        <ArrowUp className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" aria-hidden="true" />
+                      ) : col.sortDirection === 'desc' ? (
+                        <ArrowDown className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" aria-hidden="true" />
+                      ) : (
+                        <ArrowUpDown className="w-3.5 h-3.5 text-[var(--color-text-subtle)] shrink-0" aria-hidden="true" />
+                      )}
+                    </button>
+                  ) : (
+                    col.header
+                  )}
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody key={animateKey} className="divide-y divide-[var(--color-border)] bg-[var(--color-bg)]">

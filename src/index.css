@@ -250,6 +250,53 @@
   transform: scale(0.96);
 }
 
+/* ── Archive Folder Hover Bounce (Dashboard KPI cards) ── */
+@keyframes oa-folder-bounce {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  42% {
+    transform: translateY(-7px) scale(1.015);
+  }
+  68% {
+    transform: translateY(-2px) scale(1.005);
+  }
+  86% {
+    transform: translateY(-4.5px) scale(1.01);
+  }
+  100% {
+    transform: translateY(-3px) scale(1.008);
+  }
+}
+
+.oa-folder-card {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.oa-folder-card:hover {
+  animation: oa-folder-bounce 460ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.oa-folder-paper {
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.oa-folder-card:hover .oa-folder-paper {
+  transform: translateY(-5px) rotate(-0.6deg);
+}
+
+.oa-folder-paper-back {
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.oa-folder-card:hover .oa-folder-paper-back {
+  transform: translateY(-8px) rotate(0.9deg);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .oa-smart-pop,
   .oa-modal-backdrop,
@@ -261,6 +308,13 @@
   .oa-toast-in,
   .oa-skeleton {
     animation: none !important;
+  }
+  .oa-folder-card,
+  .oa-folder-card:hover,
+  .oa-folder-paper,
+  .oa-folder-paper-back {
+    animation: none !important;
+    transform: none !important;
   }
   .oa-press:active:not(:disabled) {
     transform: none !important;

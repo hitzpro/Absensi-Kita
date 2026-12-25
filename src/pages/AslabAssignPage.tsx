@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   CalendarDays,
   Check,
@@ -9,7 +9,6 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
-  SlidersHorizontal,
   UserPlus,
   Users,
 } from 'lucide-react';
@@ -158,8 +157,8 @@ export function AslabAssignPage({
   const [loading, setLoading] = useState(() => !getCachedData(initialCacheKey));
   const [scheduleState, setScheduleState] = useState<ScheduleState | null>(null);
 
-  const [manualShiftMode, setManualShiftMode] = useState(false);
   const [selectedShiftNum, setSelectedShiftNum] = useState<number | null>(null);
+  const lastAutoShiftDateRef = useRef<string | null>(null);
   const [attendeeFilter, setAttendeeFilter] = useState<AttendeeFilterMode>('all');
   const [inlineOverrides, setInlineOverrides] = useState<Record<number, InlineOverride>>({});
 
@@ -206,7 +205,10 @@ export function AslabAssignPage({
     (data: AslabDayStateResponse) => {
       setDayState(data);
       const nextSchedule = getActiveShiftsForDate(data.date, data.settings.completedShifts);
-      if (!manualShiftMode) {
+      const isNewDate = lastAutoShiftDateRef.current !== data.date;
+
+      if (isNewDate) {
+        lastAutoShiftDateRef.current = data.date;
         if (data.currentServerShiftNumber === null || nextSchedule.shifts.length === 0) {
           setSelectedShiftNum(null);
         } else {
@@ -216,14 +218,18 @@ export function AslabAssignPage({
           setSelectedShiftNum(serverShiftValid ? data.currentServerShiftNumber : null);
         }
       } else if (
-        nextSchedule.shifts.length > 0 &&
-        (selectedShiftNum === null ||
-          !nextSchedule.shifts.some((s) => s.shiftNumber === selectedShiftNum))
+        selectedShiftNum !== null &&
+        !nextSchedule.shifts.some((s) => s.shiftNumber === selectedShiftNum)
       ) {
-        setSelectedShiftNum(nextSchedule.shifts[0].shiftNumber);
+        setSelectedShiftNum(
+          data.currentServerShiftNumber !== null &&
+            nextSchedule.shifts.some((s) => s.shiftNumber === data.currentServerShiftNumber)
+            ? data.currentServerShiftNumber
+            : null
+        );
       }
     },
-    [manualShiftMode, selectedShiftNum]
+    [selectedShiftNum]
   );
 
   const loadDayData = useCallback(
@@ -280,23 +286,7 @@ export function AslabAssignPage({
   );
   const isHolidayDay = scheduleInfo.isHoliday || isCustomHoliday;
 
-  useEffect(() => {
-    if (!dayState || manualShiftMode) return;
-    if (scheduleInfo.shifts.length === 0 || dayState.currentServerShiftNumber === null) {
-      if (selectedShiftNum !== null) setSelectedShiftNum(null);
-      return;
-    }
-    const targetShift = scheduleInfo.shifts.some(
-      (s) => s.shiftNumber === dayState.currentServerShiftNumber
-    )
-      ? dayState.currentServerShiftNumber
-      : null;
-    if (selectedShiftNum !== targetShift) {
-      setSelectedShiftNum(targetShift);
-    }
-  }, [dayState, manualShiftMode, scheduleInfo.shifts, selectedShiftNum]);
-
-  const isOutsideShiftView = !manualShiftMode && selectedShiftNum === null;
+  const isOutsideShiftView = selectedShiftNum === null;
 
   const currentShiftDef = useMemo(
     () =>
@@ -333,21 +323,13 @@ export function AslabAssignPage({
     if (hasLaterSavedShift) return true;
     if (
       dayState.currentServerShiftNumber !== null &&
-      !manualShiftMode &&
-      selectedShiftNum < dayState.currentServerShiftNumber
-    ) {
-      return true;
-    }
-    if (
-      dayState.currentServerShiftNumber !== null &&
-      manualShiftMode &&
       selectedShiftNum < dayState.currentServerShiftNumber &&
       isCurrentShiftSaved
     ) {
       return true;
     }
     return false;
-  }, [dayState, hasLaterSavedShift, isBreakShift, isCurrentShiftSaved, manualShiftMode, selectedShiftNum]);
+  }, [dayState, hasLaterSavedShift, isBreakShift, isCurrentShiftSaved, selectedShiftNum]);
 
   // Set of memberIds who were ALREADY assigned as PJL in OTHER shifts today
   const usedPjlElsewhereSet = useMemo(() => {
@@ -1106,39 +1088,6 @@ export function AslabAssignPage({
       {/* TAB 1: ASSIGN (ACTIVE INLINE TABLE) */}
       {activeTab === 'main' && (
         <div key="tab-main" className="oa-tab-panel space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <CalendarDays className="w-4 h-4 text-[var(--color-accent)] shrink-0" aria-hidden="true" />
-              <h2 className="text-base font-semibold text-[var(--color-text)]">
-                {dayState?.dayLabel || 'Memuat tanggal...'}
-              </h2>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {dayState && !dayState.isToday && (
-                <Button variant="outline" size="sm" onClick={() => setSelectedDate(undefined)}>
-                  <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  Hari Ini
-                </Button>
-              )}
-              <Button
-                variant="outline"
-                size="sm"
-                loading={loading}
-                title={isCoolingDown ? `Tunggu ${remainingSeconds}d` : 'Segarkan'}
-                onClick={() =>
-                  tryRefresh(async () => {
-                    invalidateCachePrefix('aslab_day:');
-                    await Promise.all([loadDayData(selectedDate, true), loadSchedules()]);
-                  })
-                }
-              >
-                <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                Segarkan
-              </Button>
-            </div>
-          </div>
-
           {offlineTimedOut ? (
             <NoInternetState
               onReload={() => {
@@ -1154,116 +1103,103 @@ export function AslabAssignPage({
             <AssignSkeleton />
           ) : (
             <>
-          {/* Shift Bar */}
-          {!isHolidayDay && (
-            <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-[var(--radius-md)] bg-[var(--color-bg)] border border-[var(--color-border)]">
-              <div className="flex flex-wrap items-center gap-2">
-                {scheduleInfo.shifts.map((s) => {
-                  const isActive = selectedShiftNum !== null && s.shiftNumber === selectedShiftNum;
-                  const savedCount =
-                    dayState?.archive.shifts[String(s.shiftNumber)]?.members?.length || 0;
-                  const canClick = manualShiftMode;
-                  return (
-                    <button
-                      key={s.shiftNumber}
-                      type="button"
-                      disabled={!canClick}
-                      onClick={() => {
-                        if (canClick) setSelectedShiftNum(s.shiftNumber);
-                      }}
-                      className={`px-3 py-1.5 rounded-[var(--radius-md)] border text-left transition-colors ${
-                        isActive
-                          ? s.isBreak
-                            ? 'bg-[var(--color-warning-soft)] text-[var(--color-warning)] border-[var(--color-warning-border)]'
-                            : 'bg-[var(--color-accent)]/10 text-[var(--color-accent)] border-[var(--color-accent)]/40'
-                          : canClick
-                            ? 'bg-[var(--color-surface)] text-[var(--color-text)] border-[var(--color-border)] hover:border-[var(--color-border-strong)] cursor-pointer'
-                            : 'bg-[var(--color-surface)] text-[var(--color-text-muted)] border-[var(--color-border)] opacity-60 cursor-not-allowed'
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-semibold">{s.label}</span>
-                        {s.isBreak ? (
-                          <span
-                            className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${
-                              isActive
-                                ? 'bg-[var(--color-warning)]/15 text-[var(--color-warning)]'
-                                : 'bg-[var(--color-surface-muted)] text-[var(--color-text-subtle)]'
-                            }`}
-                          >
-                            {s.isCompletedShift ? 'Jam Kos' : 'Istirahat'}
-                          </span>
-                        ) : (
-                          savedCount > 0 && (
-                            <span className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-[var(--color-success-soft)] text-[var(--color-success)]">
-                              <CheckCircle2 className="w-2.5 h-2.5" aria-hidden="true" />
-                              {savedCount}
-                            </span>
-                          )
-                        )}
-                      </div>
-                      <span
-                        className={`block text-[10px] font-mono tabular-nums mt-0.5 ${
-                          isActive && !s.isBreak ? 'text-[var(--color-accent)]/80' : 'text-[var(--color-text-subtle)]'
-                        }`}
-                      >
-                        {s.startTime}–{s.endTime}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex items-center gap-2.5 pl-1">
-                <SlidersHorizontal
-                  className="w-3.5 h-3.5 text-[var(--color-text-muted)] shrink-0"
-                  aria-hidden="true"
-                />
-                <span className="text-xs font-medium text-[var(--color-text)] whitespace-nowrap">
-                  Atur Manual
-                </span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={manualShiftMode}
-                  aria-label="Aktifkan atau nonaktifkan Atur Manual Shift"
-                  onClick={() => {
-                    const next = !manualShiftMode;
-                    setManualShiftMode(next);
-                    if (next) {
-                      if (selectedShiftNum === null && scheduleInfo.shifts.length > 0) {
-                        setSelectedShiftNum(scheduleInfo.shifts[0].shiftNumber);
-                      }
-                    } else if (dayState) {
-                      if (
-                        dayState.currentServerShiftNumber === null ||
-                        !scheduleInfo.shifts.some(
-                          (s) => s.shiftNumber === dayState.currentServerShiftNumber
-                        )
-                      ) {
-                        setSelectedShiftNum(null);
-                      } else {
-                        setSelectedShiftNum(dayState.currentServerShiftNumber);
-                      }
-                    }
-                  }}
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
-                    manualShiftMode
-                      ? 'bg-[var(--color-accent)] border-[var(--color-accent)]'
-                      : 'bg-slate-200 dark:bg-slate-700 border-slate-300 dark:border-slate-600'
+              {/* Unified Card: Hari/Tanggal + Segarkan Header + Shift List */}
+              <div className="rounded-[var(--radius-lg)] bg-[var(--color-bg)] border border-[var(--color-border)] overflow-hidden">
+                <div
+                  className={`px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 ${
+                    !isHolidayDay ? 'border-b border-[var(--color-border)]' : ''
                   }`}
                 >
-                  <span
-                    className={`inline-block h-3.5 w-3.5 transform rounded-full shadow-xs transition-transform ${
-                      manualShiftMode
-                        ? 'translate-x-[17px] bg-[var(--color-accent-text)]'
-                        : 'translate-x-[2px] bg-white dark:bg-slate-300'
-                    }`}
-                  />
-                </button>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <CalendarDays
+                      className="w-4 h-4 text-[var(--color-accent)] shrink-0"
+                      aria-hidden="true"
+                    />
+                    <h2 className="text-base font-semibold text-[var(--color-text)] truncate">
+                      {dayState?.dayLabel || 'Memuat tanggal...'}
+                    </h2>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {dayState && !dayState.isToday && (
+                      <Button variant="outline" size="sm" onClick={() => setSelectedDate(undefined)}>
+                        <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        Hari Ini
+                      </Button>
+                    )}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      loading={loading}
+                      title={isCoolingDown ? `Tunggu ${remainingSeconds}d` : 'Segarkan'}
+                      onClick={() =>
+                        tryRefresh(async () => {
+                          invalidateCachePrefix('aslab_day:');
+                          await Promise.all([loadDayData(selectedDate, true), loadSchedules()]);
+                        })
+                      }
+                    >
+                      <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      Segarkan
+                    </Button>
+                  </div>
+                </div>
+
+                {!isHolidayDay && (
+                  <div className="p-3.5 sm:p-4 flex flex-wrap items-center gap-2">
+                    {scheduleInfo.shifts.map((s) => {
+                      const isActive = selectedShiftNum !== null && s.shiftNumber === selectedShiftNum;
+                      const savedCount =
+                        dayState?.archive.shifts[String(s.shiftNumber)]?.members?.length || 0;
+                      return (
+                        <button
+                          key={s.shiftNumber}
+                          type="button"
+                          onClick={() => setSelectedShiftNum(s.shiftNumber)}
+                          className={`oa-press px-3 py-1.5 rounded-[var(--radius-md)] border text-left transition-colors cursor-pointer ${
+                            isActive
+                              ? s.isBreak
+                                ? 'bg-[var(--color-warning-soft)] text-[var(--color-warning)] border-[var(--color-warning-border)]'
+                                : 'bg-[var(--color-accent)]/10 text-[var(--color-accent)] border-[var(--color-accent)]/40'
+                              : 'bg-[var(--color-surface)] text-[var(--color-text)] border-[var(--color-border)] hover:border-[var(--color-border-strong)]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-semibold">{s.label}</span>
+                            {s.isBreak ? (
+                              <span
+                                className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${
+                                  isActive
+                                    ? 'bg-[var(--color-warning)]/15 text-[var(--color-warning)]'
+                                    : 'bg-[var(--color-surface-muted)] text-[var(--color-text-subtle)]'
+                                }`}
+                              >
+                                {s.isCompletedShift ? 'Jam Kos' : 'Istirahat'}
+                              </span>
+                            ) : (
+                              savedCount > 0 && (
+                                <span className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-[var(--color-success-soft)] text-[var(--color-success)]">
+                                  <CheckCircle2 className="w-2.5 h-2.5" aria-hidden="true" />
+                                  {savedCount}
+                                </span>
+                              )
+                            )}
+                          </div>
+                          <span
+                            className={`block text-[10px] font-mono tabular-nums mt-0.5 ${
+                              isActive && !s.isBreak
+                                ? 'text-[var(--color-accent)]/80'
+                                : 'text-[var(--color-text-subtle)]'
+                            }`}
+                          >
+                            {s.startTime}–{s.endTime}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            </div>
-          )}
 
           {/* Holiday / Off-hours / Active Table */}
           {isHolidayDay ? (

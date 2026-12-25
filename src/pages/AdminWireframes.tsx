@@ -75,7 +75,9 @@ import { fetchAndCache, getCachedData, invalidateCache } from '../services/clien
 import { useTheme } from '../theme/ThemeContext';
 import type { DataViewMode } from '../theme/themeConfig';
 import {
+  getDesktopNotificationPermission,
   isDesktopNotificationSupported,
+  isTauriDesktop,
   subscribeAdminToWebPush,
 } from '../utils/webPush';
 
@@ -307,84 +309,103 @@ interface StatSlideItem {
   label: string;
   value: string | number;
   showUserIcon?: boolean;
+  tone?: 'success' | 'neutral' | 'warning';
+}
+
+function FolderStatCard({ item }: { item: StatSlideItem }) {
+  const tone = item.tone ?? 'neutral';
+  const palette =
+    tone === 'success'
+      ? {
+          tabBg: 'bg-[var(--color-success-soft)] border-[var(--color-success-border)]',
+          backBg: 'bg-[var(--color-success-soft)] border-[var(--color-success-border)]',
+          frontBg: 'bg-[var(--color-bg)] border-[var(--color-success-border)]',
+          accentText: 'text-[var(--color-success)]',
+          tabLabel: 'Arsip',
+        }
+      : tone === 'warning'
+        ? {
+            tabBg: 'bg-[var(--color-warning-soft)] border-[var(--color-warning-border)]',
+            backBg: 'bg-[var(--color-warning-soft)] border-[var(--color-warning-border)]',
+            frontBg: 'bg-[var(--color-bg)] border-[var(--color-warning-border)]',
+            accentText: 'text-[var(--color-warning)]',
+            tabLabel: 'Cek',
+          }
+        : {
+            tabBg: 'bg-[var(--color-surface-muted)] border-[var(--color-border)]',
+            backBg: 'bg-[var(--color-surface-muted)] border-[var(--color-border)]',
+            frontBg: 'bg-[var(--color-bg)] border-[var(--color-border)]',
+            accentText: 'text-[var(--color-text-muted)]',
+            tabLabel: 'Data',
+          };
+
+  return (
+    <div className="oa-folder-card group relative pt-5 select-none cursor-default">
+      {/* Folder Back Flap + Top-Left Archive Tab */}
+      <div
+        aria-hidden="true"
+        className={`absolute left-0 top-0 h-5 w-20 rounded-t-[10px] border border-b-0 ${palette.tabBg} flex items-center px-3`}
+      >
+        <span className={`text-[10px] font-medium leading-none ${palette.accentText}`}>
+          {palette.tabLabel}
+        </span>
+      </div>
+
+      {/* Back folder body */}
+      <div
+        aria-hidden="true"
+        className={`absolute inset-x-0 top-4 bottom-0 rounded-[14px] rounded-tl-none border ${palette.backBg}`}
+      />
+
+      {/* Inner stacked paper sheets that peek out on hover */}
+      <div
+        aria-hidden="true"
+        className="oa-folder-paper-back absolute inset-x-3.5 top-2.5 h-8 rounded-t-[8px] bg-[var(--color-surface)] border border-[var(--color-border)]/80"
+      />
+      <div
+        aria-hidden="true"
+        className="oa-folder-paper absolute inset-x-2.5 top-3.5 h-8 rounded-t-[8px] bg-[var(--color-bg)] border border-[var(--color-border)]"
+      />
+
+      {/* Front Archive Folder Cover */}
+      <div
+        className={`relative rounded-[14px] rounded-tl-none border ${palette.frontBg} px-5 py-5 shadow-[0_2px_10px_rgba(15,23,42,0.03)] group-hover:shadow-[0_10px_24px_rgba(15,23,42,0.07)] transition-shadow flex flex-col justify-between min-h-[112px]`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs font-semibold text-[var(--color-text-muted)] truncate">
+            {item.label}
+          </p>
+          <span
+            aria-hidden="true"
+            className="h-1.5 w-8 rounded-full bg-[var(--color-surface-muted)] shrink-0"
+          />
+        </div>
+        <div className="mt-3 flex items-baseline gap-2.5">
+          <p className="text-3xl sm:text-4xl font-bold font-mono tabular-nums tracking-tight text-[var(--color-text)]">
+            {item.value}
+          </p>
+          {item.showUserIcon && (
+            <Users className="w-5 h-5 text-[var(--color-text-subtle)] shrink-0" aria-hidden="true" />
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function StatsCarousel({ items }: { items: StatSlideItem[] }) {
-  const [activeIdx, setActiveIdx] = useState(0);
-
-  useEffect(() => {
-    if (items.length <= 1) return;
-    const timer = window.setInterval(() => {
-      setActiveIdx((prev) => (prev + 1) % items.length);
-    }, 5000);
-    return () => window.clearInterval(timer);
-  }, [items.length]);
-
-  const safeIdx = items.length > 0 ? activeIdx % items.length : 0;
-  const activeItem = items[safeIdx];
-
   return (
-    <>
-      {/* Mobile: borderless auto-sliding carousel with minimalist dots (NO card container) */}
-      {activeItem && (
-        <div className="sm:hidden py-2 border-y border-[var(--color-border)] space-y-2.5">
-          <div className="flex flex-col items-center text-center py-2">
-            <p className="text-xs font-medium text-[var(--color-text-muted)]">
-              {activeItem.label}
-            </p>
-            <div className="mt-1.5 flex items-center justify-center gap-2">
-              <p className="text-4xl font-bold font-mono tabular-nums tracking-tight text-[var(--color-text)]">
-                {activeItem.value}
-              </p>
-              {activeItem.showUserIcon && (
-                <Users className="w-5 h-5 text-[var(--color-text-subtle)] shrink-0" aria-hidden="true" />
-              )}
-            </div>
-          </div>
-          <div
-            className="flex items-center justify-center gap-1.5 pb-1"
-            role="tablist"
-            aria-label="Indikator statistik"
-          >
-            {items.map((item, idx) => (
-              <button
-                key={item.label}
-                type="button"
-                role="tab"
-                aria-selected={idx === safeIdx}
-                aria-label={item.label}
-                onClick={() => setActiveIdx(idx)}
-                className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                  idx === safeIdx
-                    ? 'w-5 bg-[var(--color-accent)]'
-                    : 'w-1.5 bg-[var(--color-border-strong)]/40 hover:bg-[var(--color-text-subtle)]'
-                }`}
-              />
-            ))}
-          </div>
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-5 pt-1">
+      {items.map((item, idx) => (
+        <div
+          key={item.label}
+          style={{ animationDelay: `${Math.min(idx * 45, 180)}ms` }}
+          className="oa-row-stagger"
+        >
+          <FolderStatCard item={item} />
         </div>
-      )}
-
-      {/* Desktop: clean borderless horizontal flex metrics separated by vertical dividers */}
-      <div className="hidden sm:flex items-stretch divide-x divide-[var(--color-border)] py-3 border-y border-[var(--color-border)]">
-        {items.map((item) => (
-          <div
-            key={item.label}
-            className="flex-1 px-6 first:pl-1 last:pr-1 flex flex-col justify-center"
-          >
-            <p className="text-xs font-medium text-[var(--color-text-muted)]">{item.label}</p>
-            <div className="mt-1.5 flex items-center gap-2.5">
-              <p className="text-3xl sm:text-4xl font-bold font-mono tabular-nums tracking-tight text-[var(--color-text)]">
-                {item.value}
-              </p>
-              {item.showUserIcon && (
-                <Users className="w-5 h-5 text-[var(--color-text-subtle)] shrink-0" aria-hidden="true" />
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
-    </>
+      ))}
+    </div>
   );
 }
 
@@ -443,31 +464,37 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
     messageText: string;
   } | null>(null);
   const [copiedResetMessage, setCopiedResetMessage] = useState(false);
-  const [pushPerm, setPushPerm] = useState<NotificationPermission | 'unsupported'>(() =>
-    isDesktopNotificationSupported() ? Notification.permission : 'unsupported'
-  );
+  const isDesktopApp = isTauriDesktop();
+  const [pushPerm, setPushPerm] = useState<NotificationPermission | 'unsupported'>(() => {
+    if (isDesktopApp) return 'default';
+    return isDesktopNotificationSupported() ? Notification.permission : 'unsupported';
+  });
   const [enablingPush, setEnablingPush] = useState(false);
   const [approvingDeviceReqId, setApprovingDeviceReqId] = useState<string | null>(null);
 
-  const [recentSearch, setRecentSearch] = useState('');
-  const [recentViewMode, setRecentViewMode] = useState<'table' | 'list'>('table');
-  const [filterOpen, setFilterOpen] = useState(false);
-  const [draftStatus, setDraftStatus] = useState<'all' | 'on_time' | 'late'>('all');
-  const [draftMethod, setDraftMethod] = useState<string>('all');
-  const [appliedStatus, setAppliedStatus] = useState<'all' | 'on_time' | 'late'>('all');
-  const [appliedMethod, setAppliedMethod] = useState<string>('all');
-  const filterRef = useRef<HTMLDivElement | null>(null);
-
   useEffect(() => {
-    if (!filterOpen) return;
-    const handleOutside = (event: MouseEvent) => {
-      if (filterRef.current && !filterRef.current.contains(event.target as Node)) {
-        setFilterOpen(false);
-      }
+    let active = true;
+    void getDesktopNotificationPermission().then((perm) => {
+      if (active) setPushPerm(perm);
+    });
+    return () => {
+      active = false;
     };
-    document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
-  }, [filterOpen]);
+  }, []);
+
+  const [recentSearch, setRecentSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'on_time' | 'late'>('all');
+  const [sortKey, setSortKey] = useState<'name' | 'checkIn' | 'status' | null>(null);
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+
+  const handleToggleSort = (key: 'name' | 'checkIn' | 'status') => {
+    if (sortKey === key) {
+      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortKey(key);
+      setSortDir('asc');
+    }
+  };
 
   const loadResetNotifications = useCallback(async () => {
     try {
@@ -627,24 +654,31 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
     setEnablingPush(true);
     try {
       const res = await subscribeAdminToWebPush();
-      setPushPerm(isDesktopNotificationSupported() ? Notification.permission : 'unsupported');
+      const updatedPerm = await getDesktopNotificationPermission();
+      setPushPerm(res.ok ? 'granted' : updatedPerm);
       if (res.ok) {
         pushToast({
           type: 'success',
-          title: 'Push notifikasi aktif',
-          message: 'Notifikasi permintaan reset password & device akan muncul sebagai pop-up.',
+          title: isDesktopApp ? 'Notifikasi Windows aktif' : 'Push notifikasi aktif',
+          message: isDesktopApp
+            ? 'Pop-up Windows akan muncul otomatis saat ada permintaan baru.'
+            : 'Notifikasi permintaan reset password & device akan muncul sebagai pop-up.',
         });
       } else if (res.reason === 'denied') {
         pushToast({
           type: 'warning',
           title: 'Izin notifikasi ditolak',
-          message: 'Aktifkan izin notifikasi di pengaturan browser agar pop-up dapat muncul.',
+          message: isDesktopApp
+            ? 'Periksa izin notifikasi aplikasi di Pengaturan Windows → System → Notifications.'
+            : 'Aktifkan izin notifikasi di pengaturan browser agar pop-up dapat muncul.',
         });
       } else {
         pushToast({
           type: 'warning',
           title: 'Push tidak tersedia',
-          message: 'Browser atau perangkat ini belum mendukung push notifikasi latar belakang.',
+          message: isDesktopApp
+            ? 'Installer desktop perlu di-update ke versi terbaru agar notifikasi Windows aktif.'
+            : 'Browser atau perangkat ini belum mendukung push notifikasi latar belakang.',
         });
       }
     } finally {
@@ -725,33 +759,45 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
   const deviceResetLogs = resetNotifData?.deviceResetLogs ?? [];
   const registeredAssistants = resetNotifData?.assistants ?? [];
 
-  const activeFilterCount =
-    (appliedStatus !== 'all' ? 1 : 0) + (appliedMethod !== 'all' ? 1 : 0);
+  const parseTimeSortValue = (value: string): number => {
+    const match = /(\d{1,2})[:.](\d{2})/.exec(value || '');
+    if (!match) return Number.POSITIVE_INFINITY;
+    return Number(match[1]) * 60 + Number(match[2]);
+  };
 
-  const filteredRecent = (snapshot?.recent || []).filter((r) => {
-    const q = recentSearch.trim().toLowerCase();
-    if (
-      q &&
-      !r.memberName.toLowerCase().includes(q) &&
-      !r.memberCode.toLowerCase().includes(q)
-    ) {
-      return false;
-    }
-    if (appliedStatus !== 'all' && r.status !== appliedStatus) {
-      return false;
-    }
-    if (appliedMethod !== 'all') {
-      const normalizedSource = (r.source || 'pin').toLowerCase();
-      if (appliedMethod === 'pin') {
-        if (normalizedSource !== 'pin' && normalizedSource !== 'kiosk' && normalizedSource !== '') {
-          return false;
-        }
-      } else if (normalizedSource !== appliedMethod) {
+  const filteredRecent = (snapshot?.recent || [])
+    .filter((r) => {
+      const q = recentSearch.trim().toLowerCase();
+      if (
+        q &&
+        !r.memberName.toLowerCase().includes(q) &&
+        !r.memberCode.toLowerCase().includes(q)
+      ) {
         return false;
       }
-    }
-    return true;
-  });
+      if (statusFilter !== 'all' && r.status !== statusFilter) {
+        return false;
+      }
+      return true;
+    })
+    .slice()
+    .sort((a, b) => {
+      if (!sortKey) return 0;
+      const mult = sortDir === 'asc' ? 1 : -1;
+      if (sortKey === 'name') {
+        return a.memberName.localeCompare(b.memberName, 'id', { sensitivity: 'base' }) * mult;
+      }
+      if (sortKey === 'checkIn') {
+        const av = parseTimeSortValue(a.checkInTime);
+        const bv = parseTimeSortValue(b.checkInTime);
+        if (av === bv) return 0;
+        if (!Number.isFinite(av)) return 1;
+        if (!Number.isFinite(bv)) return -1;
+        return (av - bv) * mult;
+      }
+      const rank = (s: 'on_time' | 'late') => (s === 'on_time' ? 0 : 1);
+      return (rank(a.status) - rank(b.status)) * mult;
+    });
 
   return (
     <div className="space-y-6">
@@ -818,9 +864,9 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
       {draftTheme.showDashboardKpi && (
         <StatsCarousel
           items={[
-            { label: 'Hadir', value: snapshot ? snapshot.presentToday : '—' },
-            { label: 'Belum Hadir', value: snapshot ? snapshot.notYetPresent : '—' },
-            { label: 'Terlambat', value: snapshot ? snapshot.lateToday : '—' },
+            { label: 'Hadir', value: snapshot ? snapshot.presentToday : '—', tone: 'success' },
+            { label: 'Belum Hadir', value: snapshot ? snapshot.notYetPresent : '—', tone: 'neutral' },
+            { label: 'Terlambat', value: snapshot ? snapshot.lateToday : '—', tone: 'warning' },
           ]}
         />
       )}
@@ -845,196 +891,64 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
               />
             </div>
 
-            <div className="relative" ref={filterRef}>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!filterOpen) {
-                    setDraftStatus(appliedStatus);
-                    setDraftMethod(appliedMethod);
-                  }
-                  setFilterOpen((v) => !v);
-                }}
-                aria-label="Filter absensi terbaru"
-                aria-expanded={filterOpen}
-                title="Filter"
-                className={`oa-press relative h-9 w-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border-[1.5px] transition-colors cursor-pointer ${
-                  filterOpen || activeFilterCount > 0
-                    ? 'border-[var(--color-accent)] bg-[var(--color-surface-muted)] text-[var(--color-text)]'
-                    : 'border-[var(--color-border-strong)] bg-[var(--color-bg)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-                }`}
+            {/* Single direct status dropdown filter */}
+            <div className="relative shrink-0">
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as 'all' | 'on_time' | 'late')}
+                aria-label="Filter status absensi terbaru"
+                className="oa-press h-9 pl-3 pr-8 text-xs font-medium bg-[var(--color-bg)] text-[var(--color-text)] border-[1.5px] border-[var(--color-border-strong)] rounded-[var(--radius-md)] appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] focus:border-[var(--color-accent)]"
               >
-                <Filter className="w-4 h-4" aria-hidden="true" />
-                {activeFilterCount > 0 && (
-                  <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-[var(--color-accent)] ring-2 ring-[var(--color-bg)]" />
-                )}
-              </button>
-
-              {filterOpen && (
-                <div className="oa-smart-pop origin-top-right absolute right-0 top-full mt-2 z-30 w-64 p-4 rounded-[var(--radius-lg)] bg-[var(--color-surface)] border-2 border-[var(--color-border-strong)] shadow-xl space-y-3.5 text-left">
-                  <div>
-                    <label className="block text-xs font-medium text-[var(--color-text-muted)] mb-1.5">
-                      Status
-                    </label>
-                    <select
-                      value={draftStatus}
-                      onChange={(e) => setDraftStatus(e.target.value as 'all' | 'on_time' | 'late')}
-                      className="w-full h-9 px-2.5 text-xs bg-[var(--color-bg)] text-[var(--color-text)] border-[1.5px] border-[var(--color-border-strong)] rounded-[var(--radius-md)]"
-                    >
-                      <option value="all">Semua Status</option>
-                      <option value="on_time">Tepat Waktu</option>
-                      <option value="late">Terlambat</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-[var(--color-text-muted)] mb-1.5">
-                      Metode
-                    </label>
-                    <select
-                      value={draftMethod}
-                      onChange={(e) => setDraftMethod(e.target.value)}
-                      className="w-full h-9 px-2.5 text-xs bg-[var(--color-bg)] text-[var(--color-text)] border-[1.5px] border-[var(--color-border-strong)] rounded-[var(--radius-md)]"
-                    >
-                      <option value="all">Semua Metode</option>
-                      <option value="pin">PIN</option>
-                      <option value="rfid">RFID</option>
-                      <option value="qr">QR Code</option>
-                      <option value="fingerprint">Fingerprint</option>
-                      <option value="manual">Manual</option>
-                    </select>
-                  </div>
-                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--color-border)]">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        setDraftStatus('all');
-                        setDraftMethod('all');
-                        setAppliedStatus('all');
-                        setAppliedMethod('all');
-                        setFilterOpen(false);
-                      }}
-                    >
-                      Reset
-                    </Button>
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        setAppliedStatus(draftStatus);
-                        setAppliedMethod(draftMethod);
-                        setFilterOpen(false);
-                      }}
-                    >
-                      Terapkan
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div
-              className="inline-flex items-center gap-0.5 p-1 bg-[var(--color-surface-muted)] rounded-[var(--radius-md)] shrink-0"
-              role="group"
-              aria-label="Mode tampilan absensi terbaru"
-            >
-              {(
-                [
-                  ['table', 'Tabel', Table2],
-                  ['list', 'List', List],
-                ] as const
-              ).map(([mode, label, Icon]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setRecentViewMode(mode)}
-                  title={label}
-                  aria-label={label}
-                  aria-pressed={recentViewMode === mode}
-                  className={`inline-flex items-center justify-center w-8 h-8 rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
-                    recentViewMode === mode
-                      ? 'bg-[var(--color-bg)] text-[var(--color-text)] shadow-sm'
-                      : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                </button>
-              ))}
+                <option value="all">Semua Status</option>
+                <option value="on_time">Tepat Waktu</option>
+                <option value="late">Terlambat</option>
+              </select>
+              <ChevronDown
+                className="w-3.5 h-3.5 text-[var(--color-text-muted)] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
             </div>
           </div>
         </div>
 
-        {recentViewMode === 'table' ? (
-          <Table
-            animateKey={`${appliedStatus}:${appliedMethod}:${recentSearch}:${loading}`}
-            rows={filteredRecent}
-            rowKey={(r) => r.id}
-            emptyText={loading ? 'Memuat data absensi...' : 'Belum ada absensi hari ini.'}
-            columns={[
-              {
-                key: 'name',
-                header: 'Nama',
-                render: (r) => <span className="font-medium">{r.memberName}</span>,
-              },
-              { key: 'in', header: 'Jam Masuk', align: 'right', render: (r) => r.checkInTime },
-              { key: 'out', header: 'Jam Pulang', align: 'right', render: (r) => r.checkOutTime },
-              {
-                key: 'status',
-                header: 'Status',
-                render: (r) =>
-                  r.status === 'on_time' ? (
-                    <Badge variant="success" label="Tepat waktu" />
-                  ) : (
-                    <Badge variant="warning" label="Terlambat" />
-                  ),
-              },
-            ]}
-          />
-        ) : filteredRecent.length === 0 ? (
-          <div className="oa-smart-pop py-8 flex flex-col items-center text-center gap-2.5">
-            {!loading && <StoryIllustration variant="empty" className="w-32" />}
-            <p className="text-sm text-[var(--color-text-muted)]">
-              {loading ? 'Memuat data absensi...' : 'Belum ada absensi hari ini.'}
-            </p>
-          </div>
-        ) : (
-          <div key={`${appliedStatus}:${appliedMethod}:${recentSearch}`} className="space-y-2.5 text-left">
-            {filteredRecent.map((r, idx) => (
-              <div
-                key={r.id}
-                style={{ animationDelay: `${Math.min(idx * 25, 250)}ms` }}
-                className="oa-row-stagger p-3.5 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] hover:bg-[var(--color-surface)] transition-colors space-y-2.5 sm:space-y-0 sm:flex sm:items-center sm:justify-between sm:gap-4"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-semibold text-[var(--color-text)] truncate">
-                    {r.memberName}
-                  </p>
-                </div>
-
-                <div className="flex items-center justify-between sm:justify-end gap-4 pt-2 sm:pt-0 border-t sm:border-t-0 border-[var(--color-border)] shrink-0">
-                  <div className="flex items-center gap-4">
-                    <div>
-                      <span className="block text-[10px] text-[var(--color-text-subtle)]">Jam Masuk</span>
-                      <span className="text-xs font-mono font-semibold tabular-nums text-[var(--color-text)]">
-                        {r.checkInTime}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="block text-[10px] text-[var(--color-text-subtle)]">Jam Pulang</span>
-                      <span className="text-xs font-mono font-semibold tabular-nums text-[var(--color-text)]">
-                        {r.checkOutTime}
-                      </span>
-                    </div>
-                  </div>
-                  {r.status === 'on_time' ? (
-                    <Badge variant="success" label="Tepat waktu" />
-                  ) : (
-                    <Badge variant="warning" label="Terlambat" />
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        <Table
+          animateKey={`${statusFilter}:${sortKey ?? 'none'}:${sortDir}:${recentSearch}:${loading}`}
+          rows={filteredRecent}
+          rowKey={(r) => r.id}
+          emptyText={loading ? 'Memuat data absensi...' : 'Belum ada absensi hari ini.'}
+          columns={[
+            {
+              key: 'name',
+              header: 'Nama',
+              sortable: true,
+              sortDirection: sortKey === 'name' ? sortDir : null,
+              onSort: () => handleToggleSort('name'),
+              render: (r) => <span className="font-medium">{r.memberName}</span>,
+            },
+            {
+              key: 'in',
+              header: 'Jam Masuk',
+              align: 'right',
+              sortable: true,
+              sortDirection: sortKey === 'checkIn' ? sortDir : null,
+              onSort: () => handleToggleSort('checkIn'),
+              render: (r) => r.checkInTime,
+            },
+            {
+              key: 'status',
+              header: 'Status',
+              sortable: true,
+              sortDirection: sortKey === 'status' ? sortDir : null,
+              onSort: () => handleToggleSort('status'),
+              render: (r) =>
+                r.status === 'on_time' ? (
+                  <Badge variant="success" label="Tepat waktu" />
+                ) : (
+                  <Badge variant="warning" label="Terlambat" />
+                ),
+            },
+          ]}
+        />
       </Card>
       </>
       )}
@@ -1051,13 +965,15 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
             <div className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2.5 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-[var(--color-text)]">
-                  Push Notifikasi Desktop
+                  {isDesktopApp ? 'Notifikasi Windows (Desktop)' : 'Push Notifikasi Desktop'}
                 </p>
                 <p className="text-[11px] text-[var(--color-text-muted)]">
                   {pushPerm === 'granted'
                     ? 'Aktif — pop-up muncul saat ada permintaan baru.'
                     : pushPerm === 'denied'
-                      ? 'Diblokir di pengaturan browser.'
+                      ? isDesktopApp
+                        ? 'Diblokir di Pengaturan Windows.'
+                        : 'Diblokir di pengaturan browser.'
                       : 'Aktifkan agar pop-up muncul otomatis.'}
                 </p>
               </div>

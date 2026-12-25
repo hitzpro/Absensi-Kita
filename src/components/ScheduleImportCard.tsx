@@ -15,6 +15,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  GripVertical,
   Info,
   KeyRound,
   MoreVertical,
@@ -23,6 +24,7 @@ import {
   Save,
   Trash2,
   Upload,
+  Users,
 } from 'lucide-react';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -155,19 +157,37 @@ export function ScheduleImportCard({
   // Absolute 3-dots popover menu state (keyed by `${section}:${slotId}`)
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
 
-  // Assistant action modals (Reset Password, Rename, Move Shift)
+  // Assistant action modals (Reset Password, Ganti Asisten, Move Shift)
   const [resetPwSlot, setResetPwSlot] = useState<StoredScheduleSlot | null>(null);
   const [newPasswordInput, setNewPasswordInput] = useState('');
   const [showNewPw, setShowNewPw] = useState(false);
   const [savingPw, setSavingPw] = useState(false);
 
-  const [renameSlot, setRenameSlot] = useState<StoredScheduleSlot | null>(null);
-  const [renameInput, setRenameInput] = useState('');
-  const [savingRename, setSavingRename] = useState(false);
+  const [replaceSlot, setReplaceSlot] = useState<StoredScheduleSlot | null>(null);
+  const [replaceTargetName, setReplaceTargetName] = useState('');
+  const [savingReplace, setSavingReplace] = useState(false);
 
   const [moveSlot, setMoveSlot] = useState<StoredScheduleSlot | null>(null);
   const [moveTargetShift, setMoveTargetShift] = useState<number>(1);
   const [savingMove, setSavingMove] = useState(false);
+
+  // Per-card Shift Edit modal state
+  const [editingShift, setEditingShift] = useState<{
+    dayKey: ScheduleDayKey;
+    shiftNumber: number;
+  } | null>(null);
+  const [editingShiftMembers, setEditingShiftMembers] = useState<ManualMemberDraft[]>([]);
+  const [savingShiftEdit, setSavingShiftEdit] = useState(false);
+
+  // Drag & Drop state (shift card swap OR assistant drag between shifts)
+  const [dragPayload, setDragPayload] = useState<
+    | { kind: 'shift'; dayKey: ScheduleDayKey; shiftNumber: number }
+    | { kind: 'slot'; dayKey: ScheduleDayKey; slotId: number; fromShift: number; memberName: string }
+    | null
+  >(null);
+  const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
+  const [swapAnimatingShifts, setSwapAnimatingShifts] = useState<Record<string, number>>({});
+  const [dndBusy, setDndBusy] = useState(false);
 
   // Excel import modal state
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -442,37 +462,260 @@ export function ScheduleImportCard({
     }
   };
 
-  const handleSaveRename = async (e: FormEvent) => {
+  const persistDaySlots = useCallback(
+    async (
+      dayKey: ScheduleDayKey,
+      slotsByShift: Map<number, Array<{ name: string }>>
+    ): Promise<ScheduleState> => {
+      const shiftsPayload = [1, 2, 3, 4, 5]
+        .map((sn) => ({
+          shiftNumber: sn,
+          labName: 'LAB J322 (OFFLINE)',
+          members: (slotsByShift.get(sn) || [])
+            .map((m) => ({ name: m.name.trim() }))
+            .filter((m) => m.name.length >= 2),
+        }))
+        .filter((s) => s.members.length > 0);
+
+      const res = await apiRequest<{ scheduleState: ScheduleState }>(
+        `/aslab/schedules/day/${dayKey}`,
+        {
+          method: 'PUT',
+          body: {
+            labName: 'LAB J322 (OFFLINE)',
+            defaultPassword: 'asisten',
+            resetExistingPasswords: false,
+            shifts: shiftsPayload,
+          },
+        }
+      );
+      setState(res.data.scheduleState);
+      onSchedulesLoadedRef.current?.(res.data.scheduleState);
+      onImported?.();
+      return res.data.scheduleState;
+    },
+    [onImported]
+  );
+
+  const handleSaveReplaceAssistant = async (e: FormEvent) => {
     e.preventDefault();
-    if (!renameSlot) return;
-    const cleanName = renameInput.trim();
+    if (!replaceSlot) return;
+    const cleanName = replaceTargetName.trim();
     if (cleanName.length < 2) {
-      pushToast({ type: 'warning', title: 'Nama minimal 2 karakter' });
+      pushToast({ type: 'warning', title: 'Pilih asisten pengganti terlebih dahulu' });
       return;
     }
-    setSavingRename(true);
-    try {
-      await apiRequest(`/aslab/assistants/${renameSlot.memberId}/name`, {
-        method: 'PUT',
-        body: { name: cleanName },
+    if (cleanName.toLowerCase() === replaceSlot.memberName.trim().toLowerCase()) {
+      setReplaceSlot(null);
+      return;
+    }
+    const daySlots = (state?.slots || []).filter((s) => s.dayKey === replaceSlot.dayKey);
+    const sameShiftDup = daySlots.some(
+      (s) =>
+        s.shiftNumber === replaceSlot.shiftNumber &&
+        s.id !== replaceSlot.id &&
+        s.memberName.trim().toLowerCase() === cleanName.toLowerCase()
+    );
+    if (sameShiftDup) {
+      pushToast({
+        type: 'warning',
+        title: 'Tidak dapat mengganti asisten',
+        message: `${cleanName} sudah terdaftar di Shift ${replaceSlot.shiftNumber}.`,
       });
-      await loadSchedules();
-      onImported?.();
+      return;
+    }
+
+    setSavingReplace(true);
+    try {
+      const map = new Map<number, Array<{ name: string }>>();
+      for (const sn of [1, 2, 3, 4, 5]) map.set(sn, []);
+      for (const slot of daySlots) {
+        const list = map.get(slot.shiftNumber) || [];
+        list.push({
+          name: slot.id === replaceSlot.id ? cleanName : slot.memberName,
+        });
+        map.set(slot.shiftNumber, list);
+      }
+      await persistDaySlots(replaceSlot.dayKey, map);
       pushToast({
         type: 'success',
-        title: 'Nama diperbarui',
-        message: `Nama diubah menjadi ${cleanName}.`,
+        title: 'Asisten berhasil diganti',
+        message: `${replaceSlot.memberName} diganti menjadi ${cleanName} di Shift ${replaceSlot.shiftNumber}.`,
       });
-      setRenameSlot(null);
-      setRenameInput('');
+      setReplaceSlot(null);
+      setReplaceTargetName('');
     } catch (err) {
       pushToast({
         type: 'error',
-        title: 'Gagal mengganti nama',
+        title: 'Gagal mengganti asisten',
         message: err instanceof ApiError ? err.message : undefined,
       });
     } finally {
-      setSavingRename(false);
+      setSavingReplace(false);
+    }
+  };
+
+  const openEditShiftModal = (dayKey: ScheduleDayKey, shiftNumber: number) => {
+    const existing = (state?.slots || []).filter(
+      (s) => s.dayKey === dayKey && s.shiftNumber === shiftNumber
+    );
+    setEditingShift({ dayKey, shiftNumber });
+    setEditingShiftMembers(
+      existing.length > 0
+        ? existing.map((s) => ({ uid: makeUid(), name: s.memberName }))
+        : [{ uid: makeUid(), name: '' }]
+    );
+  };
+
+  const handleSaveShiftEdit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingShift) return;
+    const { dayKey, shiftNumber } = editingShift;
+
+    const cleanMembers: Array<{ name: string }> = [];
+    const seen = new Set<string>();
+    for (const row of editingShiftMembers) {
+      const n = row.name.trim();
+      if (n.length < 2) continue;
+      const lower = n.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      cleanMembers.push({ name: n });
+    }
+
+    setSavingShiftEdit(true);
+    try {
+      const daySlots = (state?.slots || []).filter((s) => s.dayKey === dayKey);
+      const map = new Map<number, Array<{ name: string }>>();
+      for (const sn of [1, 2, 3, 4, 5]) map.set(sn, []);
+      for (const slot of daySlots) {
+        if (slot.shiftNumber === shiftNumber) continue;
+        const list = map.get(slot.shiftNumber) || [];
+        list.push({ name: slot.memberName });
+        map.set(slot.shiftNumber, list);
+      }
+      map.set(shiftNumber, cleanMembers);
+      await persistDaySlots(dayKey, map);
+      pushToast({
+        type: 'success',
+        title: `Shift ${shiftNumber} (${DAY_LABELS[dayKey]}) diperbarui`,
+        message:
+          cleanMembers.length > 0
+            ? `${cleanMembers.length} asisten tersimpan pada Shift ${shiftNumber}.`
+            : `Shift ${shiftNumber} dikosongkan.`,
+      });
+      setEditingShift(null);
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: `Gagal menyimpan Shift ${shiftNumber}`,
+        message: err instanceof ApiError ? err.message : undefined,
+      });
+    } finally {
+      setSavingShiftEdit(false);
+    }
+  };
+
+  const triggerSwapAnimation = (dayKey: ScheduleDayKey, shiftA: number, shiftB: number) => {
+    const token = Date.now();
+    setSwapAnimatingShifts((prev) => ({
+      ...prev,
+      [`${dayKey}:${shiftA}`]: token,
+      [`${dayKey}:${shiftB}`]: token,
+    }));
+  };
+
+  const handleSwapShifts = async (
+    dayKey: ScheduleDayKey,
+    sourceShift: number,
+    targetShift: number
+  ) => {
+    if (sourceShift === targetShift || dndBusy) return;
+    const daySlots = (state?.slots || []).filter((s) => s.dayKey === dayKey);
+    const map = new Map<number, Array<{ name: string }>>();
+    for (const sn of [1, 2, 3, 4, 5]) map.set(sn, []);
+    for (const slot of daySlots) {
+      let target = slot.shiftNumber;
+      if (slot.shiftNumber === sourceShift) target = targetShift;
+      else if (slot.shiftNumber === targetShift) target = sourceShift;
+      const list = map.get(target) || [];
+      list.push({ name: slot.memberName });
+      map.set(target, list);
+    }
+
+    const sourceCount = map.get(targetShift)?.length ?? 0;
+    const targetCount = map.get(sourceShift)?.length ?? 0;
+    if (sourceCount === 0 && targetCount === 0) return;
+
+    setDndBusy(true);
+    triggerSwapAnimation(dayKey, sourceShift, targetShift);
+    try {
+      await persistDaySlots(dayKey, map);
+      pushToast({
+        type: 'success',
+        title: `Shift ${sourceShift} ↔ Shift ${targetShift} ditukar`,
+        message: `Jadwal hari ${DAY_LABELS[dayKey]} berhasil diperbarui.`,
+      });
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Gagal menukar shift',
+        message: err instanceof ApiError ? err.message : undefined,
+      });
+    } finally {
+      setDndBusy(false);
+    }
+  };
+
+  const handleDropSlotOnShift = async (
+    dayKey: ScheduleDayKey,
+    slotId: number,
+    fromShift: number,
+    memberName: string,
+    targetShift: number
+  ) => {
+    if (fromShift === targetShift || dndBusy) return;
+    const dupInTarget = (state?.slots || []).some(
+      (s) =>
+        s.dayKey === dayKey &&
+        s.shiftNumber === targetShift &&
+        s.memberName.trim().toLowerCase() === memberName.trim().toLowerCase()
+    );
+    if (dupInTarget) {
+      pushToast({
+        type: 'warning',
+        title: 'Tidak dapat memindahkan asisten',
+        message: `${memberName} sudah berada di Shift ${targetShift}.`,
+      });
+      return;
+    }
+
+    setDndBusy(true);
+    triggerSwapAnimation(dayKey, fromShift, targetShift);
+    try {
+      const res = await apiRequest<{ scheduleState: ScheduleState }>(
+        `/aslab/schedules/slot/${slotId}/move`,
+        {
+          method: 'PUT',
+          body: { shiftNumber: targetShift },
+        }
+      );
+      setState(res.data.scheduleState);
+      onSchedulesLoadedRef.current?.(res.data.scheduleState);
+      onImported?.();
+      pushToast({
+        type: 'success',
+        title: 'Asisten dipindahkan',
+        message: `${memberName} dipindah dari Shift ${fromShift} ke Shift ${targetShift}.`,
+      });
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Gagal memindahkan asisten',
+        message: err instanceof ApiError ? err.message : undefined,
+      });
+    } finally {
+      setDndBusy(false);
     }
   };
 
@@ -734,6 +977,23 @@ export function ScheduleImportCard({
     return map;
   }, [activeDaySlots]);
 
+  const allAssistantNames = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const m of allMembers) {
+      const clean = m.name.trim();
+      if (clean && !names.has(clean.toLowerCase())) {
+        names.set(clean.toLowerCase(), clean);
+      }
+    }
+    for (const a of state?.assistants || []) {
+      const clean = a.name.trim();
+      if (clean && !names.has(clean.toLowerCase())) {
+        names.set(clean.toLowerCase(), clean);
+      }
+    }
+    return Array.from(names.values()).sort((a, b) => a.localeCompare(b, 'id'));
+  }, [allMembers, state?.assistants]);
+
   const hasAnySchedules = (state?.slots.length || 0) > 0 || importLocked;
   const canAddMoreShifts = manualShifts.length < 5;
 
@@ -769,13 +1029,13 @@ export function ScheduleImportCard({
               type="button"
               onClick={() => {
                 setOpenMenuKey(null);
-                setRenameSlot(slot);
-                setRenameInput(slot.memberName);
+                setReplaceSlot(slot);
+                setReplaceTargetName(slot.memberName);
               }}
               className="w-full px-3 py-2 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] flex items-center gap-2 cursor-pointer"
             >
-              <PencilLine className="w-3.5 h-3.5 text-[var(--color-text-muted)]" aria-hidden="true" />
-              Ganti Nama
+              <Users className="w-3.5 h-3.5 text-[var(--color-text-muted)]" aria-hidden="true" />
+              Ganti Asisten
             </button>
             <button
               type="button"
@@ -807,34 +1067,151 @@ export function ScheduleImportCard({
     );
   };
 
-  const renderShiftGrid = (slotsByShift: Map<number, StoredScheduleSlot[]>, prefix: string) => (
+  const renderShiftGrid = (
+    slotsByShift: Map<number, StoredScheduleSlot[]>,
+    dayKey: ScheduleDayKey,
+    prefix: string
+  ) => (
     <div key={prefix} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-left">
       {[1, 2, 3, 4, 5].map((sn, idx) => {
         const members = slotsByShift.get(sn) || [];
+        const cardKey = `${prefix}:card:${sn}`;
+        const isDropTarget = dropTargetKey === cardKey;
+        const swapToken = swapAnimatingShifts[`${dayKey}:${sn}`] || 0;
+        const isBeingDragged =
+          dragPayload?.kind === 'shift' &&
+          dragPayload.dayKey === dayKey &&
+          dragPayload.shiftNumber === sn;
+
         return (
           <div
-            key={sn}
-            style={{ animationDelay: `${Math.min(idx * 30, 200)}ms` }}
-            className="oa-row-stagger rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] p-3 space-y-2"
+            key={`${sn}-${swapToken}`}
+            draggable={!dndBusy}
+            onDragStart={(e) => {
+              e.dataTransfer.effectAllowed = 'move';
+              e.dataTransfer.setData('text/plain', `shift:${dayKey}:${sn}`);
+              setDragPayload({ kind: 'shift', dayKey, shiftNumber: sn });
+            }}
+            onDragEnd={() => {
+              setDragPayload(null);
+              setDropTargetKey(null);
+            }}
+            onDragOver={(e) => {
+              if (!dragPayload || dragPayload.dayKey !== dayKey) return;
+              if (dragPayload.kind === 'shift' && dragPayload.shiftNumber === sn) return;
+              if (dragPayload.kind === 'slot' && dragPayload.fromShift === sn) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'move';
+              if (dropTargetKey !== cardKey) setDropTargetKey(cardKey);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setDropTargetKey((cur) => (cur === cardKey ? null : cur));
+              }
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              const current = dragPayload;
+              setDragPayload(null);
+              setDropTargetKey(null);
+              if (!current || current.dayKey !== dayKey) return;
+              if (current.kind === 'shift') {
+                void handleSwapShifts(dayKey, current.shiftNumber, sn);
+              } else if (current.kind === 'slot') {
+                void handleDropSlotOnShift(
+                  dayKey,
+                  current.slotId,
+                  current.fromShift,
+                  current.memberName,
+                  sn
+                );
+              }
+            }}
+            style={swapToken ? undefined : { animationDelay: `${Math.min(idx * 30, 200)}ms` }}
+            className={`${swapToken ? 'oa-smart-pop' : 'oa-row-stagger'} rounded-[var(--radius-md)] border p-3 space-y-2 transition-all duration-150 ${
+              isDropTarget
+                ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/5 ring-2 ring-[var(--color-accent)]/25 scale-[1.01]'
+                : isBeingDragged
+                  ? 'opacity-50 border-dashed border-[var(--color-accent)] bg-[var(--color-surface-muted)]'
+                  : 'border-[var(--color-border)] bg-[var(--color-bg)]'
+            }`}
           >
             <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[var(--color-border)]">
-              <span className="text-xs font-bold text-[var(--color-text)]">Shift {sn}</span>
-              <span className="text-[10px] font-mono text-[var(--color-text-subtle)]">
-                {SHIFT_TIMES[sn]}
-              </span>
+              <div className="flex items-center gap-1 min-w-0 cursor-grab active:cursor-grabbing">
+                <GripVertical
+                  className="w-3.5 h-3.5 text-[var(--color-text-subtle)] shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="text-xs font-bold text-[var(--color-text)] truncate">
+                  Shift {sn}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="text-[10px] font-mono text-[var(--color-text-subtle)]">
+                  {SHIFT_TIMES[sn]}
+                </span>
+                <button
+                  type="button"
+                  draggable={false}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openEditShiftModal(dayKey, sn);
+                  }}
+                  title={`Edit Shift ${sn}`}
+                  aria-label={`Edit Shift ${sn}`}
+                  className="oa-press inline-flex items-center justify-center w-6 h-6 rounded-[var(--radius-sm)] text-[var(--color-text-muted)] hover:text-[var(--color-accent)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
+                >
+                  <PencilLine className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
             </div>
             {members.length === 0 ? (
-              <p className="text-[11px] text-[var(--color-text-subtle)] py-1">Belum ada jadwal</p>
+              <p className="text-[11px] text-[var(--color-text-subtle)] py-1">
+                {isDropTarget ? 'Lepas di sini untuk memindahkan' : 'Belum ada jadwal'}
+              </p>
             ) : (
               <ul className="space-y-1.5">
-                {members.map((slot) => (
-                  <li key={slot.id} className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-medium text-[var(--color-text)] truncate min-w-0 flex-1">
-                      {slot.memberName}
-                    </span>
-                    {renderSlotActionMenu(slot, `${prefix}:${slot.id}`)}
-                  </li>
-                ))}
+                {members.map((slot) => {
+                  const isSlotDragged =
+                    dragPayload?.kind === 'slot' && dragPayload.slotId === slot.id;
+                  return (
+                    <li
+                      key={slot.id}
+                      draggable={!dndBusy}
+                      onDragStart={(e) => {
+                        e.stopPropagation();
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', `slot:${slot.id}`);
+                        setDragPayload({
+                          kind: 'slot',
+                          dayKey,
+                          slotId: slot.id,
+                          fromShift: sn,
+                          memberName: slot.memberName,
+                        });
+                      }}
+                      onDragEnd={(e) => {
+                        e.stopPropagation();
+                        setDragPayload(null);
+                        setDropTargetKey(null);
+                      }}
+                      className={`flex items-center justify-between gap-1.5 text-xs rounded-[var(--radius-sm)] px-1 py-0.5 -mx-1 hover:bg-[var(--color-surface-muted)]/70 transition-colors cursor-grab active:cursor-grabbing ${
+                        isSlotDragged ? 'opacity-40' : ''
+                      }`}
+                    >
+                      <span className="flex items-center gap-1 min-w-0 flex-1">
+                        <GripVertical
+                          className="w-3 h-3 text-[var(--color-text-subtle)]/70 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span className="font-medium text-[var(--color-text)] truncate">
+                          {slot.memberName}
+                        </span>
+                      </span>
+                      {renderSlotActionMenu(slot, `${prefix}:${slot.id}`)}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
@@ -911,19 +1288,15 @@ export function ScheduleImportCard({
                       className="text-[var(--color-danger)] border-[var(--color-danger-border)] hover:bg-[var(--color-danger-soft)]"
                     >
                       <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      Hapus
+                      Hapus Semua Jadwal
                     </Button>
                   )}
-                  <Button size="sm" onClick={() => openManualModalForDay(activeDay)}>
-                    {activeDaySlots.length > 0 ? (
-                      <PencilLine className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    ) : (
+                  {activeDaySlots.length === 0 && (
+                    <Button size="sm" onClick={() => openManualModalForDay(activeDay)}>
                       <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    )}
-                    {activeDaySlots.length > 0
-                      ? `Edit Jadwal ${DAY_LABELS[activeDay]}`
-                      : `Tambah Jadwal ${DAY_LABELS[activeDay]}`}
-                  </Button>
+                      Tambah Jadwal {DAY_LABELS[activeDay]}
+                    </Button>
+                  )}
                 </div>
               </div>
 
@@ -936,7 +1309,12 @@ export function ScheduleImportCard({
                   </p>
                 </div>
               ) : (
-                renderShiftGrid(activeDaySlotsByShift, `day-${activeDay}`)
+                <div className="space-y-2">
+                  <p className="text-[11px] text-[var(--color-text-subtle)]">
+                    Tip: Drag kartu shift untuk menukar seluruh isi shift, atau drag nama asisten ke shift lain.
+                  </p>
+                  {renderShiftGrid(activeDaySlotsByShift, activeDay, `day-${activeDay}`)}
+                </div>
               )}
             </div>
           )}
@@ -1015,24 +1393,18 @@ export function ScheduleImportCard({
           title={`Jadwal Jaga Hari Ini (${DAY_LABELS[todayKey]})`}
           description="Daftar asisten yang dijadwalkan aktif dari Shift 1 s/d Shift 5."
           action={
-            <div className="flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setDeleteAllModalOpen(true)}
-                className="text-[var(--color-danger)] border-[var(--color-danger-border)] hover:bg-[var(--color-danger-soft)]"
-              >
-                <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                Hapus
-              </Button>
-              <Button variant="outline" size="sm" onClick={() => openManualModalForDay(todayKey)}>
-                <PencilLine className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                Edit Hari Ini
-              </Button>
-            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setDeleteAllModalOpen(true)}
+              className="text-[var(--color-danger)] border-[var(--color-danger-border)] hover:bg-[var(--color-danger-soft)]"
+            >
+              <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              Hapus Semua Jadwal
+            </Button>
           }
         >
-          {renderShiftGrid(todaySlotsByShift, 'today')}
+          {renderShiftGrid(todaySlotsByShift, todayKey, 'today')}
         </Card>
       )}
 
@@ -1290,30 +1662,32 @@ export function ScheduleImportCard({
         </form>
       </Modal>
 
-      {/* RENAME ASSISTANT MODAL (from 3-dots menu) */}
+      {/* REPLACE ASSISTANT MODAL (from 3-dots menu — dropdown of all assistant names) */}
       <Modal
-        open={Boolean(renameSlot)}
+        open={Boolean(replaceSlot)}
         variant="info"
         mode="dialog"
         onClose={() => {
-          if (!savingRename) {
-            setRenameSlot(null);
-            setRenameInput('');
+          if (!savingReplace) {
+            setReplaceSlot(null);
+            setReplaceTargetName('');
           }
         }}
-        title="Ganti Nama Asisten"
+        title="Ganti Asisten"
         description={
-          renameSlot ? `Perbarui nama tampilan untuk ${renameSlot.memberName}.` : undefined
+          replaceSlot
+            ? `Ganti ${replaceSlot.memberName} di Shift ${replaceSlot.shiftNumber} (${DAY_LABELS[replaceSlot.dayKey]}).`
+            : undefined
         }
         footer={
           <>
             <Button
               variant="outline"
               size="sm"
-              disabled={savingRename}
+              disabled={savingReplace}
               onClick={() => {
-                setRenameSlot(null);
-                setRenameInput('');
+                setReplaceSlot(null);
+                setReplaceTargetName('');
               }}
             >
               Batal
@@ -1321,28 +1695,141 @@ export function ScheduleImportCard({
             <Button
               size="sm"
               type="submit"
-              form="slot-rename-form"
-              loading={savingRename}
+              form="slot-replace-assistant-form"
+              loading={savingReplace}
             >
               <Save className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              Simpan Nama
+              Simpan Perubahan
             </Button>
           </>
         }
       >
         <form
-          id="slot-rename-form"
-          onSubmit={(e) => void handleSaveRename(e)}
+          id="slot-replace-assistant-form"
+          onSubmit={(e) => void handleSaveReplaceAssistant(e)}
           className="space-y-3 text-left"
         >
-          <Input
-            label="Nama Baru"
-            value={renameInput}
-            onChange={(e) => setRenameInput(e.target.value)}
-            placeholder="Masukkan nama asisten"
-            autoFocus
-            required
-          />
+          <div className="space-y-1.5">
+            <label
+              htmlFor="replace-assistant-select"
+              className="block text-xs font-medium text-[var(--color-text-muted)]"
+            >
+              Pilih Asisten Pengganti
+            </label>
+            <select
+              id="replace-assistant-select"
+              value={replaceTargetName}
+              onChange={(e) => setReplaceTargetName(e.target.value)}
+              required
+              className="w-full h-10 px-3 text-sm bg-[var(--color-bg)] text-[var(--color-text)] border-[1.5px] border-[var(--color-border-strong)] rounded-[var(--radius-md)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
+            >
+              <option value="">-- Pilih nama asisten --</option>
+              {allAssistantNames.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </form>
+      </Modal>
+
+      {/* PER-CARD EDIT SHIFT MODAL (triggered by Pencil icon in each Shift card header) */}
+      <Modal
+        open={Boolean(editingShift)}
+        variant="info"
+        mode="dialog"
+        onClose={() => {
+          if (!savingShiftEdit) setEditingShift(null);
+        }}
+        title={
+          editingShift
+            ? `Edit Shift ${editingShift.shiftNumber} · ${DAY_LABELS[editingShift.dayKey]}`
+            : 'Edit Shift'
+        }
+        description={
+          editingShift
+            ? `Jam jaga ${SHIFT_TIMES[editingShift.shiftNumber]}. Tambah, ganti, atau hapus asisten untuk shift ini.`
+            : undefined
+        }
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={savingShiftEdit}
+              onClick={() => setEditingShift(null)}
+            >
+              Batal
+            </Button>
+            <Button
+              size="sm"
+              type="submit"
+              form="edit-single-shift-form"
+              loading={savingShiftEdit}
+            >
+              <Save className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              Simpan Shift
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="edit-single-shift-form"
+          onSubmit={(e) => void handleSaveShiftEdit(e)}
+          className="space-y-3 text-left"
+        >
+          <datalist id="single-shift-aslab-names">
+            {allAssistantNames.map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
+
+          <div className="space-y-2 max-h-[45vh] overflow-y-auto pr-0.5">
+            {editingShiftMembers.map((member, mIdx) => (
+              <div key={member.uid} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  list="single-shift-aslab-names"
+                  value={member.name}
+                  onChange={(e) =>
+                    setEditingShiftMembers((prev) =>
+                      prev.map((m) => (m.uid === member.uid ? { ...m, name: e.target.value } : m))
+                    )
+                  }
+                  placeholder={`Pilih atau ketik asisten ${mIdx + 1}`}
+                  className="flex-1 min-w-0 h-9 px-3 text-xs rounded-[var(--radius-sm)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditingShiftMembers((prev) => {
+                      if (prev.length <= 1) return [{ uid: makeUid(), name: '' }];
+                      return prev.filter((m) => m.uid !== member.uid);
+                    })
+                  }
+                  title="Hapus asisten dari shift"
+                  aria-label="Hapus asisten dari shift"
+                  className="oa-press inline-flex items-center justify-center w-9 h-9 rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)] shrink-0 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              setEditingShiftMembers((prev) => [...prev, { uid: makeUid(), name: '' }])
+            }
+            className="w-full"
+          >
+            <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            Tambah Asisten
+          </Button>
         </form>
       </Modal>
 

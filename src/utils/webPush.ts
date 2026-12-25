@@ -91,8 +91,94 @@ export async function syncExistingWebPushSubscription(): Promise<void> {
   }
 }
 
+interface TauriNotificationApi {
+  isPermissionGranted?: () => Promise<boolean>;
+  requestPermission?: () => Promise<NotificationPermission>;
+  sendNotification?: (options: { title: string; body?: string }) => void;
+}
+
+interface TauriCoreApi {
+  invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+}
+
+interface TauriWindowGlobal {
+  __TAURI__?: {
+    notification?: TauriNotificationApi;
+    core?: TauriCoreApi;
+  };
+  __TAURI_INTERNALS__?: {
+    invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+  };
+}
+
+const TAURI_NOTIF_ENABLED_KEY = 'oa_tauri_notif_enabled';
+
+function getTauriGlobal(): TauriWindowGlobal {
+  return window as unknown as TauriWindowGlobal;
+}
+
+export function isTauriDesktop(): boolean {
+  if (typeof window === 'undefined') return false;
+  const w = getTauriGlobal();
+  return Boolean(w.__TAURI__ || w.__TAURI_INTERNALS__);
+}
+
+function getTauriInvoke(): (<T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>) | null {
+  if (typeof window === 'undefined') return null;
+  const w = getTauriGlobal();
+  if (typeof w.__TAURI__?.core?.invoke === 'function') return w.__TAURI__.core.invoke;
+  if (typeof w.__TAURI_INTERNALS__?.invoke === 'function') return w.__TAURI_INTERNALS__.invoke;
+  return null;
+}
+
 export function isDesktopNotificationSupported(): boolean {
-  return typeof window !== 'undefined' && 'Notification' in window;
+  if (typeof window === 'undefined') return false;
+  return isTauriDesktop() || 'Notification' in window;
+}
+
+export async function getDesktopNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
+  if (typeof window === 'undefined') return 'unsupported';
+  if (isTauriDesktop()) {
+    try {
+      const api = getTauriGlobal().__TAURI__?.notification;
+      if (typeof api?.isPermissionGranted === 'function') {
+        const granted = await api.isPermissionGranted();
+        if (granted) return 'granted';
+      } else {
+        const invoke = getTauriInvoke();
+        if (invoke) {
+          const granted = await invoke<boolean | null>('plugin:notification|is_permission_granted');
+          if (granted) return 'granted';
+        }
+      }
+      if (window.localStorage.getItem(TAURI_NOTIF_ENABLED_KEY) === '1') {
+        return 'granted';
+      }
+      return 'default';
+    } catch {
+      return window.localStorage.getItem(TAURI_NOTIF_ENABLED_KEY) === '1' ? 'granted' : 'default';
+    }
+  }
+  if (!('Notification' in window)) return 'unsupported';
+  return Notification.permission;
+}
+
+async function sendTauriNativeNotification(title: string, body: string): Promise<boolean> {
+  try {
+    const api = getTauriGlobal().__TAURI__?.notification;
+    if (typeof api?.sendNotification === 'function') {
+      api.sendNotification({ title, body });
+      return true;
+    }
+    const invoke = getTauriInvoke();
+    if (invoke) {
+      await invoke('plugin:notification|notify', { options: { title, body } });
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 export async function subscribeAdminToWebPush(): Promise<{
@@ -101,6 +187,49 @@ export async function subscribeAdminToWebPush(): Promise<{
 }> {
   if (!isDesktopNotificationSupported()) {
     return { ok: false, reason: 'unsupported' };
+  }
+
+  // Native Windows Desktop app (Tauri) — skip browser Web Push entirely
+  if (isTauriDesktop()) {
+    try {
+      const api = getTauriGlobal().__TAURI__?.notification;
+      let granted = false;
+      if (typeof api?.isPermissionGranted === 'function') {
+        granted = await api.isPermissionGranted();
+        if (!granted && typeof api?.requestPermission === 'function') {
+          granted = (await api.requestPermission()) === 'granted';
+        }
+      } else {
+        const invoke = getTauriInvoke();
+        if (invoke) {
+          const cur = await invoke<boolean | null>('plugin:notification|is_permission_granted');
+          if (cur) {
+            granted = true;
+          } else {
+            const req = await invoke<string>('plugin:notification|request_permission');
+            granted = req === 'granted';
+          }
+        }
+      }
+      if (!granted) {
+        // On Windows desktop WebView, OS toast notifications often work directly even when permission query returns false
+        const sent = await sendTauriNativeNotification(
+          'Open Attendance · Admin',
+          'Notifikasi Windows berhasil diaktifkan.'
+        );
+        if (!sent) {
+          return { ok: false, reason: 'denied' };
+        }
+      }
+      try {
+        window.localStorage.setItem(TAURI_NOTIF_ENABLED_KEY, '1');
+      } catch {
+        // ignore storage errors
+      }
+      return { ok: true };
+    } catch {
+      return { ok: false, reason: 'error' };
+    }
   }
 
   try {
@@ -144,6 +273,7 @@ export async function subscribeAdminToWebPush(): Promise<{
 }
 
 export async function syncAdminWebPushSubscription(): Promise<void> {
+  if (isTauriDesktop()) return;
   if (!isWebPushSupported() || Notification.permission !== 'granted') return;
   try {
     const registration = await navigator.serviceWorker.ready;
@@ -171,6 +301,15 @@ export function showLocalDesktopNotification(
   tag?: string,
   onClick?: () => void
 ): void {
+  if (isTauriDesktop()) {
+    void getDesktopNotificationPermission().then((perm) => {
+      if (perm === 'granted') {
+        void sendTauriNativeNotification(title, body);
+      }
+    });
+    return;
+  }
+
   if (!isDesktopNotificationSupported() || Notification.permission !== 'granted') return;
   try {
     const notif = new Notification(title, {

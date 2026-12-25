@@ -855,9 +855,9 @@ function AppShell() {
     <div className="min-h-screen bg-[var(--color-surface)] text-[var(--color-text)]">
       {/* FIXED LEFT SIDEBAR (hidden during Kiosk Split Mode — collapses to burger drawer) */}
       {isSidebarMode && !kioskSplitMode && (
-        <aside className="hidden md:flex md:fixed md:inset-y-0 md:left-0 md:w-64 z-30 flex-col justify-between bg-[var(--color-bg)] border-r border-[var(--color-border)] p-4 overflow-y-auto">
-          <div className="space-y-4">
-            <nav className="space-y-3" aria-label="Navigasi Panel Admin">
+        <aside className="hidden md:flex md:fixed md:inset-y-0 md:left-0 md:w-64 z-30 flex-col justify-between bg-[var(--color-surface)] py-5 overflow-y-auto">
+          <div className="space-y-5">
+            <nav className="space-y-4" aria-label="Navigasi Panel Admin">
               {activeMenuGroups.map((group, groupIdx) => {
                 const groupItems = group.ids
                   .map((id) => itemById.get(id))
@@ -870,7 +870,7 @@ function AppShell() {
                 return (
                   <div
                     key={group.title}
-                    className={groupIdx > 0 ? 'pt-3 border-t border-[var(--color-border)]' : ''}
+                    className={groupIdx > 0 ? 'pt-4 border-t border-[var(--color-border)]/70' : ''}
                   >
                     <button
                       type="button"
@@ -881,7 +881,7 @@ function AppShell() {
                         }))
                       }
                       aria-expanded={isExpanded}
-                      className="w-full flex items-center justify-between gap-2 px-3 py-1.5 mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-subtle)] hover:text-[var(--color-text)] rounded-[var(--radius-sm)] transition-colors cursor-pointer"
+                      className="w-full flex items-center justify-between gap-2 px-5 py-1.5 mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-subtle)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
                     >
                       <span>{group.title}</span>
                       <ChevronDown
@@ -892,7 +892,7 @@ function AppShell() {
                       />
                     </button>
                     {isExpanded && (
-                      <div className="space-y-1">
+                      <div className="space-y-0.5">
                         {groupItems.map((item) => {
                           const Icon = NAV_ICONS[item.id] || LayoutDashboard;
                           const active = safeActivePage === item.id;
@@ -902,14 +902,25 @@ function AppShell() {
                               key={item.id}
                               type="button"
                               onClick={() => selectPage(item.id)}
-                              className={`w-full flex flex-row items-center justify-between gap-2 px-3 py-2 text-sm rounded-[var(--radius-md)] transition-colors cursor-pointer ${
+                              className={`oa-press relative w-full flex flex-row items-center justify-between gap-2 pl-5 pr-4 py-2.5 text-sm transition-colors cursor-pointer ${
                                 active
-                                  ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] font-medium'
-                                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)]'
+                                  ? 'text-[var(--color-accent)] font-semibold bg-[var(--color-bg)]/55'
+                                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)]/60'
                               }`}
                             >
+                              {active && (
+                                <span
+                                  aria-hidden="true"
+                                  className="absolute left-0 top-1.5 bottom-1.5 w-[3.5px] bg-[var(--color-accent)]"
+                                />
+                              )}
                               <span className="flex items-center gap-3 min-w-0">
-                                <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                <Icon
+                                  className={`w-[18px] h-[18px] shrink-0 ${
+                                    active ? 'text-[var(--color-accent)]' : 'text-[var(--color-text-subtle)]'
+                                  }`}
+                                  aria-hidden="true"
+                                />
                                 <span className="truncate">{item.label}</span>
                               </span>
                               {showDot && (
@@ -929,16 +940,16 @@ function AppShell() {
             </nav>
           </div>
 
-          <div className="pt-4 border-t border-[var(--color-border)] space-y-2">
-            <div className="px-3 text-xs text-[var(--color-text-subtle)] truncate" title={activeAdminDisplayName}>
+          <div className="pt-4 mt-4 border-t border-[var(--color-border)]/70 space-y-1">
+            <div className="px-5 pb-1 text-xs font-medium text-[var(--color-text-subtle)] truncate" title={activeAdminDisplayName}>
               {activeAdminDisplayName}
             </div>
             <button
               type="button"
               onClick={() => void executeLogout()}
-              className="w-full flex flex-row items-center gap-3 px-3 py-2 text-sm text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-surface-muted)] rounded-[var(--radius-md)] transition-colors cursor-pointer"
+              className="oa-press w-full flex flex-row items-center gap-3 pl-5 pr-4 py-2.5 text-sm text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-surface-muted)]/60 transition-colors cursor-pointer"
             >
-              <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <LogOut className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
               <span>Logout</span>
             </button>
           </div>
@@ -957,9 +968,9 @@ function AppShell() {
             className="fixed inset-0 bg-slate-950/55 backdrop-blur-[2px]"
             onClick={() => setMobileSidebarOpen(false)}
           />
-          <aside className="relative z-10 w-72 max-w-[82vw] h-full flex flex-col justify-between bg-[var(--color-bg)] border-r border-[var(--color-border)] p-4 overflow-y-auto shadow-2xl">
+          <aside className="relative z-10 w-72 max-w-[82vw] h-full flex flex-col justify-between bg-[var(--color-surface)] border-r border-[var(--color-border)] py-5 overflow-y-auto shadow-2xl">
             <div className="space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-[var(--color-border)]">
+              <div className="flex items-center justify-between px-5 pb-3 border-b border-[var(--color-border)]/70">
                 <span className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
                   Menu Admin
                 </span>
@@ -973,7 +984,7 @@ function AppShell() {
                 </button>
               </div>
 
-              <nav className="space-y-3" aria-label="Navigasi Panel Admin Mobile">
+              <nav className="space-y-4" aria-label="Navigasi Panel Admin Mobile">
                 {activeMenuGroups.map((group, groupIdx) => {
                   const groupItems = group.ids
                     .map((id) => itemById.get(id))
@@ -986,7 +997,7 @@ function AppShell() {
                   return (
                     <div
                       key={group.title}
-                      className={groupIdx > 0 ? 'pt-3 border-t border-[var(--color-border)]' : ''}
+                      className={groupIdx > 0 ? 'pt-4 border-t border-[var(--color-border)]/70' : ''}
                     >
                       <button
                         type="button"
@@ -997,7 +1008,7 @@ function AppShell() {
                           }))
                         }
                         aria-expanded={isExpanded}
-                        className="w-full flex items-center justify-between gap-2 px-3 py-1.5 mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-subtle)] hover:text-[var(--color-text)] rounded-[var(--radius-sm)] transition-colors cursor-pointer"
+                        className="w-full flex items-center justify-between gap-2 px-5 py-1.5 mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-subtle)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
                       >
                         <span>{group.title}</span>
                         <ChevronDown
@@ -1008,7 +1019,7 @@ function AppShell() {
                         />
                       </button>
                       {isExpanded && (
-                        <div className="space-y-1">
+                        <div className="space-y-0.5">
                           {groupItems.map((item) => {
                             const Icon = NAV_ICONS[item.id] || LayoutDashboard;
                             const active = safeActivePage === item.id;
@@ -1018,14 +1029,25 @@ function AppShell() {
                                 key={item.id}
                                 type="button"
                                 onClick={() => selectPage(item.id)}
-                                className={`w-full flex flex-row items-center justify-between gap-2 px-3 py-2 text-sm rounded-[var(--radius-md)] transition-colors cursor-pointer ${
+                                className={`oa-press relative w-full flex flex-row items-center justify-between gap-2 pl-5 pr-4 py-2.5 text-sm transition-colors cursor-pointer ${
                                   active
-                                    ? 'bg-[var(--color-accent)] text-[var(--color-accent-text)] font-medium'
-                                    : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)]'
+                                    ? 'text-[var(--color-accent)] font-semibold bg-[var(--color-bg)]/55'
+                                    : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)]/60'
                                 }`}
                               >
+                                {active && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="absolute left-0 top-1.5 bottom-1.5 w-[3.5px] bg-[var(--color-accent)]"
+                                  />
+                                )}
                                 <span className="flex items-center gap-3 min-w-0">
-                                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                  <Icon
+                                    className={`w-[18px] h-[18px] shrink-0 ${
+                                      active ? 'text-[var(--color-accent)]' : 'text-[var(--color-text-subtle)]'
+                                    }`}
+                                    aria-hidden="true"
+                                  />
                                   <span className="truncate">{item.label}</span>
                                 </span>
                                 {showDot && (
@@ -1045,8 +1067,8 @@ function AppShell() {
               </nav>
             </div>
 
-            <div className="pt-4 border-t border-[var(--color-border)] space-y-2">
-              <div className="px-3 text-xs text-[var(--color-text-subtle)] truncate" title={activeAdminDisplayName}>
+            <div className="pt-4 mt-4 border-t border-[var(--color-border)]/70 space-y-1">
+              <div className="px-5 pb-1 text-xs font-medium text-[var(--color-text-subtle)] truncate" title={activeAdminDisplayName}>
                 {activeAdminDisplayName}
               </div>
               <button
@@ -1055,9 +1077,9 @@ function AppShell() {
                   setMobileSidebarOpen(false);
                   void executeLogout();
                 }}
-                className="w-full flex flex-row items-center gap-3 px-3 py-2 text-sm text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-surface-muted)] rounded-[var(--radius-md)] transition-colors cursor-pointer"
+                className="oa-press w-full flex flex-row items-center gap-3 pl-5 pr-4 py-2.5 text-sm text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-surface-muted)]/60 transition-colors cursor-pointer"
               >
-                <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <LogOut className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
                 <span>Logout</span>
               </button>
             </div>
@@ -1084,38 +1106,80 @@ function AppShell() {
         <div
           className={`min-h-screen flex flex-col min-w-0 ${
             kioskSplitMode
-              ? 'w-full md:w-[70%]'
+              ? 'w-full md:w-[70%] md:p-3 md:pr-2'
               : isSidebarMode
-                ? 'md:pl-64 print-main-wrapper'
+                ? 'md:pl-64 md:py-3 md:pr-3 print-main-wrapper print:p-0'
                 : ''
           }`}
         >
-          {/* Top Navbar: Burger menu on mobile OR during Kiosk Split Mode */}
-          <header className="sticky top-0 z-30 bg-[var(--color-bg)] border-b border-[var(--color-border)]">
-            <div className="px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-3 shrink-0">
-                {isSidebarMode && (
-                  <button
-                    type="button"
-                    onClick={() => setMobileSidebarOpen(true)}
-                    aria-label="Buka menu navigasi"
-                    className={`${
-                      kioskSplitMode ? '' : 'md:hidden'
-                    } w-9 h-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer`}
-                  >
-                    <Menu className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                )}
-                {!isCapsuleTop && (
-                  <div className={isSidebarMode && !kioskSplitMode ? 'hidden md:block' : ''}>
-                    <LiveClock compact />
+          {/* Rounded Main Content Surface Container (matching Screenshot 1) */}
+          <div
+            className={`flex-1 flex flex-col min-w-0 bg-[var(--color-bg)] ${
+              isSidebarMode || kioskSplitMode
+                ? 'md:rounded-[28px] md:border md:border-[var(--color-border)]/80 md:shadow-[0_2px_20px_rgba(15,23,42,0.04)] overflow-x-clip print:rounded-none print:border-0 print:shadow-none'
+                : ''
+            }`}
+          >
+            {/* Top Navbar: Burger menu on mobile OR during Kiosk Split Mode */}
+            <header
+              className={`sticky top-0 z-30 bg-[var(--color-bg)]/95 backdrop-blur-sm border-b border-[var(--color-border)]/80 ${
+                isSidebarMode || kioskSplitMode ? 'md:rounded-t-[28px]' : ''
+              }`}
+            >
+              <div className="px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3 shrink-0">
+                  {isSidebarMode && (
+                    <button
+                      type="button"
+                      onClick={() => setMobileSidebarOpen(true)}
+                      aria-label="Buka menu navigasi"
+                      className={`${
+                        kioskSplitMode ? '' : 'md:hidden'
+                      } w-9 h-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer`}
+                    >
+                      <Menu className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  )}
+                  {!isCapsuleTop && (
+                    <div className={isSidebarMode && !kioskSplitMode ? 'hidden md:block' : ''}>
+                      <LiveClock compact />
+                    </div>
+                  )}
+                </div>
+
+                {/* Center: Compact Upper Capsule Inline inside Navbar */}
+                {isCapsuleTop && (
+                  <div className="hidden sm:flex items-center justify-center min-w-0">
+                    <CapsuleDock
+                      compact
+                      menuGroups={activeMenuGroups}
+                      itemById={itemById}
+                      activePage={safeActivePage}
+                      pendingRequestsCount={pendingRequestsCount}
+                      onSelect={selectPage}
+                      onLogout={() => void executeLogout()}
+                    />
                   </div>
                 )}
+
+                {/* Right: Clock on mobile sidebar mode or when capsule top is active */}
+                <div className="flex items-center gap-3 shrink-0">
+                  {isCapsuleTop ? (
+                    <LiveClock compact />
+                  ) : (
+                    isSidebarMode &&
+                    !kioskSplitMode && (
+                      <div className="md:hidden">
+                        <LiveClock compact />
+                      </div>
+                    )
+                  )}
+                </div>
               </div>
 
-              {/* Center: Compact Upper Capsule Inline inside Navbar */}
+              {/* Mobile Capsule Top fallback row */}
               {isCapsuleTop && (
-                <div className="hidden sm:flex items-center justify-center min-w-0">
+                <div className="flex sm:hidden justify-center px-3 pb-2.5">
                   <CapsuleDock
                     compact
                     menuGroups={activeMenuGroups}
@@ -1127,37 +1191,7 @@ function AppShell() {
                   />
                 </div>
               )}
-
-              {/* Right: Clock on mobile sidebar mode or when capsule top is active */}
-              <div className="flex items-center gap-3 shrink-0">
-                {isCapsuleTop ? (
-                  <LiveClock compact />
-                ) : (
-                  isSidebarMode &&
-                  !kioskSplitMode && (
-                    <div className="md:hidden">
-                      <LiveClock compact />
-                    </div>
-                  )
-                )}
-              </div>
-            </div>
-
-          {/* Mobile Capsule Top fallback row */}
-          {isCapsuleTop && (
-            <div className="flex sm:hidden justify-center px-3 pb-2.5">
-              <CapsuleDock
-                compact
-                menuGroups={activeMenuGroups}
-                itemById={itemById}
-                activePage={safeActivePage}
-                pendingRequestsCount={pendingRequestsCount}
-                onSelect={selectPage}
-                onLogout={() => void executeLogout()}
-              />
-            </div>
-          )}
-        </header>
+            </header>
 
         {/* Teasing banner shown directly below top navbar ONLY when Admin (AT) arrived late (auto-hides after 5s) */}
         {showAtBanner && (
@@ -1235,6 +1269,7 @@ function AppShell() {
             />
           )}
         </main>
+          </div>
         </div>
 
         {/* Right 30% Sticky Kiosk Split Pane */}
