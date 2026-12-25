@@ -4238,6 +4238,58 @@ v1Router.delete('/aslab/schedules/all', requireAdminAuth, async (req: Authentica
   }
 });
 
+v1Router.post('/aslab/factory-reset', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!hasValidSameOriginCheck(req)) {
+      res.status(403).json({
+        ok: false,
+        data: null,
+        error: { code: 'CSRF_CHECK_FAILED', message: 'Asal permintaan tidak valid.' },
+      });
+      return;
+    }
+
+    // 1. Collect complete JSON backup before destroying anything
+    const schedulesSnapshot = await aslabScheduleRepository.getAllSchedules();
+    const archiveSummaries = await aslabRepository.listArchives();
+    const fullArchives: AslabDailyArchive[] = [];
+    for (const summary of archiveSummaries) {
+      const arch = await aslabRepository.getArchive(summary.date);
+      if (arch) fullArchives.push(arch);
+    }
+
+    const backupPayload = {
+      version: 'factory-reset-backup-v1',
+      exportedAt: new Date().toISOString(),
+      schedules: schedulesSnapshot,
+      archives: fullArchives,
+    };
+
+    // 2. Delete all schedules & non-admin assistants
+    await aslabScheduleRepository.deleteAllAssistantsAndSchedules();
+
+    // 3. Wipe archives/attendances/logs and reset admin account to admin / admin1234
+    const defaultPasswordHash = await hashPassword('admin1234');
+    const adminId = req.admin?.sub ?? 1;
+    await systemRepository.factoryResetAdminAndData(adminId, defaultPasswordHash);
+
+    clearAdminSessionCookie(req, res);
+
+    res.json({
+      ok: true,
+      data: {
+        reset: true,
+        adminUsername: 'admin',
+        backup: backupPayload,
+      },
+      error: null,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 v1Router.delete('/aslab/schedules/slot/:id', requireAdminAuth, async (req, res, next) => {
   try {
     res.setHeader('Cache-Control', 'no-store');

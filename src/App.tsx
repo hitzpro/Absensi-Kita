@@ -944,10 +944,7 @@ function AppShell() {
             </nav>
           </div>
 
-          <div className="pt-4 mt-4 border-t border-[var(--color-border)]/70 space-y-1">
-            <div className="px-5 pb-1 text-xs font-medium text-[var(--color-text-subtle)] truncate" title={activeAdminDisplayName}>
-              {activeAdminDisplayName}
-            </div>
+          <div className="pt-2 mt-4">
             <button
               type="button"
               onClick={() => void executeLogout()}
@@ -1071,10 +1068,7 @@ function AppShell() {
               </nav>
             </div>
 
-            <div className="pt-4 mt-4 border-t border-[var(--color-border)]/70 space-y-1">
-              <div className="px-5 pb-1 text-xs font-medium text-[var(--color-text-subtle)] truncate" title={activeAdminDisplayName}>
-                {activeAdminDisplayName}
-              </div>
+            <div className="pt-2 mt-4">
               <button
                 type="button"
                 onClick={() => {
@@ -1116,12 +1110,12 @@ function AppShell() {
                 : 'md:p-3'
           }`}
         >
-          {/* Rounded Main Content Surface Container (header fixed, only inner main scrolls) */}
+          {/* Rounded Main Content Surface Container (header fixed, bottom inset gap, only inner main scrolls) */}
           <div
             className={`flex-1 flex flex-col min-w-0 min-h-0 bg-[var(--color-bg)] ${
               isSidebarMode || kioskSplitMode
-                ? 'md:rounded-[28px] md:border md:border-[var(--color-border)]/80 md:shadow-[0_2px_20px_rgba(15,23,42,0.06)] md:overflow-hidden print:rounded-none print:border-0 print:shadow-none print:overflow-visible'
-                : 'md:rounded-[28px] md:border md:border-[var(--color-border)]/80 md:overflow-hidden'
+                ? 'md:pb-3 md:rounded-[28px] md:border md:border-[var(--color-border)]/80 md:shadow-[0_2px_20px_rgba(15,23,42,0.06)] md:overflow-hidden print:pb-0 print:rounded-none print:border-0 print:shadow-none print:overflow-visible'
+                : 'md:pb-3 md:rounded-[28px] md:border md:border-[var(--color-border)]/80 md:overflow-hidden'
             }`}
           >
             {/* Fixed Top Navbar inside Card */}
@@ -1240,15 +1234,18 @@ function AppShell() {
           </div>
         )}
 
-        {/* Scrollable inner content area (page itself stays fixed) */}
+        {/* Scrollable inner content area (page itself stays fixed, smooth scrolling + crisp bottom gap) */}
         <main
-          className={`flex-1 min-h-0 md:overflow-y-auto print:overflow-visible ${
+          className={`oa-scroll-smooth scroll-smooth flex-1 min-h-0 md:overflow-y-auto print:overflow-visible ${
             isCapsuleBottom ? 'pb-24' : ''
           }`}
         >
-          <div className="w-full max-w-7xl mx-auto px-4 sm:px-8 py-7">
+          <div className="w-full max-w-7xl mx-auto px-4 sm:px-8 pt-6 pb-8">
           {safeActivePage === 'dashboard' ? (
-            <DashboardWireframe refreshTrigger={dashboardRefreshTick} />
+            <DashboardWireframe
+              refreshTrigger={dashboardRefreshTick}
+              greetingName={activeAdminDisplayName}
+            />
           ) : safeActivePage === 'assign' ? (
             <AslabAssignPage
               scheduleConfig={scheduleSopConfig}
@@ -1281,7 +1278,24 @@ function AppShell() {
             />
           ) : safeActivePage === 'settings' ? (
             aslabMode ? (
-              <AslabSettingsPage isSplitPane={kioskSplitMode} />
+              <AslabSettingsPage
+                isSplitPane={kioskSplitMode}
+                onFactoryResetComplete={() => {
+                  clearAllClientCache();
+                  setSessionToken(null);
+                  setUserSessionToken(null);
+                  setAdminUser(null);
+                  setAtStatus(null);
+                  setAtBannerPhase('idle');
+                  setUserPortalView(null);
+                  setKioskSplitMode(false);
+                  setActivePage('dashboard');
+                  if (window.location.pathname !== '/login-admin') {
+                    window.history.pushState({}, '', '/login-admin');
+                    setPathname('/login-admin');
+                  }
+                }}
+              />
             ) : (
               <SettingsWireframe />
             )

@@ -351,6 +351,69 @@ export const systemRepository = {
     ]);
   },
 
+  async factoryResetAdminAndData(
+    adminId: number,
+    defaultPasswordHash: string
+  ): Promise<{ backupCollectedAt: string }> {
+    const db = getDb();
+    const wipeTables = [
+      'aslab_daily_archives',
+      'aslab_at_late_confirmations',
+      'aslab_at_late_events',
+      'attendances',
+      'announcements',
+      'audit_logs',
+      'member_requests',
+      'member_notifications',
+      'push_subscriptions',
+      'credentials',
+    ];
+    for (const table of wipeTables) {
+      try {
+        await db.execute(`DELETE FROM ${table}`);
+      } catch {
+        // ignore if legacy deployment lacks optional table
+      }
+    }
+
+    // Remove secondary admins if any so only the primary admin account remains as 'admin'
+    try {
+      await db.execute('DELETE FROM admins WHERE id != ?', [adminId]);
+    } catch {
+      // ignore if single admin
+    }
+
+    const unlockVal = db.dialect === 'postgres' ? false : 0;
+    const updated = await db.execute(
+      "UPDATE admins SET username = 'admin', password_hash = ?, is_locked = ?, locked_device_id = '', locked_date = '', locked_at = NULL WHERE id = ?",
+      [defaultPasswordHash, unlockVal, adminId]
+    );
+    if (updated.rowCount === 0) {
+      await db.execute(
+        "INSERT INTO admins (username, password_hash, is_locked, locked_device_id, locked_date) VALUES ('admin', ?, ?, '', '')",
+        [defaultPasswordHash, unlockVal]
+      );
+    }
+
+    // Sync any remaining protected admin member_account back to admin / admin1234
+    try {
+      await db.execute(
+        "UPDATE member_accounts SET username = 'admin', password_hash = ?, bound_device_id = '', bound_device_label = '', bound_at = NULL",
+        [defaultPasswordHash]
+      );
+    } catch {
+      // ignore if member_accounts absent or empty
+    }
+
+    await this.upsertSetting('admin_force_credential_update', 'false');
+    await this.upsertSetting('aslab_import_locked', 'false');
+    await this.upsertSetting('aslab_password_reset_requests', '[]');
+    await this.upsertSetting('aslab_device_reset_logs', '[]');
+    serverCache.clear();
+
+    return { backupCollectedAt: new Date().toISOString() };
+  },
+
   async getRecentAuditLogs(limit = 15): Promise<AuditLogRecord[]> {
     const db = getDb();
     const safeLimit = Math.min(Math.max(Number(limit) || 15, 1), 50);

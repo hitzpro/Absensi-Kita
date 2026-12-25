@@ -1,9 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
-import { ChevronLeft, ChevronRight, Download, Eye, Save, Upload } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import {
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Download,
+  Eye,
+  Save,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { ArchiveSimulationModal } from '../components/ArchiveSimulationModal';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Input } from '../components/ui/Input';
+import { Modal } from '../components/ui/Modal';
 import { SegmentedSwitch } from '../components/ui/SegmentedSwitch';
 import {
   NoInternetState,
@@ -46,6 +57,37 @@ interface AslabDaySettingsResponse {
 export interface AslabSettingsPageProps {
   isSplitPane?: boolean;
   onOpenArchiveDate?: (date: string) => void;
+  onFactoryResetComplete?: () => void;
+}
+
+interface MathChallenge {
+  question: string;
+  answer: number;
+}
+
+const MATH_TIME_LIMIT_SECONDS = 30;
+
+function generateMathChallenge(): MathChallenge {
+  const ops = ['+', '-', '×', '÷'] as const;
+  const op = ops[Math.floor(Math.random() * ops.length)];
+  if (op === '+') {
+    const a = 12 + Math.floor(Math.random() * 48);
+    const b = 11 + Math.floor(Math.random() * 39);
+    return { question: `${a} + ${b}`, answer: a + b };
+  }
+  if (op === '-') {
+    const b = 11 + Math.floor(Math.random() * 35);
+    const diff = 9 + Math.floor(Math.random() * 40);
+    return { question: `${b + diff} - ${b}`, answer: diff };
+  }
+  if (op === '×') {
+    const a = 3 + Math.floor(Math.random() * 10);
+    const b = 4 + Math.floor(Math.random() * 9);
+    return { question: `${a} × ${b}`, answer: a * b };
+  }
+  const divisor = 3 + Math.floor(Math.random() * 9);
+  const quotient = 3 + Math.floor(Math.random() * 12);
+  return { question: `${divisor * quotient} ÷ ${divisor}`, answer: quotient };
 }
 
 const CACHE_KEY_LOCK = 'aslab_admin_lock';
@@ -53,7 +95,10 @@ const CACHE_KEY_SETTINGS = 'aslab_settings_snapshot';
 const CACHE_KEY_ARCHIVES = 'aslab_archives_list';
 const BACKUP_PAGE_SIZE = 6;
 
-export function AslabSettingsPage({ isSplitPane = false }: AslabSettingsPageProps) {
+export function AslabSettingsPage({
+  isSplitPane = false,
+  onFactoryResetComplete,
+}: AslabSettingsPageProps) {
   const { pushToast } = useToast();
   const isOnline = useOnlineStatus();
   const offlineTimedOut = useOfflineTimeout(isOnline, 5000);
@@ -275,7 +320,97 @@ export function AslabSettingsPage({ isSplitPane = false }: AslabSettingsPageProp
     }
   };
 
-  const [activeTab, setActiveTab] = useState<'general' | 'rules' | 'backup'>('general');
+  const [activeTab, setActiveTab] = useState<'general' | 'rules' | 'backup' | 'danger'>('general');
+
+  // Factory Reset (Area Berbahaya) + 30s Math Verification Modal state
+  const [destroyModalOpen, setDestroyModalOpen] = useState(false);
+  const [mathChallenge, setMathChallenge] = useState<MathChallenge>(() => generateMathChallenge());
+  const [mathAnswerInput, setMathAnswerInput] = useState('');
+  const [mathError, setMathError] = useState<string | null>(null);
+  const [mathSecondsLeft, setMathSecondsLeft] = useState(MATH_TIME_LIMIT_SECONDS);
+  const [mathTimedOutOnce, setMathTimedOutOnce] = useState(false);
+  const [destroyingAll, setDestroyingAll] = useState(false);
+
+  const openDestroyModal = () => {
+    setMathChallenge(generateMathChallenge());
+    setMathAnswerInput('');
+    setMathError(null);
+    setMathSecondsLeft(MATH_TIME_LIMIT_SECONDS);
+    setMathTimedOutOnce(false);
+    setDestroyModalOpen(true);
+  };
+
+  useEffect(() => {
+    if (!destroyModalOpen || destroyingAll) return;
+    if (mathSecondsLeft <= 0) {
+      setMathChallenge(generateMathChallenge());
+      setMathAnswerInput('');
+      setMathError(null);
+      setMathTimedOutOnce(true);
+      setMathSecondsLeft(MATH_TIME_LIMIT_SECONDS);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setMathSecondsLeft((prev) => prev - 1);
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [destroyModalOpen, destroyingAll, mathSecondsLeft]);
+
+  const handleConfirmDestroy = async (e: FormEvent) => {
+    e.preventDefault();
+    if (destroyingAll) return;
+    const raw = mathAnswerInput.trim();
+    if (!raw || !/^-?\d+$/.test(raw)) {
+      setMathError('Masukkan jawaban angka bulat yang valid.');
+      return;
+    }
+    if (Number(raw) !== mathChallenge.answer) {
+      setMathError('Jawaban belum tepat. Periksa kembali perhitunganmu.');
+      return;
+    }
+
+    setMathError(null);
+    setDestroyingAll(true);
+    try {
+      const res = await apiRequest<{
+        reset: boolean;
+        adminUsername: string;
+        backup: Record<string, unknown>;
+      }>('/aslab/factory-reset', { method: 'POST' });
+
+      // Automatically trigger download of the full JSON backup snapshot
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const blob = new Blob([JSON.stringify(res.data.backup, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `backup-reset-pabrik-${dateStr}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      setDestroyModalOpen(false);
+      pushToast({
+        type: 'success',
+        title: 'Reset pabrik berhasil',
+        message: 'Backup otomatis diunduh. Silakan login ulang dengan username "admin" dan password "admin1234".',
+      });
+      onFactoryResetComplete?.();
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Gagal menjalankan reset pabrik.';
+      setMathError(msg);
+      pushToast({
+        type: 'error',
+        title: 'Gagal mereset data',
+        message: msg,
+      });
+    } finally {
+      setDestroyingAll(false);
+    }
+  };
 
   const rangeStart = archives.length === 0 ? 0 : (archivePage - 1) * BACKUP_PAGE_SIZE + 1;
   const rangeEnd = Math.min(archivePage * BACKUP_PAGE_SIZE, archives.length);
@@ -301,7 +436,7 @@ export function AslabSettingsPage({ isSplitPane = false }: AslabSettingsPageProp
       ) : (
         <div className="space-y-5">
           {/* Top Tab Navbar (only active tab content renders below) */}
-          <SegmentedSwitch<'general' | 'rules' | 'backup'>
+          <SegmentedSwitch<'general' | 'rules' | 'backup' | 'danger'>
             ariaLabel="Tab Pengaturan"
             variant="underline"
             value={activeTab}
@@ -310,6 +445,7 @@ export function AslabSettingsPage({ isSplitPane = false }: AslabSettingsPageProp
               { id: 'general', label: 'General' },
               { id: 'rules', label: 'Aturan Keterlambatan' },
               { id: 'backup', label: 'Backup Data' },
+              { id: 'danger', label: 'Area Berbahaya' },
             ]}
           />
 
@@ -571,6 +707,45 @@ export function AslabSettingsPage({ isSplitPane = false }: AslabSettingsPageProp
                 )}
               </section>
             )}
+
+            {activeTab === 'danger' && (
+              <section key="tab-danger" className="oa-tab-panel space-y-6 text-left">
+                <div className="space-y-1 pb-3 border-b border-[var(--color-danger-border)]/70">
+                  <h2 className="text-base font-semibold text-[var(--color-danger)] flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    Area Berbahaya
+                  </h2>
+                  <p className="text-xs text-[var(--color-text-muted)]">
+                    Tindakan permanen untuk mengosongkan seluruh data dan memulai ulang sistem dari awal.
+                  </p>
+                </div>
+
+                <div className="rounded-[var(--radius-md)] border border-[var(--color-danger-border)] bg-[var(--color-danger-soft)]/60 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1.5 min-w-0">
+                    <p className="text-sm font-semibold text-[var(--color-text)]">
+                      Hapus Semua Data &amp; Reset Akun Admin
+                    </p>
+                    <p className="text-xs text-[var(--color-text-muted)] leading-relaxed max-w-xl">
+                      Sebelum menghapus, sistem akan mengunduh <strong>backup JSON otomatis</strong>{' '}
+                      seluruh jadwal dan arsip. Setelah itu seluruh data asisten, jadwal, absensi,
+                      arsip, dan log akan dihapus, menyisakan akun admin yang otomatis direset ke
+                      username <strong className="font-mono text-[var(--color-text)]">admin</strong>{' '}
+                      dan password{' '}
+                      <strong className="font-mono text-[var(--color-text)]">admin1234</strong>.
+                    </p>
+                  </div>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={openDestroyModal}
+                    className="shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    Destroy &amp; Reset
+                  </Button>
+                </div>
+              </section>
+            )}
           </Card>
         </div>
       )}
@@ -584,6 +759,100 @@ export function AslabSettingsPage({ isSplitPane = false }: AslabSettingsPageProp
         onClose={() => setSimModalOpen(false)}
         onDownload={handleDownloadJson}
       />
+
+      {/* Math Challenge Confirmation Modal for Destroy / Factory Reset (< 30s) */}
+      <Modal
+        open={destroyModalOpen}
+        variant="error"
+        mode="dialog"
+        onClose={() => {
+          if (!destroyingAll) setDestroyModalOpen(false);
+        }}
+        title="Verifikasi Hapus Semua Data"
+        description={
+          mathTimedOutOnce
+            ? 'Katanya AT, masa soal ginian aja gak bisa sih...'
+            : 'Jawab soal matematika di bawah ini dalam waktu kurang dari 30 detik untuk melanjutkan backup & reset sistem.'
+        }
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={destroyingAll}
+              onClick={() => setDestroyModalOpen(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              type="submit"
+              form="factory-reset-math-form"
+              loading={destroyingAll}
+            >
+              <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              Konfirmasi &amp; Destroy
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="factory-reset-math-form"
+          onSubmit={(e) => void handleConfirmDestroy(e)}
+          className="space-y-4 text-left"
+        >
+          {/* Countdown progress bar */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--color-text-muted)]">
+                <Clock className="w-3.5 h-3.5 text-[var(--color-danger)]" aria-hidden="true" />
+                Sisa waktu
+              </span>
+              <span
+                className={`font-mono font-bold tabular-nums ${
+                  mathSecondsLeft <= 10
+                    ? 'text-[var(--color-danger)]'
+                    : 'text-[var(--color-text)]'
+                }`}
+              >
+                {mathSecondsLeft} detik
+              </span>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-[var(--color-surface-muted)] overflow-hidden">
+              <div
+                style={{ width: `${(mathSecondsLeft / MATH_TIME_LIMIT_SECONDS) * 100}%` }}
+                className="h-full bg-[var(--color-danger)] transition-all duration-1000 linear"
+              />
+            </div>
+          </div>
+
+          {/* Math Question */}
+          <div className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-5 text-center">
+            <p className="text-xs font-medium text-[var(--color-text-muted)] mb-1">
+              Berapa hasil dari:
+            </p>
+            <p className="text-3xl font-bold font-mono tracking-wider text-[var(--color-text)]">
+              {mathChallenge.question} = ?
+            </p>
+          </div>
+
+          <Input
+            label="Jawaban Anda"
+            type="number"
+            inputMode="numeric"
+            value={mathAnswerInput}
+            onChange={(e) => {
+              setMathAnswerInput(e.target.value);
+              if (mathError) setMathError(null);
+            }}
+            placeholder="Ketik hasil perhitungan..."
+            error={mathError || undefined}
+            autoFocus
+            required
+          />
+        </form>
+      </Modal>
     </div>
   );
 }

@@ -12,9 +12,9 @@ import {
 import { createPortal } from 'react-dom';
 import {
   ArrowRightLeft,
+  Check,
   ChevronDown,
   ChevronUp,
-  Download,
   Eye,
   EyeOff,
   GripVertical,
@@ -181,20 +181,28 @@ export function ScheduleImportCard({
   const [editingShiftMembers, setEditingShiftMembers] = useState<ManualMemberDraft[]>([]);
   const [savingShiftEdit, setSavingShiftEdit] = useState(false);
 
-  // Pointer-based Drag & Drop state (floating ghost + drop place preview + swap confirm modal)
+  // Pointer-based Drag & Drop state (supports Shift-click multi-select assistants + floating ghost + drop preview)
+  interface SelectedDragSlot {
+    slotId: number;
+    dayKey: ScheduleDayKey;
+    shiftNumber: number;
+    memberName: string;
+  }
   interface PointerDragState {
     kind: 'shift' | 'slot';
     dayKey: ScheduleDayKey;
     sourceShift: number;
-    slotId?: number;
-    memberName?: string;
+    slots?: SelectedDragSlot[];
     memberCount?: number;
+    shiftKeyAtDown?: boolean;
+    toggledSlot?: SelectedDragSlot;
     startX: number;
     startY: number;
     x: number;
     y: number;
     active: boolean;
   }
+  const [selectedSlots, setSelectedSlots] = useState<SelectedDragSlot[]>([]);
   const [pointerDrag, setPointerDrag] = useState<PointerDragState | null>(null);
   const pointerDragRef = useRef<PointerDragState | null>(null);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
@@ -206,17 +214,30 @@ export function ScheduleImportCard({
   } | null>(null);
   const [swapAnimatingShifts, setSwapAnimatingShifts] = useState<Record<string, number>>({});
   const [dndBusy, setDndBusy] = useState(false);
-  const dropSlotFnRef = useRef<
+  const dropSlotsFnRef = useRef<
     | ((
         dayKey: ScheduleDayKey,
-        slotId: number,
+        slots: SelectedDragSlot[],
         fromShift: number,
-        memberName: string,
         targetShift: number
       ) => Promise<void>)
     | null
   >(null);
   const isPointerDragging = Boolean(pointerDrag);
+
+  // Clear multi-select when switching day/tab or pressing Escape
+  useEffect(() => {
+    setSelectedSlots([]);
+  }, [activeDay, activeTab]);
+
+  useEffect(() => {
+    if (selectedSlots.length === 0) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setSelectedSlots([]);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedSlots.length]);
 
   // Excel import modal state
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -246,7 +267,7 @@ export function ScheduleImportCard({
 
   useEffect(() => {
     if (importLocked && activeTab === 'excel') {
-      setActiveTab('manual');
+      // Keep excel tab accessible so users see the instruction to clear schedules first
     }
   }, [activeTab, importLocked]);
 
@@ -696,48 +717,76 @@ export function ScheduleImportCard({
     }
   };
 
-  const handleDropSlotOnShift = async (
+  const handleDropMultipleSlotsOnShift = async (
     dayKey: ScheduleDayKey,
-    slotId: number,
+    slots: SelectedDragSlot[],
     fromShift: number,
-    memberName: string,
     targetShift: number
   ) => {
-    if (fromShift === targetShift || dndBusy) return;
-    const dupInTarget = (state?.slots || []).some(
-      (s) =>
-        s.dayKey === dayKey &&
-        s.shiftNumber === targetShift &&
-        s.memberName.trim().toLowerCase() === memberName.trim().toLowerCase()
+    if (fromShift === targetShift || dndBusy || slots.length === 0) return;
+
+    const existingNamesInTarget = new Set(
+      (state?.slots || [])
+        .filter((s) => s.dayKey === dayKey && s.shiftNumber === targetShift)
+        .map((s) => s.memberName.trim().toLowerCase())
     );
-    if (dupInTarget) {
+
+    const movable = slots.filter(
+      (s) => !existingNamesInTarget.has(s.memberName.trim().toLowerCase())
+    );
+    const skipped = slots.filter((s) =>
+      existingNamesInTarget.has(s.memberName.trim().toLowerCase())
+    );
+
+    if (movable.length === 0) {
       pushToast({
         type: 'warning',
         title: 'Tidak dapat memindahkan asisten',
-        message: `${memberName} sudah berada di Shift ${targetShift}.`,
+        message: `${skipped.map((s) => s.memberName).join(', ')} sudah berada di Shift ${targetShift}.`,
       });
       return;
     }
 
     setDndBusy(true);
     triggerSwapAnimation(dayKey, fromShift, targetShift);
+    let latestScheduleState: ScheduleState | null = null;
+    const movedNames: string[] = [];
     try {
-      const res = await apiRequest<{ scheduleState: ScheduleState }>(
-        `/aslab/schedules/slot/${slotId}/move`,
-        {
-          method: 'PUT',
-          body: { shiftNumber: targetShift },
-        }
-      );
-      setState(res.data.scheduleState);
-      onSchedulesLoadedRef.current?.(res.data.scheduleState);
+      for (const item of movable) {
+        const res = await apiRequest<{ scheduleState: ScheduleState }>(
+          `/aslab/schedules/slot/${item.slotId}/move`,
+          {
+            method: 'PUT',
+            body: { shiftNumber: targetShift },
+          }
+        );
+        latestScheduleState = res.data.scheduleState;
+        movedNames.push(item.memberName);
+      }
+      if (latestScheduleState) {
+        setState(latestScheduleState);
+        onSchedulesLoadedRef.current?.(latestScheduleState);
+      }
+      setSelectedSlots([]);
       onImported?.();
+
+      const skippedNote =
+        skipped.length > 0
+          ? ` (${skipped.map((s) => s.memberName).join(', ')} dilewati karena sudah ada di Shift ${targetShift}).`
+          : '';
       pushToast({
         type: 'success',
-        title: 'Asisten dipindahkan',
-        message: `${memberName} dipindah dari Shift ${fromShift} ke Shift ${targetShift}.`,
+        title:
+          movedNames.length === 1
+            ? 'Asisten dipindahkan'
+            : `${movedNames.length} asisten dipindahkan`,
+        message: `${movedNames.join(', ')} dipindah dari Shift ${fromShift} ke Shift ${targetShift}.${skippedNote}`,
       });
     } catch (err) {
+      if (latestScheduleState) {
+        setState(latestScheduleState);
+        onSchedulesLoadedRef.current?.(latestScheduleState);
+      }
       pushToast({
         type: 'error',
         title: 'Gagal memindahkan asisten',
@@ -748,7 +797,16 @@ export function ScheduleImportCard({
     }
   };
 
-  dropSlotFnRef.current = handleDropSlotOnShift;
+  dropSlotsFnRef.current = handleDropMultipleSlotsOnShift;
+
+  const showDragTipToast = () => {
+    pushToast({
+      type: 'info',
+      title: 'Tips Drag & Drop',
+      message:
+        'Seret header kartu shift untuk menukar isi shift. Tahan Shift lalu klik beberapa asisten untuk memindahkannya sekaligus.',
+    });
+  };
 
   const isNoDragTarget = (target: EventTarget | null) => {
     if (!(target instanceof HTMLElement)) return false;
@@ -787,12 +845,31 @@ export function ScheduleImportCard({
   ) => {
     if (dndBusy || e.button !== 0 || isNoDragTarget(e.target)) return;
     e.stopPropagation();
+
+    const clickedSlot: SelectedDragSlot = { slotId, dayKey, shiftNumber: fromShift, memberName };
+    const isAlreadySelected = selectedSlots.some((s) => s.slotId === slotId);
+    const sameGroupSelected =
+      selectedSlots.length > 0 &&
+      selectedSlots[0].dayKey === dayKey &&
+      selectedSlots[0].shiftNumber === fromShift;
+
+    const dragList: SelectedDragSlot[] = e.shiftKey
+      ? sameGroupSelected
+        ? isAlreadySelected
+          ? selectedSlots
+          : [...selectedSlots, clickedSlot]
+        : [clickedSlot]
+      : sameGroupSelected && isAlreadySelected
+        ? selectedSlots
+        : [clickedSlot];
+
     const next: PointerDragState = {
       kind: 'slot',
       dayKey,
       sourceShift: fromShift,
-      slotId,
-      memberName,
+      slots: dragList,
+      shiftKeyAtDown: e.shiftKey,
+      toggledSlot: clickedSlot,
       startX: e.clientX,
       startY: e.clientY,
       x: e.clientX,
@@ -874,7 +951,30 @@ export function ScheduleImportCard({
       setPointerDrag(null);
       setDropTargetKey(null);
 
-      if (!cur || !cur.active || !target) return;
+      if (!cur) return;
+
+      // Quick click (not dragged past threshold)
+      if (!cur.active) {
+        if (cur.kind === 'slot' && cur.toggledSlot) {
+          const item = cur.toggledSlot;
+          if (cur.shiftKeyAtDown) {
+            setSelectedSlots((prev) => {
+              const sameShift =
+                prev.length > 0 &&
+                prev[0].dayKey === item.dayKey &&
+                prev[0].shiftNumber === item.shiftNumber;
+              if (!sameShift) return [item];
+              const exists = prev.some((s) => s.slotId === item.slotId);
+              return exists ? prev.filter((s) => s.slotId !== item.slotId) : [...prev, item];
+            });
+          } else {
+            setSelectedSlots([]);
+          }
+        }
+        return;
+      }
+
+      if (!target) return;
       if (target.dayKey !== cur.dayKey || target.shiftNumber === cur.sourceShift) return;
 
       if (cur.kind === 'shift') {
@@ -883,12 +983,11 @@ export function ScheduleImportCard({
           sourceShift: cur.sourceShift,
           targetShift: target.shiftNumber,
         });
-      } else if (cur.kind === 'slot' && cur.slotId != null && cur.memberName) {
-        void dropSlotFnRef.current?.(
+      } else if (cur.kind === 'slot' && cur.slots && cur.slots.length > 0) {
+        void dropSlotsFnRef.current?.(
           cur.dayKey,
-          cur.slotId,
+          cur.slots,
           cur.sourceShift,
-          cur.memberName,
           target.shiftNumber
         );
       }
@@ -1138,23 +1237,6 @@ export function ScheduleImportCard({
     }
   };
 
-  const todayKey = (DAY_KEYS.includes(state?.todayDayKey as ScheduleDayKey)
-    ? state?.todayDayKey
-    : 'mon') as ScheduleDayKey;
-
-  const todaySlotsByShift = useMemo(() => {
-    const map = new Map<number, StoredScheduleSlot[]>();
-    for (const sn of [1, 2, 3, 4, 5]) map.set(sn, []);
-    for (const slot of state?.slots || []) {
-      if (slot.dayKey === todayKey) {
-        const list = map.get(slot.shiftNumber) || [];
-        list.push(slot);
-        map.set(slot.shiftNumber, list);
-      }
-    }
-    return map;
-  }, [state?.slots, todayKey]);
-
   const activeDaySlots = useMemo(
     () => (state?.slots || []).filter((s) => s.dayKey === activeDay),
     [state?.slots, activeDay]
@@ -1271,6 +1353,20 @@ export function ScheduleImportCard({
     prefix: string
   ) => {
     const activeDrag = pointerDrag?.active ? pointerDrag : null;
+    const draggedSlotIds = new Set(
+      activeDrag?.kind === 'slot' && activeDrag.slots
+        ? activeDrag.slots.map((s) => s.slotId)
+        : []
+    );
+    const draggedSlotNamesLabel =
+      activeDrag?.kind === 'slot' && activeDrag.slots
+        ? activeDrag.slots.length > 2
+          ? `${activeDrag.slots.length} asisten (${activeDrag.slots
+              .slice(0, 2)
+              .map((s) => s.memberName)
+              .join(', ')}, ...)`
+          : activeDrag.slots.map((s) => s.memberName).join(', ')
+        : '';
 
     return (
       <div
@@ -1308,13 +1404,20 @@ export function ScheduleImportCard({
               <div
                 onPointerDown={(e) => startShiftPointerDrag(e, dayKey, sn, members.length)}
                 className="flex items-center justify-between gap-2 pb-1.5 border-b border-[var(--color-border)] cursor-grab active:cursor-grabbing"
-                title={`Seret untuk menukar posisi Shift ${sn}`}
               >
                 <div className="flex items-center gap-1 min-w-0">
-                  <GripVertical
-                    className="w-3.5 h-3.5 text-[var(--color-text-subtle)] shrink-0 touch-none"
-                    aria-hidden="true"
-                  />
+                  <button
+                    type="button"
+                    data-no-drag="true"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      showDragTipToast();
+                    }}
+                    aria-label="Tips drag & drop"
+                    className="inline-flex items-center justify-center w-5 h-5 rounded hover:bg-[var(--color-surface-muted)] text-[var(--color-text-subtle)] hover:text-[var(--color-accent)] shrink-0 cursor-pointer transition-colors touch-none"
+                  >
+                    <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
                   <span className="text-xs font-bold text-[var(--color-text)] truncate">
                     Shift {sn}
                   </span>
@@ -1348,10 +1451,10 @@ export function ScheduleImportCard({
               )}
 
               {members.length === 0 ? (
-                isSlotDropTarget && activeDrag?.memberName ? (
+                isSlotDropTarget && draggedSlotNamesLabel ? (
                   <div className="flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-dashed border-[var(--color-accent)] bg-[var(--color-accent)]/10 px-2 py-1.5 text-xs font-medium text-[var(--color-accent)]">
                     <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{activeDrag.memberName}</span>
+                    <span className="truncate">{draggedSlotNamesLabel}</span>
                   </div>
                 ) : (
                   <p className="text-[11px] text-[var(--color-text-subtle)] py-1">
@@ -1361,8 +1464,8 @@ export function ScheduleImportCard({
               ) : (
                 <ul className="space-y-1.5">
                   {members.map((slot) => {
-                    const isSlotDragged =
-                      activeDrag?.kind === 'slot' && activeDrag.slotId === slot.id;
+                    const isSlotDragged = draggedSlotIds.has(slot.id);
+                    const isSlotSelected = selectedSlots.some((s) => s.slotId === slot.id);
                     return (
                       <li
                         key={slot.id}
@@ -1372,15 +1475,35 @@ export function ScheduleImportCard({
                         className={`flex items-center justify-between gap-1.5 text-xs rounded-[var(--radius-sm)] px-1 py-0.5 -mx-1 transition-all cursor-grab active:cursor-grabbing ${
                           isSlotDragged
                             ? 'opacity-35 border border-dashed border-[var(--color-accent)]/60 bg-[var(--color-surface-muted)]'
-                            : 'border border-transparent hover:bg-[var(--color-surface-muted)]/70'
+                            : isSlotSelected
+                              ? 'border border-[var(--color-accent)]/60 bg-[var(--color-accent)]/10 text-[var(--color-accent)]'
+                              : 'border border-transparent hover:bg-[var(--color-surface-muted)]/70'
                         }`}
                       >
                         <span className="flex items-center gap-1 min-w-0 flex-1">
-                          <GripVertical
-                            className="w-3 h-3 text-[var(--color-text-subtle)]/70 shrink-0 touch-none"
-                            aria-hidden="true"
-                          />
-                          <span className="font-medium text-[var(--color-text)] truncate">
+                          <button
+                            type="button"
+                            data-no-drag="true"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              showDragTipToast();
+                            }}
+                            aria-label="Tips drag & drop asisten"
+                            className="inline-flex items-center justify-center w-4 h-4 rounded text-[var(--color-text-subtle)]/70 hover:text-[var(--color-accent)] shrink-0 cursor-pointer touch-none"
+                          >
+                            {isSlotSelected ? (
+                              <Check className="w-3 h-3 text-[var(--color-accent)]" aria-hidden="true" />
+                            ) : (
+                              <GripVertical className="w-3 h-3" aria-hidden="true" />
+                            )}
+                          </button>
+                          <span
+                            className={`truncate ${
+                              isSlotSelected
+                                ? 'font-semibold text-[var(--color-accent)]'
+                                : 'font-medium text-[var(--color-text)]'
+                            }`}
+                          >
                             {slot.memberName}
                           </span>
                         </span>
@@ -1389,11 +1512,11 @@ export function ScheduleImportCard({
                     );
                   })}
 
-                  {/* Place preview row when dragging an assistant into this non-empty shift */}
-                  {isSlotDropTarget && activeDrag?.memberName && (
+                  {/* Place preview row when dragging assistant(s) into this non-empty shift */}
+                  {isSlotDropTarget && draggedSlotNamesLabel && (
                     <li className="flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-dashed border-[var(--color-accent)] bg-[var(--color-accent)]/10 px-2 py-1 text-xs font-medium text-[var(--color-accent)]">
                       <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{activeDrag.memberName}</span>
+                      <span className="truncate">{draggedSlotNamesLabel}</span>
                     </li>
                   )}
                 </ul>
@@ -1428,14 +1551,10 @@ export function ScheduleImportCard({
             variant="underline"
             value={activeTab}
             onChange={setActiveTab}
-            options={
-              importLocked
-                ? [{ id: 'manual', label: 'Tambah Manual' }]
-                : [
-                    { id: 'manual', label: 'Tambah Manual' },
-                    { id: 'excel', label: 'Import Excel' },
-                  ]
-            }
+            options={[
+              { id: 'manual', label: 'Tambah Manual' },
+              { id: 'excel', label: 'Import Excel' },
+            ]}
           />
 
           {/* TAB 1: TAMBAH MANUAL (3-column Shift Cards directly inside Card 1 — NO Card 2) */}
@@ -1494,104 +1613,118 @@ export function ScheduleImportCard({
                   </p>
                 </div>
               ) : (
-                <div className="space-y-2">
-                  <p className="text-[11px] text-[var(--color-text-subtle)]">
-                    Tip: Drag kartu shift untuk menukar seluruh isi shift, atau drag nama asisten ke shift lain.
-                  </p>
+                <div className="space-y-2.5">
+                  {selectedSlots.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-[var(--color-accent)]/35 bg-[var(--color-accent)]/[0.06] px-3 py-1.5 text-xs">
+                      <span className="font-medium text-[var(--color-accent)]">
+                        {selectedSlots.length} asisten dipilih dari Shift {selectedSlots[0].shiftNumber} — seret ke shift tujuan
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSlots([])}
+                        className="text-[11px] font-semibold text-[var(--color-text-muted)] hover:text-[var(--color-text)] underline cursor-pointer"
+                      >
+                        Batal pilih
+                      </button>
+                    </div>
+                  )}
                   {renderShiftGrid(activeDaySlotsByShift, activeDay, `day-${activeDay}`)}
                 </div>
               )}
             </div>
           )}
 
-          {/* TAB 2: IMPORT EXCEL (Drag & Drop Zone + Download Template) */}
-          {!importLocked && activeTab === 'excel' && (
+          {/* TAB 2: IMPORT EXCEL (Dropzone ONLY when ZERO schedule slots exist anywhere) */}
+          {activeTab === 'excel' && (
             <div key="sched-excel" className="oa-tab-panel space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
-                  Sistem otomatis membaca <strong>Sheet 2</strong> dan hanya mengambil blok{' '}
-                  <strong>OFFLINE</strong>. Nama ganda digabung jadi 1 akun, dan nama admin
-                  dilewati otomatis.
-                </p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  loading={downloadingTemplate}
+              <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
+                Sistem otomatis membaca <strong>Sheet 2</strong> dan hanya mengambil blok{' '}
+                <strong>OFFLINE</strong>. Nama ganda digabung jadi 1 akun, dan nama admin dilewati
+                otomatis. Silahkan unduh template excelnya{' '}
+                <button
+                  type="button"
+                  disabled={downloadingTemplate}
                   onClick={() => void handleDownloadTemplate()}
+                  className="underline font-semibold text-[var(--color-accent)] hover:opacity-80 disabled:opacity-50 cursor-pointer"
                 >
-                  <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  Download Template Excel
-                </Button>
-              </div>
+                  {downloadingTemplate ? 'Disini (mengunduh...)' : 'Disini'}
+                </button>
+                .
+              </p>
 
-              <input
-                ref={fileRef}
-                type="file"
-                accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
-                onChange={(e) => void handleFileChange(e)}
-                className="hidden"
-              />
-
-              <div
-                role="button"
-                tabIndex={0}
-                onClick={() => fileRef.current?.click()}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    fileRef.current?.click();
-                  }
-                }}
-                onDragOver={handleDragOver}
-                onDragLeave={handleDragLeave}
-                onDrop={(e) => void handleDrop(e)}
-                className={`rounded-[var(--radius-lg)] border-2 border-dashed p-8 text-center transition-colors cursor-pointer ${
-                  isDragging
-                    ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/5'
-                    : 'border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] hover:border-[var(--color-accent)]/60 hover:bg-[var(--color-surface-muted)]/60'
-                }`}
-              >
-                <div className="w-11 h-11 mx-auto mb-3 rounded-full bg-[var(--color-surface)] border border-[var(--color-border)] flex items-center justify-center text-[var(--color-accent)]">
-                  <Upload className="w-5 h-5" aria-hidden="true" />
+              {(state?.slots.length || 0) > 0 ? (
+                <div className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)]/45 p-8 flex flex-col items-center text-center gap-3">
+                  <StoryIllustration variant="empty" className="w-36" />
+                  <div className="space-y-1 max-w-md">
+                    <p className="text-sm font-semibold text-[var(--color-text)]">
+                      Jadwal masih terisi
+                    </p>
+                    <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
+                      Kalau mau upload file Excel, pastikan semua data jadwal kosong dulu (harus
+                      dihapus seluruhnya terlebih dahulu).
+                    </p>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setDeleteAllModalOpen(true)}
+                    className="text-[var(--color-danger)] border-[var(--color-danger-border)] hover:bg-[var(--color-danger-soft)]"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    Hapus Semua Jadwal
+                  </Button>
                 </div>
-                <p className="text-sm font-semibold text-[var(--color-text)]">
-                  {isDragging
-                    ? 'Lepaskan file di sini'
-                    : 'Tarik & letakkan file Excel / CSV di sini'}
-                </p>
-                <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-                  atau{' '}
-                  <span className="underline font-medium text-[var(--color-text)]">
-                    klik untuk memilih file
-                  </span>{' '}
-                  (.xlsx / .csv)
-                </p>
-              </div>
+              ) : (
+                <>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+                    onChange={(e) => void handleFileChange(e)}
+                    className="hidden"
+                  />
+
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => fileRef.current?.click()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        fileRef.current?.click();
+                      }
+                    }}
+                    onDragOver={handleDragOver}
+                    onDragLeave={handleDragLeave}
+                    onDrop={(e) => void handleDrop(e)}
+                    className={`rounded-[var(--radius-lg)] border-2 border-dashed p-8 text-center transition-colors cursor-pointer ${
+                      isDragging
+                        ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/5'
+                        : 'border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] hover:border-[var(--color-accent)]/60 hover:bg-[var(--color-surface-muted)]/60'
+                    }`}
+                  >
+                    <div className="w-11 h-11 mx-auto mb-3 rounded-full bg-[var(--color-surface)] border border-[var(--color-border)] flex items-center justify-center text-[var(--color-accent)]">
+                      <Upload className="w-5 h-5" aria-hidden="true" />
+                    </div>
+                    <p className="text-sm font-semibold text-[var(--color-text)]">
+                      {isDragging
+                        ? 'Lepaskan file di sini'
+                        : 'Tarik & letakkan file Excel / CSV di sini'}
+                    </p>
+                    <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+                      atau{' '}
+                      <span className="underline font-medium text-[var(--color-text)]">
+                        klik untuk memilih file
+                      </span>{' '}
+                      (.xlsx / .csv)
+                    </p>
+                  </div>
+                </>
+              )}
             </div>
           )}
         </div>
       </Card>
-
-      {/* Container 2 (Jadwal Jaga Hari Ini) appears ONLY on Import Excel tab when schedules exist */}
-      {!importLocked && activeTab === 'excel' && (state?.slots.length || 0) > 0 && (
-        <Card
-          title={`Jadwal Jaga Hari Ini (${DAY_LABELS[todayKey]})`}
-          description="Daftar asisten yang dijadwalkan aktif dari Shift 1 s/d Shift 5."
-          action={
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setDeleteAllModalOpen(true)}
-              className="text-[var(--color-danger)] border-[var(--color-danger-border)] hover:bg-[var(--color-danger-soft)]"
-            >
-              <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              Hapus Semua Jadwal
-            </Button>
-          }
-        >
-          {renderShiftGrid(todaySlotsByShift, todayKey, 'today')}
-        </Card>
-      )}
 
       {/* MANUAL SCHEDULE MODAL (variant="info", 3 sections, single-expand scrollable Section 2) */}
       <Modal
@@ -2318,14 +2451,18 @@ export function ScheduleImportCard({
                 </p>
               </div>
             ) : (
-              <div className="flex items-center gap-2 rounded-[var(--radius-md)] border-2 border-[var(--color-accent)] bg-[var(--color-surface)] px-3 py-2 shadow-2xl min-w-[160px]">
+              <div className="flex items-center gap-2 rounded-[var(--radius-md)] border-2 border-[var(--color-accent)] bg-[var(--color-surface)] px-3 py-2 shadow-2xl min-w-[170px] max-w-[260px]">
                 <GripVertical className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" aria-hidden="true" />
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-[var(--color-text)] truncate">
-                    {pointerDrag.memberName}
+                    {pointerDrag.slots && pointerDrag.slots.length > 1
+                      ? `${pointerDrag.slots.length} asisten dipilih`
+                      : pointerDrag.slots?.[0]?.memberName || ''}
                   </p>
-                  <p className="text-[10px] text-[var(--color-text-muted)]">
-                    Dari Shift {pointerDrag.sourceShift}
+                  <p className="text-[10px] text-[var(--color-text-muted)] truncate">
+                    {pointerDrag.slots && pointerDrag.slots.length > 1
+                      ? pointerDrag.slots.map((s) => s.memberName).join(', ')
+                      : `Dari Shift ${pointerDrag.sourceShift}`}
                   </p>
                 </div>
               </div>

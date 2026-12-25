@@ -312,81 +312,103 @@ interface StatSlideItem {
   tone?: 'success' | 'neutral' | 'warning';
 }
 
+function getIndonesianGreeting(date = new Date()): string {
+  const hour = date.getHours();
+  if (hour >= 4 && hour < 11) return 'Pagi';
+  if (hour >= 11 && hour < 15) return 'Siang';
+  if (hour >= 15 && hour < 18) return 'Sore';
+  return 'Malam';
+}
+
 function FolderStatCard({ item }: { item: StatSlideItem }) {
   const tone = item.tone ?? 'neutral';
-  const palette =
+  const numericValue =
+    typeof item.value === 'number'
+      ? item.value
+      : Number.isFinite(Number(item.value))
+        ? Number(item.value)
+        : 0;
+  const hasContents = numericValue > 0;
+
+  const dotClass =
     tone === 'success'
-      ? {
-          tabBg: 'bg-[var(--color-success-soft)] border-[var(--color-success-border)]',
-          backBg: 'bg-[var(--color-success-soft)] border-[var(--color-success-border)]',
-          frontBg: 'bg-[var(--color-bg)] border-[var(--color-success-border)]',
-          accentText: 'text-[var(--color-success)]',
-          tabLabel: 'Arsip',
-        }
+      ? 'bg-[var(--color-success)]'
       : tone === 'warning'
-        ? {
-            tabBg: 'bg-[var(--color-warning-soft)] border-[var(--color-warning-border)]',
-            backBg: 'bg-[var(--color-warning-soft)] border-[var(--color-warning-border)]',
-            frontBg: 'bg-[var(--color-bg)] border-[var(--color-warning-border)]',
-            accentText: 'text-[var(--color-warning)]',
-            tabLabel: 'Cek',
-          }
-        : {
-            tabBg: 'bg-[var(--color-surface-muted)] border-[var(--color-border)]',
-            backBg: 'bg-[var(--color-surface-muted)] border-[var(--color-border)]',
-            frontBg: 'bg-[var(--color-bg)] border-[var(--color-border)]',
-            accentText: 'text-[var(--color-text-muted)]',
-            tabLabel: 'Data',
-          };
+        ? 'bg-[var(--color-warning)]'
+        : 'bg-[var(--color-text-subtle)]';
 
   return (
-    <div className="oa-folder-card group relative pt-7 select-none cursor-default">
-      {/* Folder Top-Left Archive Tab — tall enough so label stays 100% readable */}
-      <div
-        aria-hidden="true"
-        className={`absolute left-0 top-0 z-10 inline-flex items-center h-7 px-3.5 rounded-t-[10px] border border-b-0 ${palette.tabBg}`}
-      >
-        <span className={`text-[11px] font-semibold leading-none tracking-wide ${palette.accentText}`}>
-          {palette.tabLabel}
-        </span>
-      </div>
-
-      {/* Back folder rim aligned directly beneath tab */}
-      <div
-        aria-hidden="true"
-        className={`absolute inset-x-0 top-6 bottom-0 rounded-[14px] rounded-tl-none border ${palette.backBg}`}
-      />
-
-      {/* Inner stacked paper sheets tucked cleanly on the right of the tab so they never overlap tab text */}
-      <div
-        aria-hidden="true"
-        className="oa-folder-paper-back absolute left-[76px] right-3 top-[22px] h-7 rounded-t-[8px] bg-[var(--color-surface)] border border-[var(--color-border)]/80"
-      />
-      <div
-        aria-hidden="true"
-        className="oa-folder-paper absolute left-[70px] right-2 top-[25px] h-7 rounded-t-[8px] bg-[var(--color-bg)] border border-[var(--color-border)]"
-      />
-
-      {/* Front Archive Folder Cover */}
-      <div
-        className={`relative z-10 rounded-[14px] rounded-tl-none border ${palette.frontBg} px-5 py-5 shadow-[0_2px_10px_rgba(15,23,42,0.03)] group-hover:shadow-[0_10px_24px_rgba(15,23,42,0.09)] transition-shadow flex flex-col justify-between min-h-[112px]`}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-xs font-semibold text-[var(--color-text-muted)] truncate">
-            {item.label}
-          </p>
-          <span
-            aria-hidden="true"
-            className="h-1.5 w-8 rounded-full bg-[var(--color-surface-muted)] shrink-0"
+    <div className="oa-folder-card relative select-none cursor-default pt-2">
+      <div className="relative h-[148px] w-full overflow-hidden rounded-[22px]">
+        {/* Back folder recessed silhouette (theme-aware: light vs dark) */}
+        <svg
+          viewBox="0 0 320 148"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          className="absolute inset-0 h-full w-full pointer-events-none"
+        >
+          <path
+            d="M0 24 C0 10.745 10.745 0 24 0 L296 0 C309.255 0 320 10.745 320 24 L320 124 C320 137.255 309.255 148 296 148 L24 148 C10.745 148 0 137.255 0 124 Z"
+            className="fill-[#e0d6ca] dark:fill-[#1d234a] transition-colors duration-200"
           />
-        </div>
-        <div className="mt-3 flex items-baseline gap-2.5">
-          <p className="text-3xl sm:text-4xl font-bold font-mono tabular-nums tracking-tight text-[var(--color-text)]">
-            {item.value}
-          </p>
-          {item.showUserIcon && (
-            <Users className="w-5 h-5 text-[var(--color-text-subtle)] shrink-0" aria-hidden="true" />
-          )}
+        </svg>
+
+        {/* Inner paper sheets — rendered ONLY when value > 0 */}
+        {hasContents && (
+          <div aria-hidden="true" className="absolute inset-x-0 top-0 bottom-5 z-[2] overflow-hidden pointer-events-none">
+            {/* Back right paper sheet */}
+            <div
+              style={{ ['--oa-paper-rot' as string]: '4.5deg' }}
+              className="oa-folder-paper oa-folder-paper-delay absolute right-6 top-3 h-20 w-[44%] rounded-t-[10px] border border-[#dad1c7] bg-white dark:border-[#cbc4bc] dark:bg-[#f2ede7] px-3 py-2.5"
+            >
+              <div className="h-1.5 w-8 rounded-full bg-slate-200 dark:bg-slate-400/55" />
+              <div className="mt-1.5 h-1.5 w-12 rounded-full bg-slate-200/70 dark:bg-slate-400/35" />
+            </div>
+
+            {/* Front left paper sheet */}
+            <div
+              style={{ ['--oa-paper-rot' as string]: '-3.5deg' }}
+              className="oa-folder-paper absolute left-6 top-2 h-20 w-[46%] rounded-t-[10px] border border-[#d4cac0] bg-[#ffffff] dark:border-[#c8c0b8] dark:bg-[#fbf8f4] px-3 py-2.5"
+            >
+              <div className="h-1.5 w-10 rounded-full bg-slate-200 dark:bg-slate-400/60" />
+              <div className="mt-1.5 h-1.5 w-14 rounded-full bg-slate-200/70 dark:bg-slate-400/35" />
+            </div>
+          </div>
+        )}
+
+        {/* Front curved-notch folder pocket (matches reference silhouette, NO tab labels) */}
+        <svg
+          viewBox="0 0 320 148"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          className="absolute inset-0 z-[5] h-full w-full pointer-events-none"
+        >
+          <path
+            d="M0 44 C0 30.745 10.745 20 24 20 L100 20 C128 20 142 42 172 42 L296 42 C309.255 42 320 52.745 320 66 L320 124 C320 137.255 309.255 148 296 148 L24 148 C10.745 148 0 137.255 0 124 Z"
+            className="fill-[#f3ede5] stroke-[#dfd5ca] dark:fill-[#262d59] dark:stroke-[#38427a] transition-colors duration-200"
+            strokeWidth="1.5"
+          />
+        </svg>
+
+        {/* Folder Front Content */}
+        <div className="relative z-10 flex h-full flex-col justify-between px-6 pt-14 pb-5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-[var(--color-text-muted)] truncate">
+              {item.label}
+            </p>
+            <span
+              aria-hidden="true"
+              className={`h-2 w-2 rounded-full shrink-0 ${dotClass}`}
+            />
+          </div>
+          <div className="flex items-baseline gap-2.5">
+            <p className="text-4xl font-bold font-mono tabular-nums tracking-tight text-[var(--color-text)] leading-none">
+              {item.value}
+            </p>
+            {item.showUserIcon && (
+              <Users className="w-5 h-5 text-[var(--color-text-subtle)] shrink-0" aria-hidden="true" />
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -434,7 +456,13 @@ function AttendanceMethodIcon({ source }: { source?: string }) {
   );
 }
 
-export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: number }) {
+export function DashboardWireframe({
+  refreshTrigger = 0,
+  greetingName,
+}: {
+  refreshTrigger?: number;
+  greetingName?: string;
+}) {
   const { draftTheme } = useTheme();
   const { pushToast } = useToast();
   const isOnline = useOnlineStatus();
@@ -802,7 +830,9 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-4">
-        <h1 className="text-2xl font-bold tracking-tight">Ringkasan Hari Ini</h1>
+        <h1 className="text-2xl font-bold tracking-tight">
+          Selamat {getIndonesianGreeting()}, {greetingName?.trim() || 'AT'}
+        </h1>
         <div className="flex items-center gap-2">
           <button
             type="button"

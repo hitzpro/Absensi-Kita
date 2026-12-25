@@ -265,6 +265,13 @@ export function AslabAssignPage({
 
   useEffect(() => {
     void loadDayData(selectedDate);
+    if (selectedDate) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadDayData(undefined, true);
+      }
+    }, 60_000);
+    return () => window.clearInterval(timer);
   }, [loadDayData, selectedDate]);
 
   // Reset inline overrides when switching shifts or date
@@ -1152,16 +1159,15 @@ export function AslabAssignPage({
                       const savedCount =
                         dayState?.archive.shifts[String(s.shiftNumber)]?.members?.length || 0;
                       return (
-                        <button
+                        <div
                           key={s.shiftNumber}
-                          type="button"
-                          onClick={() => setSelectedShiftNum(s.shiftNumber)}
-                          className={`oa-press px-3 py-1.5 rounded-[var(--radius-md)] border text-left transition-colors cursor-pointer ${
+                          aria-current={isActive ? 'true' : undefined}
+                          className={`px-3 py-1.5 rounded-[var(--radius-md)] border text-left select-none transition-colors ${
                             isActive
                               ? s.isBreak
                                 ? 'bg-[var(--color-warning-soft)] text-[var(--color-warning)] border-[var(--color-warning-border)]'
                                 : 'bg-[var(--color-accent)]/10 text-[var(--color-accent)] border-[var(--color-accent)]/40'
-                              : 'bg-[var(--color-surface)] text-[var(--color-text)] border-[var(--color-border)] hover:border-[var(--color-border-strong)]'
+                              : 'bg-[var(--color-surface)]/70 text-[var(--color-text-muted)] border-[var(--color-border)] opacity-75'
                           }`}
                         >
                           <div className="flex items-center gap-1.5">
@@ -1194,7 +1200,7 @@ export function AslabAssignPage({
                           >
                             {s.startTime}–{s.endTime}
                           </span>
-                        </button>
+                        </div>
                       );
                     })}
                   </div>
