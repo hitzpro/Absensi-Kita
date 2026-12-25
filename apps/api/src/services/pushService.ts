@@ -6,11 +6,21 @@ export interface PushNotificationPayload {
   title: string;
   body: string;
   url?: string;
+  tag?: string;
   data?: Record<string, unknown>;
+}
+
+interface StoredAdminWebPushSub {
+  endpoint: string;
+  subscriptionJson: string;
+  deviceId: string;
+  updatedAt: string;
 }
 
 const VAPID_PUBLIC_KEY_SETTING = 'vapid_public_key';
 const VAPID_PRIVATE_KEY_SETTING = 'vapid_private_key';
+const ADMIN_WEB_PUSH_KEY = 'admin_web_push_subscriptions';
+const MAX_ADMIN_WEB_PUSH_SUBS = 20;
 
 let cachedVapid: { publicKey: string; privateKey: string } | null = null;
 
@@ -145,6 +155,7 @@ export const pushService = {
           title: payload.title,
           body: payload.body,
           url: payload.url || '/portal?atLateConfirm=1',
+          tag: payload.tag || 'at-late-alert',
           data: payload.data || {},
         });
 
@@ -207,5 +218,122 @@ export const pushService = {
     }
 
     return { webSent, expoSent, failed };
+  },
+
+  async saveAdminWebSubscription(params: {
+    endpoint: string;
+    subscriptionJson: string;
+    deviceId?: string;
+  }): Promise<void> {
+    const cleanEndpoint = params.endpoint.trim();
+    if (!cleanEndpoint || !params.subscriptionJson) return;
+    const raw = await systemRepository.getSetting(ADMIN_WEB_PUSH_KEY);
+    let subs: StoredAdminWebPushSub[] = [];
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          subs = parsed.filter(
+            (s): s is StoredAdminWebPushSub =>
+              Boolean(s && typeof s === 'object' && typeof s.endpoint === 'string' && s.subscriptionJson)
+          );
+        }
+      } catch {
+        subs = [];
+      }
+    }
+    const nowIso = new Date().toISOString();
+    const filtered = subs.filter((s) => s.endpoint !== cleanEndpoint);
+    filtered.unshift({
+      endpoint: cleanEndpoint,
+      subscriptionJson: params.subscriptionJson,
+      deviceId: (params.deviceId || '').slice(0, 128),
+      updatedAt: nowIso,
+    });
+    await systemRepository.upsertSetting(
+      ADMIN_WEB_PUSH_KEY,
+      JSON.stringify(filtered.slice(0, MAX_ADMIN_WEB_PUSH_SUBS))
+    );
+  },
+
+  async removeAdminWebSubscription(endpoint: string): Promise<void> {
+    const cleanEndpoint = endpoint.trim();
+    if (!cleanEndpoint) return;
+    const raw = await systemRepository.getSetting(ADMIN_WEB_PUSH_KEY);
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return;
+      const filtered = parsed.filter(
+        (s: StoredAdminWebPushSub) => s && typeof s.endpoint === 'string' && s.endpoint !== cleanEndpoint
+      );
+      await systemRepository.upsertSetting(ADMIN_WEB_PUSH_KEY, JSON.stringify(filtered));
+    } catch {
+      // ignore parse errors
+    }
+  },
+
+  async sendPushToAdmins(
+    payload: PushNotificationPayload
+  ): Promise<{ webSent: number; failed: number }> {
+    const raw = await systemRepository.getSetting(ADMIN_WEB_PUSH_KEY);
+    if (!raw) return { webSent: 0, failed: 0 };
+    let subs: StoredAdminWebPushSub[] = [];
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        subs = parsed.filter(
+          (s): s is StoredAdminWebPushSub =>
+            Boolean(s && typeof s === 'object' && typeof s.endpoint === 'string' && s.subscriptionJson)
+        );
+      }
+    } catch {
+      return { webSent: 0, failed: 0 };
+    }
+    if (subs.length === 0) return { webSent: 0, failed: 0 };
+
+    let webSent = 0;
+    let failed = 0;
+    const staleEndpoints = new Set<string>();
+
+    try {
+      const vapid = await getOrCreateVapidKeys();
+      const contact = (process.env.VAPID_SUBJECT || 'mailto:admin@absensi-aslab.local').trim();
+      setVapidDetails(contact, vapid.publicKey, vapid.privateKey);
+      const serializedPayload = JSON.stringify({
+        title: payload.title,
+        body: payload.body,
+        url: payload.url || '/',
+        tag: payload.tag || 'admin-reset-alert',
+        data: payload.data || {},
+      });
+
+      await Promise.all(
+        subs.map(async (sub) => {
+          try {
+            const parsedSub = JSON.parse(sub.subscriptionJson);
+            await sendNotification(parsedSub, serializedPayload, { TTL: 900 });
+            webSent += 1;
+          } catch (err) {
+            failed += 1;
+            const statusCode = (err as { statusCode?: number })?.statusCode;
+            if (statusCode === 404 || statusCode === 410) {
+              staleEndpoints.add(sub.endpoint);
+            }
+          }
+        })
+      );
+    } catch {
+      failed += subs.length;
+    }
+
+    if (staleEndpoints.size > 0) {
+      const remaining = subs.filter((s) => !staleEndpoints.has(s.endpoint));
+      await systemRepository
+        .upsertSetting(ADMIN_WEB_PUSH_KEY, JSON.stringify(remaining))
+        .catch(() => {});
+    }
+
+    return { webSent, failed };
   },
 };

@@ -7,12 +7,15 @@ import { LoginScreen } from './src/screens/LoginScreen';
 import { ScannerScreen } from './src/screens/ScannerScreen';
 import {
   ApiError,
+  checkDeviceResetStatus,
   confirmAtLateAttendance,
+  executeAutoDeviceReset,
   fetchAtLateStatus,
   fetchPortalSnapshot,
   loginAssistant,
   refreshBiometricSession,
   registerPushToken,
+  submitManualDeviceResetRequest,
   submitPasswordResetRequest,
   submitQrAttendance,
 } from './src/services/api';
@@ -431,7 +434,16 @@ export default function App() {
           onManualLogin={handleManualLogin}
           onBiometricLogin={handleBiometricLogin}
           onSubmitResetRequest={async (name, phone) => {
-            await submitPasswordResetRequest({ name, phone });
+            await submitPasswordResetRequest({ name, phone, type: 'password' });
+          }}
+          onCheckDeviceReset={async (name, password) =>
+            checkDeviceResetStatus({ name, password })
+          }
+          onAutoDeviceReset={async (name, password) =>
+            executeAutoDeviceReset({ name, password })
+          }
+          onSubmitDeviceResetRequest={async (name, phone, previousDeviceLabel) => {
+            await submitManualDeviceResetRequest({ name, phone, previousDeviceLabel });
           }}
         />
       ) : screen === 'scanner' ? (

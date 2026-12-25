@@ -129,7 +129,14 @@ const resetRequestLimiter = createRateLimiter({
   windowMs: 5 * 60 * 1000,
   maxRequests: 8,
   keyPrefix: 'pwreset',
-  message: 'Terlalu banyak permintaan reset password. Tunggu beberapa menit sebelum mencoba lagi.',
+  message: 'Terlalu banyak permintaan reset password / device. Tunggu beberapa menit sebelum mencoba lagi.',
+});
+
+const deviceResetLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  maxRequests: 10,
+  keyPrefix: 'devreset',
+  message: 'Terlalu banyak percobaan reset device. Tunggu beberapa menit sebelum mencoba lagi.',
 });
 
 // Fast liveness probe for load balancers (no DB query)
@@ -3487,17 +3494,27 @@ v1Router.put(
   }
 );
 
-// Public endpoint: Assistant submits a password reset request (Nama + Nomor Telepon)
+// Public endpoint: Assistant submits a password or device reset request (Nama + Nomor Telepon)
 v1Router.post(
   '/aslab/password-reset-requests',
   resetRequestLimiter,
   async (req, res, next) => {
     try {
       res.setHeader('Cache-Control', 'no-store');
-      const body = req.body as { name?: unknown; phone?: unknown } | undefined;
+      const body = req.body as {
+        name?: unknown;
+        phone?: unknown;
+        type?: unknown;
+        previousDeviceLabel?: unknown;
+      } | undefined;
       const name = typeof body?.name === 'string' ? body.name.trim().slice(0, 100) : '';
       const phone = typeof body?.phone === 'string' ? body.phone.trim().slice(0, 24) : '';
       const phoneDigits = phone.replace(/\D+/g, '');
+      const reqType = body?.type === 'device' ? 'device' : 'password';
+      const previousDeviceLabel =
+        typeof body?.previousDeviceLabel === 'string'
+          ? body.previousDeviceLabel.trim().slice(0, 140)
+          : null;
 
       if (name.length < 2) {
         res.status(400).json({
@@ -3523,10 +3540,32 @@ v1Router.post(
         return;
       }
 
-      await aslabRepository.createPasswordResetRequest({ name, phone });
+      const created = await aslabRepository.createPasswordResetRequest({
+        name,
+        phone,
+        type: reqType,
+        previousDeviceLabel,
+      });
+
+      void pushService
+        .sendPushToAdmins({
+          title:
+            reqType === 'device'
+              ? 'Permintaan Reset Device'
+              : 'Permintaan Reset Password',
+          body:
+            reqType === 'device'
+              ? `${created.matchedMemberName || name} meminta persetujuan reset perangkat.`
+              : `${created.matchedMemberName || name} meminta reset password (${phone}).`,
+          url: '/',
+          tag: reqType === 'device' ? 'admin-device-reset' : 'admin-password-reset',
+          data: { type: reqType, requestId: created.id },
+        })
+        .catch(() => {});
+
       res.status(201).json({
         ok: true,
-        data: { submitted: true },
+        data: { submitted: true, type: reqType },
         error: null,
       });
     } catch (err) {
@@ -3535,7 +3574,250 @@ v1Router.post(
   }
 );
 
-// Admin endpoint: List incoming password reset requests for Dashboard Notification Bell
+// Public endpoint: Verify assistant credentials & inspect locked device + remaining auto-reset quota
+v1Router.post(
+  '/aslab/device-reset/check',
+  deviceResetLimiter,
+  async (req, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const body = req.body as { name?: unknown; password?: unknown } | undefined;
+      const name = typeof body?.name === 'string' ? body.name.trim().slice(0, 100) : '';
+      const password = typeof body?.password === 'string' ? body.password : '';
+
+      if (name.length < 2 || password.length < 1 || password.length > 128) {
+        res.status(400).json({
+          ok: false,
+          data: null,
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Nama / username dan password wajib diisi.',
+          },
+        });
+        return;
+      }
+
+      const result = await aslabRepository.checkMemberDeviceReset({ name, password });
+      res.json({ ok: true, data: result, error: null });
+    } catch (err) {
+      if ((err as Error).message === 'INVALID_CREDENTIALS') {
+        res.status(401).json({
+          ok: false,
+          data: null,
+          error: {
+            code: 'INVALID_CREDENTIALS',
+            message: 'Nama / username atau password tidak sesuai.',
+          },
+        });
+        return;
+      }
+      next(err);
+    }
+  }
+);
+
+// Public endpoint: Execute self-service automatic device reset (max 3x lifetime per member) + log it
+v1Router.post(
+  '/aslab/device-reset/auto',
+  deviceResetLimiter,
+  async (req, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const body = req.body as { name?: unknown; password?: unknown } | undefined;
+      const name = typeof body?.name === 'string' ? body.name.trim().slice(0, 100) : '';
+      const password = typeof body?.password === 'string' ? body.password : '';
+
+      if (name.length < 2 || password.length < 1 || password.length > 128) {
+        res.status(400).json({
+          ok: false,
+          data: null,
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Nama / username dan password wajib diisi.',
+          },
+        });
+        return;
+      }
+
+      const result = await aslabRepository.autoResetMemberDevice({ name, password });
+
+      void pushService
+        .sendPushToAdmins({
+          title: 'Reset Device Otomatis',
+          body: `${result.memberName} mereset perangkat (${result.previousDeviceLabel}) · sisa kuota ${result.autoResetRemaining}/${result.autoResetQuota}.`,
+          url: '/',
+          tag: 'admin-device-auto-reset',
+          data: { type: 'device_auto_reset', logId: result.log.id },
+        })
+        .catch(() => {});
+
+      res.json({ ok: true, data: result, error: null });
+    } catch (err) {
+      const msg = (err as Error).message;
+      if (msg === 'INVALID_CREDENTIALS') {
+        res.status(401).json({
+          ok: false,
+          data: null,
+          error: {
+            code: 'INVALID_CREDENTIALS',
+            message: 'Nama / username atau password tidak sesuai.',
+          },
+        });
+        return;
+      }
+      if (msg === 'QUOTA_EXCEEDED') {
+        res.status(403).json({
+          ok: false,
+          data: null,
+          error: {
+            code: 'QUOTA_EXCEEDED',
+            message: 'Kuota reset otomatis (3/3) sudah habis. Kirim permintaan reset ke Admin.',
+          },
+        });
+        return;
+      }
+      next(err);
+    }
+  }
+);
+
+// Public endpoint: Manual device reset request when automatic quota (3/3) is exhausted
+v1Router.post(
+  '/aslab/device-reset/request',
+  resetRequestLimiter,
+  async (req, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const body = req.body as {
+        name?: unknown;
+        phone?: unknown;
+        previousDeviceLabel?: unknown;
+      } | undefined;
+      const name = typeof body?.name === 'string' ? body.name.trim().slice(0, 100) : '';
+      const phone = typeof body?.phone === 'string' ? body.phone.trim().slice(0, 24) : '';
+      const phoneDigits = phone.replace(/\D+/g, '');
+      const previousDeviceLabel =
+        typeof body?.previousDeviceLabel === 'string'
+          ? body.previousDeviceLabel.trim().slice(0, 140)
+          : null;
+
+      if (name.length < 2) {
+        res.status(400).json({
+          ok: false,
+          data: null,
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Nama minimal 2 karakter wajib diisi.',
+          },
+        });
+        return;
+      }
+      if (phoneDigits.length < 8 || phoneDigits.length > 15) {
+        res.status(400).json({
+          ok: false,
+          data: null,
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Masukkan nomor telepon yang valid (8–15 digit angka).',
+          },
+        });
+        return;
+      }
+
+      const created = await aslabRepository.createPasswordResetRequest({
+        name,
+        phone,
+        type: 'device',
+        previousDeviceLabel,
+      });
+
+      void pushService
+        .sendPushToAdmins({
+          title: 'Permintaan Reset Device',
+          body: `${created.matchedMemberName || name} meminta persetujuan reset perangkat (kuota otomatis habis).`,
+          url: '/',
+          tag: 'admin-device-reset',
+          data: { type: 'device', requestId: created.id },
+        })
+        .catch(() => {});
+
+      res.status(201).json({
+        ok: true,
+        data: { submitted: true, type: 'device' },
+        error: null,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// Admin endpoint: Approve manual device reset request and record audit log
+v1Router.post(
+  '/aslab/device-reset-requests/:id/resolve',
+  requireAdminAuth,
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const requestId = String(req.params.id || '').trim();
+      const body = req.body as { memberId?: unknown } | undefined;
+      const memberId = Number(body?.memberId);
+
+      if (
+        !requestId ||
+        requestId.length > 80 ||
+        !Number.isSafeInteger(memberId) ||
+        memberId <= 0
+      ) {
+        res.status(400).json({
+          ok: false,
+          data: null,
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Pilih akun asisten yang valid untuk menyetujui reset device.',
+          },
+        });
+        return;
+      }
+
+      const result = await aslabRepository.resolveDeviceResetRequest({
+        requestId,
+        memberId,
+      });
+
+      if (req.admin) {
+        await systemRepository.logAudit(
+          req.admin.sub,
+          'ASLAB_DEVICE_RESET_APPROVED',
+          `${result.member.code}:${result.member.name} (${result.log.previousDeviceLabel})`
+        );
+      }
+
+      res.json({ ok: true, data: result, error: null });
+    } catch (err) {
+      const msg = (err as Error).message;
+      if (msg === 'RESET_REQUEST_NOT_FOUND') {
+        res.status(404).json({
+          ok: false,
+          data: null,
+          error: { code: 'NOT_FOUND', message: 'Permintaan reset device tidak ditemukan.' },
+        });
+        return;
+      }
+      if (msg === 'ASSISTANT_NOT_FOUND') {
+        res.status(404).json({
+          ok: false,
+          data: null,
+          error: { code: 'NOT_FOUND', message: 'Asisten tidak ditemukan.' },
+        });
+        return;
+      }
+      next(err);
+    }
+  }
+);
+
+// Admin endpoint: List incoming password & device reset requests + device reset logs
 v1Router.get(
   '/aslab/password-reset-requests',
   requireAdminAuth,
@@ -4148,6 +4430,48 @@ v1Router.delete('/user/push-subscription', requireMemberAuth, async (req: Authen
     const val = typeof body.endpointOrToken === 'string' ? body.endpointOrToken : '';
     if (val) {
       await pushService.removeSubscription(req.memberUser.sub, val);
+    }
+    res.json({ ok: true, data: { removed: true }, error: null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+v1Router.post('/admin/push-subscription', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = (req.body || {}) as {
+      subscription?: unknown;
+      deviceId?: unknown;
+    };
+    const subObj = body.subscription as { endpoint?: unknown } | undefined;
+    const endpoint = typeof subObj?.endpoint === 'string' ? subObj.endpoint.trim() : '';
+    if (!endpoint) {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: { code: 'VALIDATION_ERROR', message: 'Endpoint Web Push admin tidak valid.' },
+      });
+      return;
+    }
+    await pushService.saveAdminWebSubscription({
+      endpoint,
+      subscriptionJson: JSON.stringify(body.subscription),
+      deviceId: typeof body.deviceId === 'string' ? body.deviceId : '',
+    });
+    res.json({ ok: true, data: { subscribed: true }, error: null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+v1Router.delete('/admin/push-subscription', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = (req.body || {}) as { endpoint?: unknown };
+    const endpoint = typeof body.endpoint === 'string' ? body.endpoint.trim() : '';
+    if (endpoint) {
+      await pushService.removeAdminWebSubscription(endpoint);
     }
     res.json({ ok: true, data: { removed: true }, error: null });
   } catch (err) {

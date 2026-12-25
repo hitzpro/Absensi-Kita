@@ -75,6 +75,10 @@ import {
   type ThemeConfig,
 } from './theme/themeConfig';
 import { getOrCreateDeviceId } from './utils/deviceId';
+import {
+  showLocalDesktopNotification,
+  syncAdminWebPushSubscription,
+} from './utils/webPush';
 
 interface AdminSelfAttendanceStatus {
   adminUsername: string;
@@ -439,6 +443,101 @@ function AppShell() {
       window.clearInterval(intervalId);
     };
   }, [adminUser]);
+
+  // Background push & pop-up notification monitor for incoming assistant password/device reset requests
+  const seenPendingResetIdsRef = useRef<Set<string> | null>(null);
+  const seenAutoResetLogIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!adminUser) {
+      seenPendingResetIdsRef.current = null;
+      seenAutoResetLogIdRef.current = null;
+      return;
+    }
+
+    void syncAdminWebPushSubscription();
+
+    let active = true;
+    const pollResets = async () => {
+      try {
+        const res = await apiRequest<{
+          items: Array<{
+            id: string;
+            type?: 'password' | 'device';
+            name: string;
+            phone: string;
+            status: 'pending' | 'resolved';
+            matchedMemberName?: string | null;
+          }>;
+          deviceResetLogs?: Array<{
+            id: string;
+            memberName: string;
+            previousDeviceLabel: string;
+            resetType: 'auto' | 'admin';
+            dateLabel: string;
+            timeLabel: string;
+          }>;
+        }>('/aslab/password-reset-requests');
+        if (!active) return;
+
+        const pendingItems = (res.data.items || []).filter((item) => item.status === 'pending');
+        const nextIds = new Set(pendingItems.map((i) => i.id));
+        const logs = res.data.deviceResetLogs || [];
+        const latestLog = logs[0] || null;
+
+        if (seenPendingResetIdsRef.current === null) {
+          seenPendingResetIdsRef.current = nextIds;
+          seenAutoResetLogIdRef.current = latestLog ? latestLog.id : '';
+          return;
+        }
+
+        const newRequests = pendingItems.filter((item) => !seenPendingResetIdsRef.current?.has(item.id));
+        for (const reqItem of newRequests) {
+          const isDevice = reqItem.type === 'device';
+          const title = isDevice ? 'Permintaan Reset Device' : 'Permintaan Reset Password';
+          const msg = `${reqItem.matchedMemberName || reqItem.name} (${reqItem.phone})`;
+          pushToast({ type: 'warning', title, message: msg });
+          showLocalDesktopNotification(title, msg, `reset-req-${reqItem.id}`, () => {
+            setActivePage('dashboard');
+          });
+        }
+
+        if (
+          latestLog &&
+          latestLog.resetType === 'auto' &&
+          latestLog.id !== seenAutoResetLogIdRef.current
+        ) {
+          const title = 'Reset Device Otomatis';
+          const msg = `${latestLog.memberName} mereset perangkat (${latestLog.previousDeviceLabel}) pukul ${latestLog.timeLabel}.`;
+          pushToast({ type: 'info', title, message: msg });
+          showLocalDesktopNotification(title, msg, `auto-reset-${latestLog.id}`, () => {
+            setActivePage('dashboard');
+          });
+        }
+
+        if (newRequests.length > 0 || (latestLog && latestLog.id !== seenAutoResetLogIdRef.current)) {
+          invalidateCache('aslab_password_reset_requests');
+          setDashboardRefreshTick((t) => t + 1);
+        }
+
+        seenPendingResetIdsRef.current = nextIds;
+        seenAutoResetLogIdRef.current = latestLog ? latestLog.id : seenAutoResetLogIdRef.current;
+      } catch {
+        // ignore silent polling errors
+      }
+    };
+
+    void pollResets();
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void pollResets();
+      }
+    }, 20_000);
+
+    return () => {
+      active = false;
+      window.clearInterval(pollTimer);
+    };
+  }, [adminUser, pushToast]);
 
   const handleAtSelfAttendSubmit = useCallback(
     async (e: FormEvent) => {

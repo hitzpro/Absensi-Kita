@@ -99,8 +99,62 @@ export async function refreshBiometricSession(params: {
 export async function submitPasswordResetRequest(params: {
   name: string;
   phone: string;
+  type?: 'password' | 'device';
+  previousDeviceLabel?: string | null;
 }): Promise<{ submitted: boolean }> {
   return request('/aslab/password-reset-requests', {
+    method: 'POST',
+    body: params,
+  });
+}
+
+export interface DeviceResetCheckResponse {
+  memberId: number;
+  memberName: string;
+  username: string;
+  code: string;
+  isLocked: boolean;
+  boundDeviceLabel: string;
+  boundAt: string | null;
+  boundAtLabel: string | null;
+  autoResetUsed: number;
+  autoResetRemaining: number;
+  autoResetQuota: number;
+}
+
+export async function checkDeviceResetStatus(params: {
+  name: string;
+  password: string;
+}): Promise<DeviceResetCheckResponse> {
+  return request('/aslab/device-reset/check', {
+    method: 'POST',
+    body: params,
+  });
+}
+
+export async function executeAutoDeviceReset(params: {
+  name: string;
+  password: string;
+}): Promise<{
+  memberName: string;
+  username: string;
+  previousDeviceLabel: string;
+  autoResetRemaining: number;
+  autoResetQuota: number;
+  log: { dateLabel: string; timeLabel: string };
+}> {
+  return request('/aslab/device-reset/auto', {
+    method: 'POST',
+    body: params,
+  });
+}
+
+export async function submitManualDeviceResetRequest(params: {
+  name: string;
+  phone: string;
+  previousDeviceLabel?: string | null;
+}): Promise<{ submitted: boolean }> {
+  return request('/aslab/device-reset/request', {
     method: 'POST',
     body: params,
   });

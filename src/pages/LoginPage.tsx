@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Eye, EyeOff } from 'lucide-react';
+import { CheckCircle2, Eye, EyeOff, ShieldAlert, Smartphone } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
+import { SegmentedSwitch } from '../components/ui/SegmentedSwitch';
 import { useToast } from '../components/ui/Toast';
 import {
   PORTAL_PROFILE_LABELS,
@@ -89,13 +91,45 @@ export function LoginPage({
     Boolean(readStorage(STORAGE_REMEMBER_USER))
   );
 
-  // Reset password request state (user mode)
+  // Reset password / device state (user mode)
   const [showResetForm, setShowResetForm] = useState(false);
+  const [resetMode, setResetMode] = useState<'password' | 'device'>('password');
   const [resetName, setResetName] = useState('');
   const [resetPhone, setResetPhone] = useState('');
   const [resetSubmitting, setResetSubmitting] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
   const [resetSubmitted, setResetSubmitted] = useState(false);
+
+  // Reset device flow state
+  const [deviceIdentifier, setDeviceIdentifier] = useState('');
+  const [devicePassword, setDevicePassword] = useState('');
+  const [showDevicePassword, setShowDevicePassword] = useState(false);
+  const [deviceChecking, setDeviceChecking] = useState(false);
+  const [deviceResetting, setDeviceResetting] = useState(false);
+  const [deviceError, setDeviceError] = useState<string | null>(null);
+  const [deviceStatus, setDeviceStatus] = useState<{
+    memberId: number;
+    memberName: string;
+    username: string;
+    code: string;
+    isLocked: boolean;
+    boundDeviceLabel: string;
+    boundAtLabel: string | null;
+    autoResetUsed: number;
+    autoResetRemaining: number;
+    autoResetQuota: number;
+  } | null>(null);
+  const [deviceResetResult, setDeviceResetResult] = useState<{
+    memberName: string;
+    previousDeviceLabel: string;
+    autoResetRemaining: number;
+    autoResetQuota: number;
+    dateLabel: string;
+    timeLabel: string;
+  } | null>(null);
+  const [deviceManualPhone, setDeviceManualPhone] = useState('');
+  const [deviceManualSubmitting, setDeviceManualSubmitting] = useState(false);
+  const [deviceManualSubmitted, setDeviceManualSubmitted] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -103,8 +137,13 @@ export function LoginPage({
   useEffect(() => {
     setFormError(null);
     setShowResetForm(false);
+    setResetMode('password');
     setResetError(null);
     setResetSubmitted(false);
+    setDeviceError(null);
+    setDeviceStatus(null);
+    setDeviceResetResult(null);
+    setDeviceManualSubmitted(false);
   }, [mode]);
 
   useEffect(() => {
@@ -129,8 +168,13 @@ export function LoginPage({
 
   const openResetForm = () => {
     setFormError(null);
+    setResetMode('password');
     setResetError(null);
     setResetSubmitted(false);
+    setDeviceError(null);
+    setDeviceStatus(null);
+    setDeviceResetResult(null);
+    setDeviceManualSubmitted(false);
     setShowResetForm(true);
   };
 
@@ -139,7 +183,21 @@ export function LoginPage({
     setResetSubmitted(false);
     setResetName('');
     setResetPhone('');
+    setDeviceIdentifier('');
+    setDevicePassword('');
+    setDeviceError(null);
+    setDeviceStatus(null);
+    setDeviceResetResult(null);
+    setDeviceManualPhone('');
+    setDeviceManualSubmitted(false);
+    setResetMode('password');
     setShowResetForm(false);
+  };
+
+  const handleResetModeChange = (next: 'password' | 'device') => {
+    setResetMode(next);
+    setResetError(null);
+    setDeviceError(null);
   };
 
   const handleResetRequestSubmit = async (e: FormEvent) => {
@@ -171,6 +229,7 @@ export function LoginPage({
         body: {
           name: cleanName,
           phone: cleanPhone,
+          type: 'password',
         },
       });
       setResetSubmitted(true);
@@ -192,6 +251,155 @@ export function LoginPage({
       });
     } finally {
       setResetSubmitting(false);
+    }
+  };
+
+  const handleCheckDeviceStatus = async (e: FormEvent) => {
+    e.preventDefault();
+    setDeviceError(null);
+    const cleanName = deviceIdentifier.trim();
+    if (cleanName.length < 2 || !devicePassword) {
+      const msg = 'Nama / username dan password wajib diisi.';
+      setDeviceError(msg);
+      pushToast({ type: 'warning', title: 'Input belum lengkap', message: msg });
+      return;
+    }
+
+    setDeviceChecking(true);
+    try {
+      const res = await apiRequest<{
+        memberId: number;
+        memberName: string;
+        username: string;
+        code: string;
+        isLocked: boolean;
+        boundDeviceLabel: string;
+        boundAtLabel: string | null;
+        autoResetUsed: number;
+        autoResetRemaining: number;
+        autoResetQuota: number;
+      }>('/aslab/device-reset/check', {
+        method: 'POST',
+        authScope: 'none',
+        body: {
+          name: cleanName,
+          password: devicePassword,
+        },
+      });
+      setDeviceStatus(res.data);
+    } catch (err) {
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : 'Gagal memverifikasi akun. Periksa kembali nama dan password.';
+      setDeviceError(msg);
+      pushToast({
+        type: err instanceof ApiError && (err.status === 429 || err.status === 401) ? 'warning' : 'error',
+        title: 'Verifikasi gagal',
+        message: msg,
+      });
+    } finally {
+      setDeviceChecking(false);
+    }
+  };
+
+  const handleExecuteAutoDeviceReset = async () => {
+    if (!deviceStatus) return;
+    setDeviceError(null);
+    setDeviceResetting(true);
+    try {
+      const res = await apiRequest<{
+        memberName: string;
+        username: string;
+        previousDeviceLabel: string;
+        autoResetRemaining: number;
+        autoResetQuota: number;
+        log: { dateLabel: string; timeLabel: string };
+      }>('/aslab/device-reset/auto', {
+        method: 'POST',
+        authScope: 'none',
+        body: {
+          name: deviceIdentifier.trim(),
+          password: devicePassword,
+        },
+      });
+      setDeviceResetResult({
+        memberName: res.data.memberName,
+        previousDeviceLabel: res.data.previousDeviceLabel,
+        autoResetRemaining: res.data.autoResetRemaining,
+        autoResetQuota: res.data.autoResetQuota,
+        dateLabel: res.data.log.dateLabel,
+        timeLabel: res.data.log.timeLabel,
+      });
+      setDevicePassword('');
+      pushToast({
+        type: 'success',
+        title: 'Device berhasil direset',
+        message: `Sisa kesempatan reset otomatis: ${res.data.autoResetRemaining}/${res.data.autoResetQuota}.`,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : 'Gagal mereset perangkat. Silakan coba lagi.';
+      setDeviceError(msg);
+      pushToast({
+        type: err instanceof ApiError && (err.status === 403 || err.status === 429) ? 'warning' : 'error',
+        title: 'Reset gagal',
+        message: msg,
+      });
+      if (err instanceof ApiError && err.code === 'QUOTA_EXCEEDED') {
+        setDeviceStatus((prev) => (prev ? { ...prev, autoResetRemaining: 0 } : prev));
+      }
+    } finally {
+      setDeviceResetting(false);
+    }
+  };
+
+  const handleManualDeviceRequestSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!deviceStatus) return;
+    setDeviceError(null);
+    const cleanPhone = deviceManualPhone.trim();
+    const digits = cleanPhone.replace(/\D+/g, '');
+    if (digits.length < 8 || digits.length > 15) {
+      const msg = 'Masukkan nomor telepon yang valid (8–15 digit angka).';
+      setDeviceError(msg);
+      pushToast({ type: 'warning', title: 'Permintaan ditolak', message: msg });
+      return;
+    }
+
+    setDeviceManualSubmitting(true);
+    try {
+      await apiRequest<{ submitted: boolean }>('/aslab/device-reset/request', {
+        method: 'POST',
+        authScope: 'none',
+        body: {
+          name: deviceStatus.memberName,
+          phone: cleanPhone,
+          previousDeviceLabel: deviceStatus.boundDeviceLabel || null,
+        },
+      });
+      setDeviceManualSubmitted(true);
+      setDevicePassword('');
+      pushToast({
+        type: 'success',
+        title: 'Permintaan terkirim',
+        message: 'Permintaan reset device telah dikirim ke Admin.',
+      });
+    } catch (err) {
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : 'Gagal mengirim permintaan reset device.';
+      setDeviceError(msg);
+      pushToast({
+        type: err instanceof ApiError && err.status === 429 ? 'warning' : 'error',
+        title: 'Permintaan gagal',
+        message: msg,
+      });
+    } finally {
+      setDeviceManualSubmitting(false);
     }
   };
 
@@ -292,7 +500,9 @@ export function LoginPage({
   const cardTitle =
     mode === 'user'
       ? showResetForm
-        ? 'Reset Password'
+        ? resetMode === 'device'
+          ? 'Reset Device'
+          : 'Reset Password'
         : aslabMode
           ? 'Login Asisten'
           : `Portal ${profileLabel}`
@@ -303,7 +513,9 @@ export function LoginPage({
   const cardDescription =
     mode === 'user'
       ? showResetForm
-        ? 'Masukkan nama lengkap dan nomor telepon aktif untuk mengajukan reset password ke Admin.'
+        ? resetMode === 'device'
+          ? 'Verifikasi akun untuk melihat perangkat terkunci. Tersedia 3x reset otomatis, selebihnya melalui persetujuan Admin.'
+          : 'Masukkan nama lengkap dan nomor telepon aktif untuk mengajukan reset password ke Admin.'
         : aslabMode
           ? 'Masuk menggunakan username dan password yang terdaftar.'
           : 'Masuk menggunakan ID Anggota atau username yang terdaftar.'
@@ -378,58 +590,283 @@ export function LoginPage({
                 </div>
 
                 {mode === 'user' && showResetForm ? (
-                  resetSubmitted ? (
-                    <div className="space-y-4 text-center">
-                      <div className="rounded-[var(--radius-md)] border border-emerald-200 bg-emerald-50/70 px-4 py-4 text-left space-y-1.5">
-                        <p className="text-sm font-semibold text-emerald-900">
-                          Permintaan berhasil dikirim
-                        </p>
-                        <p className="text-xs text-emerald-800 leading-relaxed">
-                          Permintaan reset password atas nama <span className="font-semibold">{resetName.trim()}</span> sudah masuk ke notifikasi Admin. Tunggu Admin mengirimkan password baru ke nomor <span className="font-mono font-medium">{resetPhone.trim()}</span>.
-                        </p>
-                      </div>
-                      <Button type="button" size="lg" onClick={closeResetForm} className="w-full">
-                        Kembali ke Login
-                      </Button>
+                  <div className="space-y-4">
+                    <div className="flex justify-center">
+                      <SegmentedSwitch<'password' | 'device'>
+                        ariaLabel="Pilih jenis reset"
+                        value={resetMode}
+                        onChange={handleResetModeChange}
+                        className="w-full justify-center [&>button]:flex-1 [&>button]:justify-center"
+                        options={[
+                          { id: 'password', label: 'Reset Password' },
+                          { id: 'device', label: 'Reset Device' },
+                        ]}
+                      />
                     </div>
-                  ) : (
-                    <form onSubmit={(e) => void handleResetRequestSubmit(e)} className="space-y-4 text-left">
-                      <Input
-                        label="Nama"
-                        value={resetName}
-                        onChange={(e) => setResetName(e.target.value)}
-                        placeholder="Masukkan nama lengkap"
-                        autoComplete="name"
-                        required
-                      />
-                      <Input
-                        label="Nomor Telepon"
-                        type="tel"
-                        inputMode="tel"
-                        value={resetPhone}
-                        onChange={(e) => setResetPhone(e.target.value)}
-                        placeholder="Contoh: 081234567890"
-                        autoComplete="tel"
-                        error={resetError || undefined}
-                        required
-                      />
-                      <div className="pt-1 space-y-2">
-                        <Button type="submit" size="lg" loading={resetSubmitting} className="w-full">
-                          Kirim Permintaan
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="md"
-                          onClick={closeResetForm}
-                          disabled={resetSubmitting}
-                          className="w-full"
-                        >
-                          Kembali ke Login
-                        </Button>
-                      </div>
-                    </form>
-                  )
+
+                    <div key={resetMode} className="oa-tab-panel">
+                      {resetMode === 'password' ? (
+                        resetSubmitted ? (
+                          <div className="space-y-4 text-center">
+                            <div className="rounded-[var(--radius-md)] border border-emerald-200 bg-emerald-50/70 px-4 py-4 text-left space-y-1.5">
+                              <p className="text-sm font-semibold text-emerald-900">
+                                Permintaan berhasil dikirim
+                              </p>
+                              <p className="text-xs text-emerald-800 leading-relaxed">
+                                Permintaan reset password atas nama <span className="font-semibold">{resetName.trim()}</span> sudah masuk ke notifikasi Admin. Tunggu Admin mengirimkan password baru ke nomor <span className="font-mono font-medium">{resetPhone.trim()}</span>.
+                              </p>
+                            </div>
+                            <Button type="button" size="lg" onClick={closeResetForm} className="w-full">
+                              Kembali ke Login
+                            </Button>
+                          </div>
+                        ) : (
+                          <form onSubmit={(e) => void handleResetRequestSubmit(e)} className="space-y-4 text-left">
+                            <Input
+                              label="Nama"
+                              value={resetName}
+                              onChange={(e) => setResetName(e.target.value)}
+                              placeholder="Masukkan nama lengkap"
+                              autoComplete="name"
+                              required
+                            />
+                            <Input
+                              label="Nomor Telepon"
+                              type="tel"
+                              inputMode="tel"
+                              value={resetPhone}
+                              onChange={(e) => setResetPhone(e.target.value)}
+                              placeholder="Contoh: 081234567890"
+                              autoComplete="tel"
+                              error={resetError || undefined}
+                              required
+                            />
+                            <div className="pt-1 space-y-2">
+                              <Button type="submit" size="lg" loading={resetSubmitting} className="w-full">
+                                Kirim Permintaan
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="md"
+                                onClick={closeResetForm}
+                                disabled={resetSubmitting}
+                                className="w-full"
+                              >
+                                Kembali ke Login
+                              </Button>
+                            </div>
+                          </form>
+                        )
+                      ) : deviceResetResult ? (
+                        <div className="space-y-4 text-left">
+                          <div className="rounded-[var(--radius-md)] border border-emerald-200 bg-emerald-50/70 px-4 py-4 space-y-2">
+                            <div className="flex items-start gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+                              <div className="space-y-1">
+                                <p className="text-sm font-semibold text-emerald-900">
+                                  Perangkat berhasil direset
+                                </p>
+                                <p className="text-xs text-emerald-800 leading-relaxed">
+                                  Kunci perangkat <span className="font-semibold">{deviceResetResult.previousDeviceLabel}</span> pada akun <span className="font-semibold">{deviceResetResult.memberName}</span> sudah dibuka. Silakan login kembali di perangkat ini.
+                                </p>
+                              </div>
+                            </div>
+                            <div className="pt-2 border-t border-emerald-200/80 flex items-center justify-between gap-2 text-[11px] text-emerald-800">
+                              <span>
+                                Tercatat: {deviceResetResult.dateLabel} · {deviceResetResult.timeLabel}
+                              </span>
+                              <span className="font-semibold tabular-nums">
+                                Sisa {deviceResetResult.autoResetRemaining}/{deviceResetResult.autoResetQuota}
+                              </span>
+                            </div>
+                          </div>
+                          <Button type="button" size="lg" onClick={closeResetForm} className="w-full">
+                            Kembali ke Login
+                          </Button>
+                        </div>
+                      ) : deviceManualSubmitted && deviceStatus ? (
+                        <div className="space-y-4 text-left">
+                          <div className="rounded-[var(--radius-md)] border border-emerald-200 bg-emerald-50/70 px-4 py-4 space-y-1.5">
+                            <p className="text-sm font-semibold text-emerald-900">
+                              Permintaan reset device terkirim
+                            </p>
+                            <p className="text-xs text-emerald-800 leading-relaxed">
+                              Permintaan reset perangkat untuk <span className="font-semibold">{deviceStatus.memberName}</span> sudah masuk ke notifikasi Admin. Setelah disetujui, kamu dapat login di perangkat baru.
+                            </p>
+                          </div>
+                          <Button type="button" size="lg" onClick={closeResetForm} className="w-full">
+                            Kembali ke Login
+                          </Button>
+                        </div>
+                      ) : deviceStatus ? (
+                        <div className="space-y-4 text-left">
+                          <div className="rounded-[var(--radius-md)] border border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] p-4 space-y-3">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="text-sm font-semibold text-[var(--color-text)] truncate">
+                                  {deviceStatus.memberName}
+                                </p>
+                                <p className="text-[11px] font-mono text-[var(--color-text-muted)]">
+                                  @{deviceStatus.username}
+                                </p>
+                              </div>
+                              <Badge
+                                variant={deviceStatus.autoResetRemaining > 0 ? 'neutral' : 'warning'}
+                                label={`Sisa ${deviceStatus.autoResetRemaining}/${deviceStatus.autoResetQuota}`}
+                              />
+                            </div>
+
+                            <div className="rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2.5 flex items-start gap-2.5">
+                              <Smartphone className="w-4 h-4 text-[var(--color-text-muted)] shrink-0 mt-0.5" aria-hidden="true" />
+                              <div className="min-w-0 space-y-0.5">
+                                <p className="text-[11px] text-[var(--color-text-subtle)]">
+                                  Perangkat terkunci saat ini
+                                </p>
+                                <p className="text-xs font-semibold text-[var(--color-text)] break-words">
+                                  {deviceStatus.isLocked
+                                    ? deviceStatus.boundDeviceLabel || 'Perangkat Terdaftar'
+                                    : 'Belum terkunci pada perangkat mana pun'}
+                                </p>
+                                {deviceStatus.boundAtLabel && (
+                                  <p className="text-[11px] text-[var(--color-text-muted)]">
+                                    Dikunci: {deviceStatus.boundAtLabel}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          {deviceStatus.autoResetRemaining > 0 ? (
+                            <div className="space-y-2.5">
+                              {deviceError && (
+                                <p className="text-xs text-[var(--color-danger)]">{deviceError}</p>
+                              )}
+                              <p className="text-[11px] text-[var(--color-text-muted)] leading-relaxed">
+                                Reset otomatis tersisa <span className="font-semibold text-[var(--color-text)]">{deviceStatus.autoResetRemaining} kali</span> dari {deviceStatus.autoResetQuota}. Setiap reset otomatis tetap tercatat di log Admin.
+                              </p>
+                              <Button
+                                type="button"
+                                size="lg"
+                                loading={deviceResetting}
+                                onClick={() => void handleExecuteAutoDeviceReset()}
+                                className="w-full"
+                              >
+                                Reset Device Sekarang
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="md"
+                                disabled={deviceResetting}
+                                onClick={() => {
+                                  setDeviceStatus(null);
+                                  setDeviceError(null);
+                                }}
+                                className="w-full"
+                              >
+                                Ganti Akun
+                              </Button>
+                            </div>
+                          ) : (
+                            <form
+                              onSubmit={(e) => void handleManualDeviceRequestSubmit(e)}
+                              className="space-y-3"
+                            >
+                              <div className="rounded-[var(--radius-md)] border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 flex items-start gap-2">
+                                <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+                                <p className="text-xs text-amber-900 leading-relaxed">
+                                  Kuota reset otomatis ({deviceStatus.autoResetQuota}/{deviceStatus.autoResetQuota}) sudah habis. Kirim permintaan agar Admin menyetujui reset perangkatmu.
+                                </p>
+                              </div>
+                              <Input
+                                label="Nomor Telepon Aktif"
+                                type="tel"
+                                inputMode="tel"
+                                value={deviceManualPhone}
+                                onChange={(e) => setDeviceManualPhone(e.target.value)}
+                                placeholder="Contoh: 081234567890"
+                                autoComplete="tel"
+                                error={deviceError || undefined}
+                                required
+                              />
+                              <Button
+                                type="submit"
+                                size="lg"
+                                loading={deviceManualSubmitting}
+                                className="w-full"
+                              >
+                                Kirim Permintaan ke Admin
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="md"
+                                disabled={deviceManualSubmitting}
+                                onClick={() => {
+                                  setDeviceStatus(null);
+                                  setDeviceError(null);
+                                }}
+                                className="w-full"
+                              >
+                                Ganti Akun
+                              </Button>
+                            </form>
+                          )}
+                        </div>
+                      ) : (
+                        <form onSubmit={(e) => void handleCheckDeviceStatus(e)} className="space-y-4 text-left">
+                          <Input
+                            label="Nama / Username"
+                            value={deviceIdentifier}
+                            onChange={(e) => setDeviceIdentifier(e.target.value)}
+                            placeholder="Masukkan nama atau username"
+                            autoComplete="username"
+                            required
+                          />
+                          <Input
+                            label="Password"
+                            type={showDevicePassword ? 'text' : 'password'}
+                            value={devicePassword}
+                            onChange={(e) => setDevicePassword(e.target.value)}
+                            placeholder="Masukkan password akun"
+                            autoComplete="current-password"
+                            error={deviceError || undefined}
+                            required
+                            rightSlot={
+                              <button
+                                type="button"
+                                onClick={() => setShowDevicePassword((v) => !v)}
+                                aria-label={showDevicePassword ? 'Sembunyikan password' : 'Lihat password'}
+                                className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-text-subtle)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
+                              >
+                                {showDevicePassword ? (
+                                  <EyeOff className="w-4 h-4" aria-hidden="true" />
+                                ) : (
+                                  <Eye className="w-4 h-4" aria-hidden="true" />
+                                )}
+                              </button>
+                            }
+                          />
+                          <div className="pt-1 space-y-2">
+                            <Button type="submit" size="lg" loading={deviceChecking} className="w-full">
+                              Cek Status Perangkat
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="md"
+                              onClick={closeResetForm}
+                              disabled={deviceChecking}
+                              className="w-full"
+                            >
+                              Kembali ke Login
+                            </Button>
+                          </div>
+                        </form>
+                      )}
+                    </div>
+                  </div>
                 ) : (
                   <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4 text-left">
                     {mode === 'admin' ? (
@@ -539,7 +976,7 @@ export function LoginPage({
                             onClick={openResetForm}
                             className="text-xs font-medium text-[var(--color-accent)] hover:underline cursor-pointer"
                           >
-                            Reset Password
+                            Reset Password / Device
                           </button>
                         </div>
                       </>

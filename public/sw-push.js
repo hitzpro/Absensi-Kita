@@ -2,9 +2,10 @@
 self.addEventListener('push', (event) => {
   if (!event.data) return;
   let payload = {
-    title: 'Asisten Tetap (AT) Terlambat',
-    body: 'Segera konfirmasi kehadiranmu agar tidak terkena label terlambat.',
-    url: '/portal?atLateConfirm=1',
+    title: 'Notifikasi Absensi',
+    body: 'Ada pembaruan penting pada sistem absensi.',
+    url: '/',
+    tag: 'open-attendance-alert',
   };
   try {
     const parsed = event.data.json();
@@ -13,6 +14,7 @@ self.addEventListener('push', (event) => {
         title: parsed.title || payload.title,
         body: parsed.body || payload.body,
         url: parsed.url || payload.url,
+        tag: parsed.tag || payload.tag,
       };
     }
   } catch {
@@ -25,7 +27,7 @@ self.addEventListener('push', (event) => {
       body: payload.body,
       icon: '/pwa-192x192.png',
       badge: '/pwa-192x192.png',
-      tag: 'at-late-alert',
+      tag: payload.tag,
       renotify: true,
       data: { url: payload.url },
     })
@@ -34,12 +36,17 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = (event.notification && event.notification.data && event.notification.data.url) || '/portal?atLateConfirm=1';
+  const targetUrl =
+    (event.notification && event.notification.data && event.notification.data.url) || '/';
+  const isPortalTarget = targetUrl.startsWith('/portal');
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
-        if ('focus' in client && client.url.includes('/portal')) {
-          client.navigate(targetUrl);
+        const isPortalClient = client.url.includes('/portal');
+        if ('focus' in client && isPortalTarget === isPortalClient) {
+          if ('navigate' in client) {
+            client.navigate(targetUrl).catch(() => {});
+          }
           return client.focus();
         }
       }

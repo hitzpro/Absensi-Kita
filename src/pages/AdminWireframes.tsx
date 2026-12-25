@@ -59,6 +59,7 @@ import {
   NoInternetState,
   useOfflineTimeout,
 } from '../components/ui/Skeleton';
+import { SegmentedSwitch } from '../components/ui/SegmentedSwitch';
 import { StoryIllustration } from '../components/ui/StoryIllustration';
 import { Table } from '../components/ui/Table';
 import { useToast } from '../components/ui/Toast';
@@ -73,6 +74,10 @@ import { apiDownload, apiRequest, ApiError } from '../services/api';
 import { fetchAndCache, getCachedData, invalidateCache } from '../services/clientCache';
 import { useTheme } from '../theme/ThemeContext';
 import type { DataViewMode } from '../theme/themeConfig';
+import {
+  isDesktopNotificationSupported,
+  subscribeAdminToWebPush,
+} from '../utils/webPush';
 
 interface AttendanceRow {
   id: number;
@@ -123,8 +128,10 @@ interface DashboardSnapshot {
 
 interface PasswordResetRequestItem {
   id: string;
+  type?: 'password' | 'device';
   name: string;
   phone: string;
+  previousDeviceLabel?: string | null;
   status: 'pending' | 'resolved';
   matchedMemberId: number | null;
   matchedMemberName: string | null;
@@ -133,9 +140,22 @@ interface PasswordResetRequestItem {
   resolvedAt: string | null;
 }
 
+interface DeviceResetLogEntry {
+  id: string;
+  memberId: number;
+  memberName: string;
+  username: string;
+  previousDeviceLabel: string;
+  resetType: 'auto' | 'admin';
+  createdAt: string;
+  dateLabel: string;
+  timeLabel: string;
+}
+
 interface PasswordResetListResponse {
   items: PasswordResetRequestItem[];
   pendingCount: number;
+  deviceResetLogs?: DeviceResetLogEntry[];
   assistants: Array<{ id: number; name: string; code: string; username: string }>;
 }
 
@@ -408,6 +428,7 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
     getCachedData<PasswordResetListResponse>('aslab_password_reset_requests')
   );
   const [notifModalOpen, setNotifModalOpen] = useState(false);
+  const [notifTab, setNotifTab] = useState<'requests' | 'device_logs'>('requests');
   const [activeResetRequest, setActiveResetRequest] = useState<PasswordResetRequestItem | null>(null);
   const [selectedMemberId, setSelectedMemberId] = useState<string>('');
   const [newResetPassword, setNewResetPassword] = useState('');
@@ -422,6 +443,11 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
     messageText: string;
   } | null>(null);
   const [copiedResetMessage, setCopiedResetMessage] = useState(false);
+  const [pushPerm, setPushPerm] = useState<NotificationPermission | 'unsupported'>(() =>
+    isDesktopNotificationSupported() ? Notification.permission : 'unsupported'
+  );
+  const [enablingPush, setEnablingPush] = useState(false);
+  const [approvingDeviceReqId, setApprovingDeviceReqId] = useState<string | null>(null);
 
   const [recentSearch, setRecentSearch] = useState('');
   const [recentViewMode, setRecentViewMode] = useState<'table' | 'list'>('table');
@@ -597,10 +623,106 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
     }
   };
 
+  const handleEnableDesktopPush = async () => {
+    setEnablingPush(true);
+    try {
+      const res = await subscribeAdminToWebPush();
+      setPushPerm(isDesktopNotificationSupported() ? Notification.permission : 'unsupported');
+      if (res.ok) {
+        pushToast({
+          type: 'success',
+          title: 'Push notifikasi aktif',
+          message: 'Notifikasi permintaan reset password & device akan muncul sebagai pop-up.',
+        });
+      } else if (res.reason === 'denied') {
+        pushToast({
+          type: 'warning',
+          title: 'Izin notifikasi ditolak',
+          message: 'Aktifkan izin notifikasi di pengaturan browser agar pop-up dapat muncul.',
+        });
+      } else {
+        pushToast({
+          type: 'warning',
+          title: 'Push tidak tersedia',
+          message: 'Browser atau perangkat ini belum mendukung push notifikasi latar belakang.',
+        });
+      }
+    } finally {
+      setEnablingPush(false);
+    }
+  };
+
+  const handleApproveDeviceReset = async (reqItem: PasswordResetRequestItem) => {
+    if (!reqItem.matchedMemberId) {
+      openResetActionModal(reqItem);
+      return;
+    }
+    setApprovingDeviceReqId(reqItem.id);
+    try {
+      const res = await apiRequest<{
+        member: { id: number; name: string; code: string; username: string };
+        log: DeviceResetLogEntry;
+      }>(`/aslab/device-reset-requests/${encodeURIComponent(reqItem.id)}/resolve`, {
+        method: 'POST',
+        body: { memberId: reqItem.matchedMemberId },
+      });
+      invalidateCache('aslab_password_reset_requests');
+      await loadResetNotifications();
+      pushToast({
+        type: 'success',
+        title: 'Reset device disetujui',
+        message: `Kunci perangkat ${res.data.member.name} telah dibuka.`,
+      });
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Gagal menyetujui reset device',
+        message: err instanceof ApiError ? err.message : 'Silakan coba lagi.',
+      });
+    } finally {
+      setApprovingDeviceReqId(null);
+    }
+  };
+
+  const handleResolveDeviceModal = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeResetRequest) return;
+    setResetFormError(null);
+    const memberIdNum = Number(selectedMemberId);
+    if (!Number.isSafeInteger(memberIdNum) || memberIdNum <= 0) {
+      setResetFormError('Pilih akun asisten terlebih dahulu.');
+      return;
+    }
+    setResolvingReset(true);
+    try {
+      const res = await apiRequest<{
+        member: { id: number; name: string; code: string; username: string };
+      }>(`/aslab/device-reset-requests/${encodeURIComponent(activeResetRequest.id)}/resolve`, {
+        method: 'POST',
+        body: { memberId: memberIdNum },
+      });
+      invalidateCache('aslab_password_reset_requests');
+      void loadResetNotifications();
+      closeResetActionModal();
+      pushToast({
+        type: 'success',
+        title: 'Reset device disetujui',
+        message: `Kunci perangkat ${res.data.member.name} telah dibuka.`,
+      });
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'Gagal menyetujui reset device.';
+      setResetFormError(msg);
+      pushToast({ type: 'error', title: 'Gagal reset device', message: msg });
+    } finally {
+      setResolvingReset(false);
+    }
+  };
+
   const pendingResetCount = resetNotifData?.pendingCount ?? 0;
   const resetRequests = resetNotifData?.items ?? [];
   const pendingResetItems = resetRequests.filter((item) => item.status === 'pending');
   const resolvedResetItems = resetRequests.filter((item) => item.status === 'resolved');
+  const deviceResetLogs = resetNotifData?.deviceResetLogs ?? [];
   const registeredAssistants = resetNotifData?.assistants ?? [];
 
   const activeFilterCount =
@@ -644,10 +766,10 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
             }}
             aria-label={
               pendingResetCount > 0
-                ? `Notifikasi reset password (${pendingResetCount} baru)`
-                : 'Notifikasi reset password'
+                ? `Notifikasi reset (${pendingResetCount} baru)`
+                : 'Notifikasi reset'
             }
-            title="Notifikasi Reset Password"
+            title="Notifikasi Reset Password / Device"
             className={`oa-press relative h-9 w-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border transition-colors cursor-pointer ${
               pendingResetCount > 0
                 ? 'border-[var(--color-accent)] bg-[var(--color-surface-elevated)] text-[var(--color-accent)] hover:bg-[var(--color-surface-muted)]'
@@ -917,93 +1039,230 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
       </>
       )}
 
-      {/* Modal Daftar Notifikasi Permintaan Reset Password */}
+      {/* Modal Daftar Notifikasi Permintaan Reset Password / Device & Log */}
       <Modal
         open={notifModalOpen}
         onClose={() => setNotifModalOpen(false)}
-        title="Notifikasi Reset Password"
-        description="Daftar permintaan reset password yang dikirim asisten dari halaman login."
+        title="Notifikasi & Reset"
+        description="Kelola permintaan reset password, persetujuan reset device, dan riwayat reset perangkat."
       >
-        {resetRequests.length === 0 ? (
-          <div className="py-8 flex flex-col items-center text-center gap-2.5">
-            <StoryIllustration variant="empty" className="w-32" />
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-[var(--color-text)]">
-                Belum ada permintaan masuk
-              </p>
-              <p className="text-xs text-[var(--color-text-muted)]">
-                Permintaan reset password dari asisten akan muncul di sini.
-              </p>
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-4 text-left max-h-[60vh] overflow-y-auto pr-1">
-            {pendingResetItems.length > 0 && (
-              <div className="space-y-2.5">
-                <p className="text-xs font-semibold text-[var(--color-text-muted)]">
-                  Menunggu Tindakan ({pendingResetItems.length})
+        <div className="space-y-4 text-left">
+          {pushPerm !== 'unsupported' && (
+            <div className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2.5 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[var(--color-text)]">
+                  Push Notifikasi Desktop
                 </p>
-                {pendingResetItems.map((item) => (
-                  <div
-                    key={item.id}
-                    className="p-3.5 rounded-[var(--radius-md)] border border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <p className="text-sm font-semibold text-[var(--color-text)] truncate">
-                        {item.name}
-                      </p>
-                      <p className="text-xs font-mono text-[var(--color-text-muted)]">
-                        {item.phone}
-                      </p>
-                      <p className="text-[11px] text-[var(--color-text-subtle)]">
-                        {formatResetRequestTime(item.createdAt)}
-                        {item.matchedUsername ? ` · Akun: @${item.matchedUsername}` : ''}
-                      </p>
-                    </div>
-                    <Button
-                      size="sm"
-                      onClick={() => openResetActionModal(item)}
-                      className="shrink-0"
-                    >
-                      Reset Password
-                    </Button>
-                  </div>
-                ))}
+                <p className="text-[11px] text-[var(--color-text-muted)]">
+                  {pushPerm === 'granted'
+                    ? 'Aktif — pop-up muncul saat ada permintaan baru.'
+                    : pushPerm === 'denied'
+                      ? 'Diblokir di pengaturan browser.'
+                      : 'Aktifkan agar pop-up muncul otomatis.'}
+                </p>
               </div>
-            )}
+              {pushPerm === 'granted' ? (
+                <Badge variant="success" label="Aktif" />
+              ) : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  loading={enablingPush}
+                  disabled={pushPerm === 'denied'}
+                  onClick={() => void handleEnableDesktopPush()}
+                  className="shrink-0"
+                >
+                  Aktifkan
+                </Button>
+              )}
+            </div>
+          )}
 
-            {resolvedResetItems.length > 0 && (
-              <div className="space-y-2 pt-2 border-t border-[var(--color-border)]">
-                <p className="text-xs font-semibold text-[var(--color-text-subtle)]">
-                  Sudah Diproses ({resolvedResetItems.length})
-                </p>
-                {resolvedResetItems.slice(0, 10).map((item) => (
+          <SegmentedSwitch<'requests' | 'device_logs'>
+            ariaLabel="Tab notifikasi"
+            value={notifTab}
+            onChange={setNotifTab}
+            className="w-full [&>button]:flex-1 [&>button]:justify-center"
+            options={[
+              {
+                id: 'requests',
+                label:
+                  pendingResetItems.length > 0
+                    ? `Permintaan (${pendingResetItems.length})`
+                    : 'Permintaan',
+              },
+              {
+                id: 'device_logs',
+                label: `Log Reset Device (${deviceResetLogs.length})`,
+              },
+            ]}
+          />
+
+          <div key={notifTab} className="oa-tab-panel max-h-[55vh] overflow-y-auto pr-1">
+            {notifTab === 'requests' ? (
+              resetRequests.length === 0 ? (
+                <div className="py-8 flex flex-col items-center text-center gap-2.5">
+                  <StoryIllustration variant="empty" className="w-32" />
+                  <div className="space-y-1">
+                    <p className="text-sm font-medium text-[var(--color-text)]">
+                      Belum ada permintaan masuk
+                    </p>
+                    <p className="text-xs text-[var(--color-text-muted)]">
+                      Permintaan reset password &amp; device dari asisten akan muncul di sini.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {pendingResetItems.length > 0 && (
+                    <div className="space-y-2.5">
+                      <p className="text-xs font-semibold text-[var(--color-text-muted)]">
+                        Menunggu Tindakan ({pendingResetItems.length})
+                      </p>
+                      {pendingResetItems.map((item) => {
+                        const isDevice = item.type === 'device';
+                        return (
+                          <div
+                            key={item.id}
+                            className="p-3.5 rounded-[var(--radius-md)] border border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                          >
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <p className="text-sm font-semibold text-[var(--color-text)] truncate">
+                                  {item.matchedMemberName || item.name}
+                                </p>
+                                <Badge
+                                  variant={isDevice ? 'neutral' : 'warning'}
+                                  label={isDevice ? 'Reset Device' : 'Reset Password'}
+                                />
+                              </div>
+                              <p className="text-xs font-mono text-[var(--color-text-muted)]">
+                                {item.phone}
+                              </p>
+                              {isDevice && item.previousDeviceLabel && (
+                                <p className="text-[11px] text-[var(--color-text-muted)]">
+                                  Perangkat: <span className="font-medium text-[var(--color-text)]">{item.previousDeviceLabel}</span>
+                                </p>
+                              )}
+                              <p className="text-[11px] text-[var(--color-text-subtle)]">
+                                {formatResetRequestTime(item.createdAt)}
+                                {item.matchedUsername ? ` · Akun: @${item.matchedUsername}` : ''}
+                              </p>
+                            </div>
+                            {isDevice ? (
+                              <Button
+                                size="sm"
+                                loading={approvingDeviceReqId === item.id}
+                                onClick={() => void handleApproveDeviceReset(item)}
+                                className="shrink-0"
+                              >
+                                Setujui Reset
+                              </Button>
+                            ) : (
+                              <Button
+                                size="sm"
+                                onClick={() => openResetActionModal(item)}
+                                className="shrink-0"
+                              >
+                                Reset Password
+                              </Button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {resolvedResetItems.length > 0 && (
+                    <div className="space-y-2 pt-2 border-t border-[var(--color-border)]">
+                      <p className="text-xs font-semibold text-[var(--color-text-subtle)]">
+                        Sudah Diproses ({resolvedResetItems.length})
+                      </p>
+                      {resolvedResetItems.slice(0, 10).map((item) => {
+                        const isDevice = item.type === 'device';
+                        return (
+                          <div
+                            key={item.id}
+                            className="p-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] flex items-center justify-between gap-3 opacity-85"
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <p className="text-xs font-semibold text-[var(--color-text)] truncate">
+                                {item.matchedMemberName || item.name} ·{' '}
+                                <span className="font-normal text-[var(--color-text-muted)]">
+                                  {isDevice ? 'Device' : 'Password'}
+                                </span>
+                              </p>
+                              <p className="text-[11px] font-mono text-[var(--color-text-muted)]">
+                                {item.phone}
+                              </p>
+                            </div>
+                            <Badge variant="success" label="Selesai" />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )
+            ) : deviceResetLogs.length === 0 ? (
+              <div className="py-8 flex flex-col items-center text-center gap-2.5">
+                <StoryIllustration variant="empty" className="w-32" />
+                <div className="space-y-1">
+                  <p className="text-sm font-medium text-[var(--color-text)]">
+                    Belum ada log reset device
+                  </p>
+                  <p className="text-xs text-[var(--color-text-muted)]">
+                    Setiap reset perangkat (otomatis maupun disetujui admin) akan tercatat di sini.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {deviceResetLogs.map((log) => (
                   <div
-                    key={item.id}
-                    className="p-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] flex items-center justify-between gap-3 opacity-80"
+                    key={log.id}
+                    className="p-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] flex items-start justify-between gap-3"
                   >
                     <div className="min-w-0 space-y-0.5">
                       <p className="text-xs font-semibold text-[var(--color-text)] truncate">
-                        {item.matchedMemberName || item.name}
+                        {log.memberName}
+                        {log.username ? (
+                          <span className="font-mono font-normal text-[var(--color-text-muted)]">
+                            {' '}
+                            (@{log.username})
+                          </span>
+                        ) : null}
                       </p>
-                      <p className="text-[11px] font-mono text-[var(--color-text-muted)]">
-                        {item.phone}
+                      <p className="text-[11px] text-[var(--color-text-muted)] break-words">
+                        Perangkat: {log.previousDeviceLabel}
+                      </p>
+                      <p className="text-[11px] font-mono text-[var(--color-text-subtle)]">
+                        {log.dateLabel} · {log.timeLabel}
                       </p>
                     </div>
-                    <Badge variant="success" label="Selesai" />
+                    <Badge
+                      variant={log.resetType === 'auto' ? 'neutral' : 'success'}
+                      label={log.resetType === 'auto' ? 'Otomatis' : 'Admin'}
+                    />
                   </div>
                 ))}
               </div>
             )}
           </div>
-        )}
+        </div>
       </Modal>
 
-      {/* Modal Eksekusi Reset Password & Kirim via WhatsApp / Salin Pesan */}
+      {/* Modal Eksekusi Reset Password / Pilih Akun Reset Device */}
       <Modal
         open={Boolean(activeResetRequest)}
         onClose={closeResetActionModal}
-        title={resetSuccessResult ? 'Password Berhasil Direset' : 'Reset Password Asisten'}
+        title={
+          activeResetRequest?.type === 'device'
+            ? 'Setujui Reset Device'
+            : resetSuccessResult
+              ? 'Password Berhasil Direset'
+              : 'Reset Password Asisten'
+        }
         description={
           resetSuccessResult
             ? 'Kirimkan kredensial baru ke asisten melalui WhatsApp atau salin pesan di bawah.'
@@ -1073,7 +1332,16 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
             </div>
           </div>
         ) : (
-          <form onSubmit={(e) => void handleResolveResetPassword(e)} className="space-y-4 text-left">
+          <form
+            onSubmit={(e) =>
+              void (
+                activeResetRequest?.type === 'device'
+                  ? handleResolveDeviceModal(e)
+                  : handleResolveResetPassword(e)
+              )
+            }
+            className="space-y-4 text-left"
+          >
             <div>
               <label
                 htmlFor="reset-select-assistant"
@@ -1097,30 +1365,36 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
               </select>
             </div>
 
-            <Input
-              label="Password Baru"
-              type={showNewResetPassword ? 'text' : 'password'}
-              value={newResetPassword}
-              onChange={(e) => setNewResetPassword(e.target.value)}
-              placeholder="Minimal 4 karakter"
-              autoComplete="new-password"
-              error={resetFormError || undefined}
-              required
-              rightSlot={
-                <button
-                  type="button"
-                  onClick={() => setShowNewResetPassword((v) => !v)}
-                  aria-label={showNewResetPassword ? 'Sembunyikan password' : 'Lihat password'}
-                  className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-text-subtle)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
-                >
-                  {showNewResetPassword ? (
-                    <EyeOff className="w-4 h-4" aria-hidden="true" />
-                  ) : (
-                    <Eye className="w-4 h-4" aria-hidden="true" />
-                  )}
-                </button>
-              }
-            />
+            {activeResetRequest?.type === 'device' ? (
+              resetFormError ? (
+                <p className="text-xs text-[var(--color-danger)]">{resetFormError}</p>
+              ) : null
+            ) : (
+              <Input
+                label="Password Baru"
+                type={showNewResetPassword ? 'text' : 'password'}
+                value={newResetPassword}
+                onChange={(e) => setNewResetPassword(e.target.value)}
+                placeholder="Minimal 4 karakter"
+                autoComplete="new-password"
+                error={resetFormError || undefined}
+                required
+                rightSlot={
+                  <button
+                    type="button"
+                    onClick={() => setShowNewResetPassword((v) => !v)}
+                    aria-label={showNewResetPassword ? 'Sembunyikan password' : 'Lihat password'}
+                    className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-text-subtle)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
+                  >
+                    {showNewResetPassword ? (
+                      <EyeOff className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <Eye className="w-4 h-4" aria-hidden="true" />
+                    )}
+                  </button>
+                }
+              />
+            )}
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--color-border)]">
               <Button
@@ -1133,7 +1407,9 @@ export function DashboardWireframe({ refreshTrigger = 0 }: { refreshTrigger?: nu
                 Batal
               </Button>
               <Button type="submit" size="md" loading={resolvingReset}>
-                Simpan Password Baru
+                {activeResetRequest?.type === 'device'
+                  ? 'Setujui Reset Device'
+                  : 'Simpan Password Baru'}
               </Button>
             </div>
           </form>

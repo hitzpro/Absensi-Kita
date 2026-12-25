@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { env } from '../config/env.js';
 import { getDb } from '../db/connection.js';
-import { hashPassword } from '../utils/crypto.js';
+import { hashPassword, verifyPassword } from '../utils/crypto.js';
 import { extractAtHolderNameFromNote } from './attendanceRepository.js';
 import { systemRepository } from './systemRepository.js';
 
@@ -60,10 +60,14 @@ export interface AslabArchiveSummary {
   updatedAt: string;
 }
 
+export type ResetRequestType = 'password' | 'device';
+
 export interface PasswordResetRequestItem {
   id: string;
+  type: ResetRequestType;
   name: string;
   phone: string;
+  previousDeviceLabel: string | null;
   status: 'pending' | 'resolved';
   matchedMemberId: number | null;
   matchedMemberName: string | null;
@@ -72,8 +76,66 @@ export interface PasswordResetRequestItem {
   resolvedAt: string | null;
 }
 
+export interface DeviceResetLogEntry {
+  id: string;
+  memberId: number;
+  memberName: string;
+  username: string;
+  previousDeviceLabel: string;
+  resetType: 'auto' | 'admin';
+  createdAt: string;
+  dateLabel: string;
+  timeLabel: string;
+}
+
+interface DeviceResetState {
+  autoCounts: Record<string, number>;
+  logs: DeviceResetLogEntry[];
+}
+
+export interface DeviceResetCheckResult {
+  memberId: number;
+  memberName: string;
+  username: string;
+  code: string;
+  isLocked: boolean;
+  boundDeviceLabel: string;
+  boundAt: string | null;
+  boundAtLabel: string | null;
+  autoResetUsed: number;
+  autoResetRemaining: number;
+  autoResetQuota: number;
+}
+
+export const DEVICE_RESET_AUTO_QUOTA = 3;
 const PASSWORD_RESET_SETTINGS_KEY = 'aslab_password_reset_requests';
+const DEVICE_RESET_STATE_KEY = 'aslab_device_reset_state';
 const MAX_STORED_RESET_REQUESTS = 50;
+const MAX_STORED_DEVICE_RESET_LOGS = 100;
+
+function formatDateTimeLabelsInTz(now = new Date()): { dateLabel: string; timeLabel: string } {
+  const dateLabel = now.toLocaleDateString('id-ID', {
+    timeZone: env.tz,
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+  const timeLabel = now.toLocaleTimeString('id-ID', {
+    timeZone: env.tz,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+  return { dateLabel, timeLabel };
+}
+
+function formatIsoDateTimeLabel(iso: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const { dateLabel, timeLabel } = formatDateTimeLabelsInTz(d);
+  return `${dateLabel} · ${timeLabel}`;
+}
 
 async function readPasswordResetRequests(): Promise<PasswordResetRequestItem[]> {
   const raw = await systemRepository.getSetting(PASSWORD_RESET_SETTINGS_KEY);
@@ -85,8 +147,13 @@ async function readPasswordResetRequests(): Promise<PasswordResetRequestItem[]> 
       .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
       .map((item) => ({
         id: typeof item.id === 'string' && item.id ? item.id : randomUUID(),
+        type: (item.type === 'device' ? 'device' : 'password') as ResetRequestType,
         name: typeof item.name === 'string' ? item.name.trim().slice(0, 100) : '',
         phone: typeof item.phone === 'string' ? item.phone.trim().slice(0, 32) : '',
+        previousDeviceLabel:
+          typeof item.previousDeviceLabel === 'string' && item.previousDeviceLabel.trim()
+            ? item.previousDeviceLabel.trim().slice(0, 140)
+            : null,
         status: (item.status === 'resolved' ? 'resolved' : 'pending') as 'pending' | 'resolved',
         matchedMemberId:
           typeof item.matchedMemberId === 'number' && Number.isSafeInteger(item.matchedMemberId)
@@ -106,6 +173,117 @@ async function readPasswordResetRequests(): Promise<PasswordResetRequestItem[]> 
 async function writePasswordResetRequests(items: PasswordResetRequestItem[]): Promise<void> {
   const trimmed = items.slice(0, MAX_STORED_RESET_REQUESTS);
   await systemRepository.upsertSetting(PASSWORD_RESET_SETTINGS_KEY, JSON.stringify(trimmed));
+}
+
+async function readDeviceResetState(): Promise<DeviceResetState> {
+  const raw = await systemRepository.getSetting(DEVICE_RESET_STATE_KEY);
+  if (!raw) return { autoCounts: {}, logs: [] };
+  try {
+    const parsed = JSON.parse(raw) as { autoCounts?: Record<string, unknown>; logs?: unknown };
+    const autoCounts: Record<string, number> = {};
+    if (parsed.autoCounts && typeof parsed.autoCounts === 'object') {
+      for (const [k, v] of Object.entries(parsed.autoCounts)) {
+        const n = Number(v);
+        if (Number.isFinite(n) && n >= 0) {
+          autoCounts[k] = Math.floor(n);
+        }
+      }
+    }
+    const logs: DeviceResetLogEntry[] = Array.isArray(parsed.logs)
+      ? parsed.logs
+          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+          .map((item) => {
+            const createdAt =
+              typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString();
+            const fallbackLabels = formatDateTimeLabelsInTz(new Date(createdAt));
+            return {
+              id: typeof item.id === 'string' && item.id ? item.id : randomUUID(),
+              memberId: Number(item.memberId) || 0,
+              memberName: typeof item.memberName === 'string' ? item.memberName.slice(0, 100) : '',
+              username: typeof item.username === 'string' ? item.username.slice(0, 80) : '',
+              previousDeviceLabel:
+                typeof item.previousDeviceLabel === 'string' && item.previousDeviceLabel.trim()
+                  ? item.previousDeviceLabel.trim().slice(0, 140)
+                  : 'Tidak ada perangkat terkunci',
+              resetType: (item.resetType === 'admin' ? 'admin' : 'auto') as 'auto' | 'admin',
+              createdAt,
+              dateLabel:
+                typeof item.dateLabel === 'string' && item.dateLabel
+                  ? item.dateLabel
+                  : fallbackLabels.dateLabel,
+              timeLabel:
+                typeof item.timeLabel === 'string' && item.timeLabel
+                  ? item.timeLabel
+                  : fallbackLabels.timeLabel,
+            };
+          })
+          .filter((item) => Boolean(item.memberName))
+      : [];
+    return { autoCounts, logs };
+  } catch {
+    return { autoCounts: {}, logs: [] };
+  }
+}
+
+async function writeDeviceResetState(state: DeviceResetState): Promise<void> {
+  const safeState: DeviceResetState = {
+    autoCounts: state.autoCounts,
+    logs: state.logs.slice(0, MAX_STORED_DEVICE_RESET_LOGS),
+  };
+  await systemRepository.upsertSetting(DEVICE_RESET_STATE_KEY, JSON.stringify(safeState));
+}
+
+async function verifyMemberForDeviceReset(
+  identifier: string,
+  password: string
+): Promise<{
+  memberId: number;
+  memberName: string;
+  username: string;
+  code: string;
+  boundDeviceId: string;
+  boundDeviceLabel: string;
+  boundAt: string | null;
+} | null> {
+  const cleanId = identifier.trim().slice(0, 100);
+  if (!cleanId || !password) return null;
+
+  const db = getDb();
+  const activeVal = db.dialect === 'postgres' ? true : 1;
+  const rows = await db.query<{
+    member_id: number;
+    username: string;
+    password_hash: string;
+    name: string;
+    code: string;
+    bound_device_id: string | null;
+    bound_device_label: string | null;
+    bound_at: string | null;
+  }>(
+    `SELECT ma.member_id, ma.username, ma.password_hash, m.name, m.code,
+            ma.bound_device_id, ma.bound_device_label, ma.bound_at
+     FROM member_accounts ma
+     INNER JOIN members m ON m.id = ma.member_id
+     WHERE m.is_active = ?
+       AND (LOWER(m.name) = LOWER(?) OR LOWER(ma.username) = LOWER(?) OR LOWER(m.code) = LOWER(?))`,
+    [activeVal, cleanId, cleanId, cleanId]
+  );
+
+  for (const row of rows) {
+    const ok = await verifyPassword(password, row.password_hash);
+    if (ok) {
+      return {
+        memberId: Number(row.member_id),
+        memberName: row.name,
+        username: row.username,
+        code: row.code,
+        boundDeviceId: row.bound_device_id || '',
+        boundDeviceLabel: row.bound_device_label || '',
+        boundAt: row.bound_at || null,
+      };
+    }
+  }
+  return null;
 }
 
 const DEFAULT_ASLAB_SETTINGS: AslabSettings = {
@@ -809,12 +987,14 @@ export const aslabRepository = {
   async listPasswordResetRequests(): Promise<{
     items: PasswordResetRequestItem[];
     pendingCount: number;
+    deviceResetLogs: DeviceResetLogEntry[];
     assistants: Array<{ id: number; name: string; code: string; username: string }>;
   }> {
     const db = getDb();
     const activeVal = db.dialect === 'postgres' ? true : 1;
-    const [items, memberRows] = await Promise.all([
+    const [items, deviceState, memberRows] = await Promise.all([
       readPasswordResetRequests(),
+      readDeviceResetState(),
       db.query<{ id: number; name: string; code: string; username: string | null }>(
         `SELECT m.id, m.name, m.code, ma.username
          FROM members m
@@ -835,6 +1015,7 @@ export const aslabRepository = {
     return {
       items: sorted,
       pendingCount,
+      deviceResetLogs: deviceState.logs,
       assistants: memberRows.map((m) => ({
         id: Number(m.id),
         name: m.name,
@@ -875,18 +1056,22 @@ export const aslabRepository = {
   async createPasswordResetRequest(input: {
     name: string;
     phone: string;
-  }): Promise<{ id: string; createdAt: string }> {
+    type?: ResetRequestType;
+    previousDeviceLabel?: string | null;
+  }): Promise<{ id: string; createdAt: string; matchedMemberName: string | null }> {
     const db = getDb();
     const cleanName = input.name.trim().replace(/\s+/g, ' ').slice(0, 100);
     const cleanPhone = input.phone.trim().replace(/[^0-9+\-\s()]/g, '').slice(0, 24);
+    const reqType: ResetRequestType = input.type === 'device' ? 'device' : 'password';
     const activeVal = db.dialect === 'postgres' ? true : 1;
 
     const memberRows = await db.query<{
       id: number;
       name: string;
       username: string | null;
+      bound_device_label: string | null;
     }>(
-      `SELECT m.id, m.name, ma.username
+      `SELECT m.id, m.name, ma.username, ma.bound_device_label
        FROM members m
        LEFT JOIN member_accounts ma ON ma.member_id = m.id
        WHERE m.is_active = ?`,
@@ -913,10 +1098,18 @@ export const aslabRepository = {
     }
 
     const nowIso = new Date().toISOString();
+    const deviceLabel =
+      reqType === 'device'
+        ? (input.previousDeviceLabel || matched?.bound_device_label || '').trim().slice(0, 140) ||
+          null
+        : null;
+
     const newItem: PasswordResetRequestItem = {
       id: randomUUID(),
+      type: reqType,
       name: cleanName,
       phone: cleanPhone,
+      previousDeviceLabel: deviceLabel,
       status: 'pending',
       matchedMemberId: matched ? Number(matched.id) : null,
       matchedMemberName: matched ? matched.name : null,
@@ -928,7 +1121,200 @@ export const aslabRepository = {
     const existing = await readPasswordResetRequests();
     await writePasswordResetRequests([newItem, ...existing]);
 
-    return { id: newItem.id, createdAt: nowIso };
+    return { id: newItem.id, createdAt: nowIso, matchedMemberName: matched ? matched.name : null };
+  },
+
+  async checkMemberDeviceReset(input: {
+    name: string;
+    password: string;
+  }): Promise<DeviceResetCheckResult> {
+    const verified = await verifyMemberForDeviceReset(input.name, input.password);
+    if (!verified) {
+      throw new Error('INVALID_CREDENTIALS');
+    }
+
+    const state = await readDeviceResetState();
+    const used = state.autoCounts[String(verified.memberId)] ?? 0;
+    const remaining = Math.max(0, DEVICE_RESET_AUTO_QUOTA - used);
+
+    return {
+      memberId: verified.memberId,
+      memberName: verified.memberName,
+      username: verified.username,
+      code: verified.code,
+      isLocked: Boolean(verified.boundDeviceId),
+      boundDeviceLabel: verified.boundDeviceLabel || (verified.boundDeviceId ? 'Perangkat Terdaftar' : ''),
+      boundAt: verified.boundAt,
+      boundAtLabel: formatIsoDateTimeLabel(verified.boundAt),
+      autoResetUsed: used,
+      autoResetRemaining: remaining,
+      autoResetQuota: DEVICE_RESET_AUTO_QUOTA,
+    };
+  },
+
+  async autoResetMemberDevice(input: {
+    name: string;
+    password: string;
+  }): Promise<{
+    memberName: string;
+    username: string;
+    previousDeviceLabel: string;
+    autoResetUsed: number;
+    autoResetRemaining: number;
+    autoResetQuota: number;
+    log: DeviceResetLogEntry;
+  }> {
+    const verified = await verifyMemberForDeviceReset(input.name, input.password);
+    if (!verified) {
+      throw new Error('INVALID_CREDENTIALS');
+    }
+
+    const state = await readDeviceResetState();
+    const key = String(verified.memberId);
+    const used = state.autoCounts[key] ?? 0;
+    if (used >= DEVICE_RESET_AUTO_QUOTA) {
+      throw new Error('QUOTA_EXCEEDED');
+    }
+
+    const db = getDb();
+    await db.execute(
+      `UPDATE member_accounts
+       SET bound_device_id = '', bound_device_label = '', bound_at = NULL
+       WHERE member_id = ?`,
+      [verified.memberId]
+    );
+
+    const now = new Date();
+    const { dateLabel, timeLabel } = formatDateTimeLabelsInTz(now);
+    const previousDeviceLabel = verified.boundDeviceLabel
+      ? verified.boundDeviceLabel
+      : verified.boundDeviceId
+        ? 'Perangkat Terdaftar'
+        : 'Tidak ada perangkat terkunci';
+
+    const log: DeviceResetLogEntry = {
+      id: randomUUID(),
+      memberId: verified.memberId,
+      memberName: verified.memberName,
+      username: verified.username,
+      previousDeviceLabel,
+      resetType: 'auto',
+      createdAt: now.toISOString(),
+      dateLabel,
+      timeLabel,
+    };
+
+    const nextUsed = used + 1;
+    state.autoCounts[key] = nextUsed;
+    state.logs = [log, ...state.logs];
+    await writeDeviceResetState(state);
+
+    await systemRepository
+      .logAudit(
+        null,
+        'ASLAB_DEVICE_AUTO_RESET',
+        `${verified.code}:${verified.memberName} (${previousDeviceLabel}) [${nextUsed}/${DEVICE_RESET_AUTO_QUOTA}]`
+      )
+      .catch(() => {});
+
+    return {
+      memberName: verified.memberName,
+      username: verified.username,
+      previousDeviceLabel,
+      autoResetUsed: nextUsed,
+      autoResetRemaining: Math.max(0, DEVICE_RESET_AUTO_QUOTA - nextUsed),
+      autoResetQuota: DEVICE_RESET_AUTO_QUOTA,
+      log,
+    };
+  },
+
+  async resolveDeviceResetRequest(input: {
+    requestId: string;
+    memberId: number;
+  }): Promise<{
+    request: PasswordResetRequestItem;
+    member: { id: number; name: string; code: string; username: string };
+    log: DeviceResetLogEntry;
+  }> {
+    const existing = await readPasswordResetRequests();
+    const idx = existing.findIndex((item) => item.id === input.requestId);
+    if (idx === -1) {
+      throw new Error('RESET_REQUEST_NOT_FOUND');
+    }
+
+    const db = getDb();
+    const memberRows = await db.query<{
+      id: number;
+      name: string;
+      code: string;
+      username: string | null;
+      bound_device_label: string | null;
+      bound_device_id: string | null;
+    }>(
+      `SELECT m.id, m.name, m.code, ma.username, ma.bound_device_label, ma.bound_device_id
+       FROM members m
+       LEFT JOIN member_accounts ma ON ma.member_id = m.id
+       WHERE m.id = ? LIMIT 1`,
+      [input.memberId]
+    );
+    const memberRow = memberRows[0];
+    if (!memberRow) {
+      throw new Error('ASSISTANT_NOT_FOUND');
+    }
+
+    await db.execute(
+      `UPDATE member_accounts
+       SET bound_device_id = '', bound_device_label = '', bound_at = NULL
+       WHERE member_id = ?`,
+      [input.memberId]
+    );
+
+    const now = new Date();
+    const { dateLabel, timeLabel } = formatDateTimeLabelsInTz(now);
+    const previousDeviceLabel =
+      memberRow.bound_device_label ||
+      existing[idx].previousDeviceLabel ||
+      (memberRow.bound_device_id ? 'Perangkat Terdaftar' : 'Tidak ada perangkat terkunci');
+
+    const log: DeviceResetLogEntry = {
+      id: randomUUID(),
+      memberId: Number(memberRow.id),
+      memberName: memberRow.name,
+      username: memberRow.username || memberRow.code,
+      previousDeviceLabel,
+      resetType: 'admin',
+      createdAt: now.toISOString(),
+      dateLabel,
+      timeLabel,
+    };
+
+    const state = await readDeviceResetState();
+    state.logs = [log, ...state.logs];
+    await writeDeviceResetState(state);
+
+    const resolvedItem: PasswordResetRequestItem = {
+      ...existing[idx],
+      status: 'resolved',
+      matchedMemberId: Number(memberRow.id),
+      matchedMemberName: memberRow.name,
+      matchedUsername: memberRow.username || memberRow.code,
+      previousDeviceLabel,
+      resolvedAt: now.toISOString(),
+    };
+    const nextItems = [...existing];
+    nextItems[idx] = resolvedItem;
+    await writePasswordResetRequests(nextItems);
+
+    return {
+      request: resolvedItem,
+      member: {
+        id: Number(memberRow.id),
+        name: memberRow.name,
+        code: memberRow.code,
+        username: memberRow.username || memberRow.code,
+      },
+      log,
+    };
   },
 
   async resolvePasswordResetRequest(input: {
