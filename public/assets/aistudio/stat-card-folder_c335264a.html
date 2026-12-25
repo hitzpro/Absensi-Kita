@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stat card folder</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#171a38;color:#f2efea;font-family:'DM Sans',system-ui,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:160px 20px 60px}
+main{display:flex;flex-wrap:wrap;gap:110px 30px;justify-content:center}
+.folder{position:relative;width:300px;height:190px;perspective:800px}
+.folder.open{z-index:2}
+.back{position:absolute;inset:0;background:#1f234a;border-radius:28px}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;text-align:left}
+button:focus-visible{outline:2px solid #d4b0b0;outline-offset:3px}
+.paper{position:absolute;left:var(--l);top:34px;width:92px;height:100px;padding:9px 8px;border-radius:9px;background:#faf7f2;color:#262a4a;font-size:12px;font-weight:700;line-height:1.25;display:flex;align-items:flex-start;overflow:hidden;overflow-wrap:anywhere;box-shadow:0 3px 12px #0005;pointer-events:none;
+  transition:transform .5s cubic-bezier(.34,1.45,.64,1) var(--delay)}
+.empty{position:absolute;left:0;right:0;top:24px;text-align:center;font-size:14px;color:#c9c6e0;opacity:0;transition:opacity .25s}
+.open .empty{opacity:1}
+.open .paper{transform:translate(var(--x),var(--y)) rotate(var(--r));pointer-events:auto}
+.open .paper:hover{transform:translate(var(--x),calc(var(--y) - 10px)) rotate(var(--r));transition-delay:0s}
+.front{position:absolute;left:0;bottom:0;width:100%;height:165px;transform-origin:50% 100%;border-radius:28px;transition:transform .45s cubic-bezier(.34,1.4,.64,1)}
+.front svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.front path{fill:#272d59;stroke:#38427a;stroke-width:1.5;vector-effect:non-scaling-stroke}
+.open .front{transform:rotateX(var(--tilt,-30deg))}
+.info{position:absolute;left:28px;right:28px;top:52px;font-weight:600;font-size:15px;color:#c9c6e0}
+.info strong{display:block;font-size:46px;color:#f2efea;margin-top:8px}
+.info i{position:absolute;right:0;top:5px;width:10px;height:10px;border-radius:50%;background:var(--dot)}
+.veil{position:fixed;inset:0;background:#0d0f24d9;z-index:10;opacity:0;cursor:zoom-out}
+.fly{position:fixed;z-index:11;pointer-events:none;transition:none}
+@media (prefers-reduced-motion:reduce){.paper,.front,.empty{transition:none}}
+</style>
+</head>
+<body>
+<main id="list"></main>
+<script>
+// Ganti dengan data asli dari aplikasi
+const data=[
+ {label:'Hadir',dot:'#4ade80',names:[]},
+ {label:'Belum Hadir',dot:'#9d9ab8',names:['Andi','Budi','Citra','Dewi','Eka','Fajar']},
+ {label:'Terlambat',dot:'#fbbf24',names:[]}
+];
+const list=document.getElementById('list');
+data.forEach(d=>{
+  const n=d.names.length;
+  // Satu orang satu kertas. Lebih dari 9: 8 nama + sisanya diringkas
+  const items=n>9?[...d.names.slice(0,8),`+${n-8} lainnya`]:d.names;
+  const rows=Math.ceil(items.length/3);
+  const papers=items.map((name,i)=>{
+    const row=Math.floor(i/3), inRow=Math.min(3,items.length-row*3), col=i%3;
+    const mid=col-(inRow-1)/2;
+    const up=(rows-1-row)*42+8-(mid?0:8); // baris belakang lebih tinggi
+    return `<button class="paper" tabindex="-1" style="--l:${104+mid*88}px;--x:${mid*6}px;--y:${-34-up}px;--r:${mid*6}deg;--delay:${i*35}ms"></button>`;
+  }).join('');
+  const el=document.createElement('div');
+  el.className='folder';
+  el.innerHTML=`<div class="back"></div>${n?papers:'<span class="empty">Belum ada data</span>'}
+  <button class="front" aria-expanded="false">
+    <svg viewBox="0 0 300 165" preserveAspectRatio="none" aria-hidden="true"><path d="M0 28Q0 0 28 0H90C125 0 130 28 165 28H272Q300 28 300 56V137Q300 165 272 165H28Q0 165 0 137Z"/></svg>
+    <span class="info">${d.label}<i style="--dot:${d.dot}"></i><strong>${n}</strong></span>
+  </button>`;
+  el.querySelectorAll('.paper').forEach((p,i)=>p.textContent=items[i]);
+  if(!n)el.style.setProperty('--tilt','-45deg');
+  list.append(el);
+  let pinned=false;
+  const front=el.querySelector('.front');
+  const set=open=>{
+    el.classList.toggle('open',open);
+    front.setAttribute('aria-expanded',open);
+    el.querySelectorAll('.paper').forEach(p=>p.tabIndex=open?0:-1);
+  };
+  el.addEventListener('pointerenter',e=>e.pointerType==='mouse'&&set(true));
+  el.addEventListener('pointerleave',e=>e.pointerType==='mouse'&&!pinned&&!busy&&set(false));
+  front.onclick=()=>{pinned=!pinned;set(pinned)};
+  el.querySelectorAll('.paper').forEach(p=>p.onclick=()=>view(p));
+  el.close=()=>{pinned=false;set(false)};
+  document.addEventListener('pointerdown',e=>!busy&&!el.contains(e.target)&&el.close());
+});
+
+let busy=false;
+function view(p){
+  if(busy)return; busy=true;
+  const box=p.getBoundingClientRect(), w=p.offsetWidth, h=p.offsetHeight;
+  const left=box.left+box.width/2-w/2, top=box.top+box.height/2-h/2;
+  const k=Math.min(2.6,innerWidth*.9/w,innerHeight*.8/h);
+  const from=`rotate(${p.style.getPropertyValue('--r')})`;
+  const to=`translate(${innerWidth/2-left-w/2}px,${innerHeight/2-top-h/2}px) scale(${k})`;
+  const veil=document.createElement('button'), fly=p.cloneNode(true);
+  veil.className='veil'; veil.setAttribute('aria-label','Tutup');
+  fly.classList.add('fly'); Object.assign(fly.style,{left:left+'px',top:top+'px'});
+  document.body.append(veil,fly); p.style.visibility='hidden';
+  const opt={duration:matchMedia('(prefers-reduced-motion:reduce)').matches?0:480,easing:'cubic-bezier(.22,1,.36,1)',fill:'both'};
+  const a=fly.animate([{transform:from},{transform:to}],opt), b=veil.animate([{opacity:0},{opacity:1}],opt);
+  veil.focus();
+  const close=()=>{
+    veil.onclick=null; removeEventListener('keydown',esc);
+    a.reverse(); b.reverse();
+    a.onfinish=()=>{fly.remove();veil.remove();p.style.visibility='';busy=false;p.focus()};
+  };
+  const esc=e=>e.key==='Escape'&&close();
+  veil.onclick=close; addEventListener('keydown',esc);
+}
+</script>
+</body>
+</html>

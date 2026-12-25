@@ -123,6 +123,9 @@ interface DashboardSnapshot {
   notYetPresent: number;
   lateToday: number;
   totalActiveMembers: number;
+  presentNames?: string[];
+  notYetPresentNames?: string[];
+  lateNames?: string[];
   latestAttendanceId: number;
   latestMemberId: number;
   recent: AttendanceRow[];
@@ -308,6 +311,7 @@ function ViewModeSwitch({
 interface StatSlideItem {
   label: string;
   value: string | number;
+  names?: string[];
   showUserIcon?: boolean;
   tone?: 'success' | 'neutral' | 'warning';
 }
@@ -320,27 +324,111 @@ function getIndonesianGreeting(date = new Date()): string {
   return 'Malam';
 }
 
-function FolderStatCard({ item }: { item: StatSlideItem }) {
-  const tone = item.tone ?? 'neutral';
-  const numericValue =
-    typeof item.value === 'number'
-      ? item.value
-      : Number.isFinite(Number(item.value))
-        ? Number(item.value)
-        : 0;
-  const hasContents = numericValue > 0;
-  const [pulsePhase, setPulsePhase] = useState<0 | 1 | 2>(0);
+// Module-level guard so only one paper can zoom to center at a time
+let activeFolderZoomBusy = false;
 
-  const triggerBounce = () => {
-    setPulsePhase((prev) => (prev === 1 ? 2 : 1));
+function launchFolderPaperZoom(paperEl: HTMLButtonElement) {
+  if (activeFolderZoomBusy) return;
+  activeFolderZoomBusy = true;
+
+  const box = paperEl.getBoundingClientRect();
+  const w = paperEl.offsetWidth || box.width;
+  const h = paperEl.offsetHeight || box.height;
+  const left = box.left + box.width / 2 - w / 2;
+  const top = box.top + box.height / 2 - h / 2;
+  const k = Math.min(2.6, (window.innerWidth * 0.9) / w, (window.innerHeight * 0.8) / h);
+  const rot = paperEl.style.getPropertyValue('--oa-r') || '0deg';
+  const from = `rotate(${rot})`;
+  const to = `translate(${window.innerWidth / 2 - left - w / 2}px, ${window.innerHeight / 2 - top - h / 2}px) scale(${k})`;
+
+  const veil = document.createElement('button');
+  veil.type = 'button';
+  veil.className = 'oa-folder-veil';
+  veil.setAttribute('aria-label', 'Tutup');
+
+  const fly = paperEl.cloneNode(true) as HTMLButtonElement;
+  fly.classList.add('oa-folder-fly');
+  fly.setAttribute('tabindex', '-1');
+  fly.style.left = `${left}px`;
+  fly.style.top = `${top}px`;
+  fly.style.width = `${w}px`;
+  fly.style.height = `${h}px`;
+  fly.style.transform = from;
+
+  document.body.append(veil, fly);
+  paperEl.style.visibility = 'hidden';
+
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const opt: KeyframeAnimationOptions = {
+    duration: reduced ? 0 : 480,
+    easing: 'cubic-bezier(.22, 1, .36, 1)',
+    fill: 'both',
   };
 
-  const animClass =
-    pulsePhase === 1
-      ? 'oa-folder-bounce-a'
-      : pulsePhase === 2
-        ? 'oa-folder-bounce-b'
-        : '';
+  const a = fly.animate([{ transform: from }, { transform: to }], opt);
+  const b = veil.animate([{ opacity: 0 }, { opacity: 1 }], opt);
+  veil.focus();
+
+  const close = () => {
+    veil.onclick = null;
+    window.removeEventListener('keydown', onEsc);
+    a.reverse();
+    b.reverse();
+    a.onfinish = () => {
+      fly.remove();
+      veil.remove();
+      paperEl.style.visibility = '';
+      activeFolderZoomBusy = false;
+      paperEl.focus();
+    };
+  };
+
+  const onEsc = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') close();
+  };
+
+  veil.onclick = close;
+  window.addEventListener('keydown', onEsc);
+}
+
+function FolderStatCard({
+  item,
+  onOpenChange,
+}: {
+  item: StatSlideItem;
+  onOpenChange?: (open: boolean) => void;
+}) {
+  const tone = item.tone ?? 'neutral';
+  const names = item.names ?? [];
+  const n = names.length;
+  const paperItems = n > 9 ? [...names.slice(0, 8), `+${n - 8} lainnya`] : names;
+  const rows = Math.ceil(paperItems.length / 3);
+
+  const folderRef = useRef<HTMLDivElement | null>(null);
+  const pinnedRef = useRef(false);
+  const [isOpen, setIsOpen] = useState(false);
+
+  const setOpenState = useCallback(
+    (next: boolean) => {
+      setIsOpen(next);
+      onOpenChange?.(next);
+    },
+    [onOpenChange]
+  );
+
+  useEffect(() => {
+    const onDocPointerDown = (e: PointerEvent) => {
+      if (activeFolderZoomBusy) return;
+      if (folderRef.current && !folderRef.current.contains(e.target as Node)) {
+        if (pinnedRef.current || isOpen) {
+          pinnedRef.current = false;
+          setOpenState(false);
+        }
+      }
+    };
+    document.addEventListener('pointerdown', onDocPointerDown);
+    return () => document.removeEventListener('pointerdown', onDocPointerDown);
+  }, [isOpen, setOpenState]);
 
   const dotClass =
     tone === 'success'
@@ -351,62 +439,87 @@ function FolderStatCard({ item }: { item: StatSlideItem }) {
 
   return (
     <div
-      role="button"
-      tabIndex={0}
-      aria-label={`${item.label}: ${item.value}`}
-      onMouseEnter={triggerBounce}
-      onClick={triggerBounce}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          triggerBounce();
+      ref={folderRef}
+      style={{ ['--oa-tilt' as string]: n ? '-30deg' : '-45deg' }}
+      onPointerEnter={(e) => {
+        if (e.pointerType === 'mouse') setOpenState(true);
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType === 'mouse' && !pinnedRef.current && !activeFolderZoomBusy) {
+          setOpenState(false);
         }
       }}
-      className={`oa-folder-card ${animClass} relative select-none cursor-pointer pt-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] rounded-[22px]`}
+      className={`oa-folder ${isOpen ? 'is-open' : ''} relative h-[148px] w-full select-none`}
     >
-      <div className="relative h-[148px] w-full rounded-[22px]">
-        {/* Back folder recessed silhouette (theme-aware: light vs dark) */}
+      {/* Back folder recessed silhouette (theme-aware: light vs dark, same colors & size) */}
+      <svg
+        viewBox="0 0 320 148"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 h-full w-full"
+      >
+        <path
+          d="M0 24 C0 10.745 10.745 0 24 0 L296 0 C309.255 0 320 10.745 320 24 L320 124 C320 137.255 309.255 148 296 148 L24 148 C10.745 148 0 137.255 0 124 Z"
+          className="fill-[#e0d6ca] dark:fill-[#1d234a] transition-colors duration-200"
+        />
+      </svg>
+
+      {/* Empty label inside back pocket OR staggered popping name papers */}
+      {n === 0 ? (
+        <span className="oa-folder-empty text-[var(--color-text-muted)] dark:text-[#c9c6e0]">
+          Belum ada data
+        </span>
+      ) : (
+        paperItems.map((name, i) => {
+          const row = Math.floor(i / 3);
+          const inRow = Math.min(3, paperItems.length - row * 3);
+          const col = i % 3;
+          const mid = col - (inRow - 1) / 2;
+          const rowStep = rows === 3 ? 28 : 34;
+          const up = (rows - 1 - row) * rowStep + 14 - (mid !== 0 ? 0 : 6);
+          const rowZClass = row === 0 ? 'z-[2]' : row === 1 ? 'z-[3]' : 'z-[4]';
+
+          return (
+            <button
+              key={`${name}-${i}`}
+              type="button"
+              tabIndex={isOpen ? 0 : -1}
+              onClick={(e) => {
+                e.stopPropagation();
+                launchFolderPaperZoom(e.currentTarget);
+              }}
+              style={{
+                left: `${50 + mid * 29}%`,
+                ['--oa-x' as string]: `${mid * 6}px`,
+                ['--oa-y' as string]: `${-34 - up}px`,
+                ['--oa-r' as string]: `${mid * 6}deg`,
+                ['--oa-delay' as string]: `${i * 35}ms`,
+              }}
+              className={`oa-folder-paper-item ${rowZClass}`}
+            >
+              {name}
+            </button>
+          );
+        })
+      )}
+
+      {/* Front curved-notch folder flap — tilts open toward user on hover or tap */}
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        aria-label={`${item.label}: ${item.value}`}
+        onClick={() => {
+          const next = !pinnedRef.current;
+          pinnedRef.current = next;
+          setOpenState(next);
+        }}
+        className="oa-folder-front"
+      >
         <svg
           viewBox="0 0 320 148"
           preserveAspectRatio="none"
           aria-hidden="true"
-          className="absolute inset-0 h-full w-full pointer-events-none"
-        >
-          <path
-            d="M0 24 C0 10.745 10.745 0 24 0 L296 0 C309.255 0 320 10.745 320 24 L320 124 C320 137.255 309.255 148 296 148 L24 148 C10.745 148 0 137.255 0 124 Z"
-            className="fill-[#e0d6ca] dark:fill-[#1d234a] transition-colors duration-200"
-          />
-        </svg>
-
-        {/* Inner paper sheets — rendered ONLY when value > 0 */}
-        {hasContents && (
-          <div aria-hidden="true" className="absolute inset-x-0 -top-2.5 bottom-5 z-[2] overflow-hidden rounded-t-[16px] pointer-events-none">
-            {/* Back right paper sheet */}
-            <div
-              style={{ ['--oa-paper-rot' as string]: '4.5deg' }}
-              className="oa-folder-paper oa-folder-paper-delay absolute right-6 top-5 h-20 w-[44%] rounded-t-[10px] border border-[#dad1c7] bg-white dark:border-[#cbc4bc] dark:bg-[#f2ede7] px-3 py-2.5"
-            >
-              <div className="h-1.5 w-8 rounded-full bg-slate-200 dark:bg-slate-400/55" />
-              <div className="mt-1.5 h-1.5 w-12 rounded-full bg-slate-200/70 dark:bg-slate-400/35" />
-            </div>
-
-            {/* Front left paper sheet */}
-            <div
-              style={{ ['--oa-paper-rot' as string]: '-3.5deg' }}
-              className="oa-folder-paper absolute left-6 top-4 h-20 w-[46%] rounded-t-[10px] border border-[#d4cac0] bg-[#ffffff] dark:border-[#c8c0b8] dark:bg-[#fbf8f4] px-3 py-2.5"
-            >
-              <div className="h-1.5 w-10 rounded-full bg-slate-200 dark:bg-slate-400/60" />
-              <div className="mt-1.5 h-1.5 w-14 rounded-full bg-slate-200/70 dark:bg-slate-400/35" />
-            </div>
-          </div>
-        )}
-
-        {/* Front curved-notch folder pocket (matches reference silhouette, NO tab labels) */}
-        <svg
-          viewBox="0 0 320 148"
-          preserveAspectRatio="none"
-          aria-hidden="true"
-          className="absolute inset-0 z-[5] h-full w-full pointer-events-none"
+          className="pointer-events-none absolute inset-0 h-full w-full"
         >
           <path
             d="M0 44 C0 30.745 10.745 20 24 20 L100 20 C128 20 142 42 172 42 L296 42 C309.255 42 320 52.745 320 66 L320 124 C320 137.255 309.255 148 296 148 L24 148 C10.745 148 0 137.255 0 124 Z"
@@ -435,23 +548,32 @@ function FolderStatCard({ item }: { item: StatSlideItem }) {
             )}
           </div>
         </div>
-      </div>
+      </button>
     </div>
   );
 }
 
 function StatsCarousel({ items }: { items: StatSlideItem[] }) {
+  const [openLabel, setOpenLabel] = useState<string | null>(null);
+
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-5 pt-1">
-      {items.map((item, idx) => (
-        <div
-          key={item.label}
-          style={{ animationDelay: `${Math.min(idx * 45, 180)}ms` }}
-          className="oa-row-stagger"
-        >
-          <FolderStatCard item={item} />
-        </div>
-      ))}
+    <div className="relative z-20 grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-5 pt-2">
+      {items.map((item) => {
+        const active = openLabel === item.label;
+        return (
+          <div key={item.label} className={`relative ${active ? 'z-30' : 'z-10'}`}>
+            <FolderStatCard
+              item={item}
+              onOpenChange={(open) => {
+                setOpenLabel((prev) => {
+                  if (open) return item.label;
+                  return prev === item.label ? null : prev;
+                });
+              }}
+            />
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -919,9 +1041,34 @@ export function DashboardWireframe({
       {draftTheme.showDashboardKpi && (
         <StatsCarousel
           items={[
-            { label: 'Hadir', value: snapshot ? snapshot.presentToday : '—', tone: 'success' },
-            { label: 'Belum Hadir', value: snapshot ? snapshot.notYetPresent : '—', tone: 'neutral' },
-            { label: 'Terlambat', value: snapshot ? snapshot.lateToday : '—', tone: 'warning' },
+            {
+              label: 'Hadir',
+              value: snapshot ? snapshot.presentToday : '—',
+              names:
+                snapshot?.presentNames ??
+                Array.from(new Set((snapshot?.recent ?? []).map((r) => r.memberName))).filter(Boolean),
+              tone: 'success',
+            },
+            {
+              label: 'Belum Hadir',
+              value: snapshot ? snapshot.notYetPresent : '—',
+              names: snapshot?.notYetPresentNames ?? [],
+              tone: 'neutral',
+            },
+            {
+              label: 'Terlambat',
+              value: snapshot ? snapshot.lateToday : '—',
+              names:
+                snapshot?.lateNames ??
+                Array.from(
+                  new Set(
+                    (snapshot?.recent ?? [])
+                      .filter((r) => r.status === 'late')
+                      .map((r) => r.memberName)
+                  )
+                ).filter(Boolean),
+              tone: 'warning',
+            },
           ]}
         />
       )}
@@ -3110,9 +3257,24 @@ export function ReportsWireframe() {
       {report && (
         <StatsCarousel
           items={[
-            { label: 'Anggota Aktif', value: report.totals.activeMembers, showUserIcon: true },
-            { label: 'Total Hadir', value: report.totals.totalPresent, showUserIcon: true },
-            { label: 'Terlambat', value: report.totals.totalLate, showUserIcon: true },
+            {
+              label: 'Anggota Aktif',
+              value: report.totals.activeMembers,
+              names: report.items.filter((m) => m.isActive).map((m) => m.name),
+              showUserIcon: true,
+            },
+            {
+              label: 'Total Hadir',
+              value: report.totals.totalPresent,
+              names: report.items.filter((m) => m.presentDays > 0).map((m) => m.name),
+              showUserIcon: true,
+            },
+            {
+              label: 'Terlambat',
+              value: report.totals.totalLate,
+              names: report.items.filter((m) => m.lateDays > 0).map((m) => m.name),
+              showUserIcon: true,
+            },
           ]}
         />
       )}

@@ -48,6 +48,9 @@ export interface DashboardSnapshot {
   notYetPresent: number;
   lateToday: number;
   totalActiveMembers: number;
+  presentNames: string[];
+  notYetPresentNames: string[];
+  lateNames: string[];
   latestAttendanceId: number;
   latestMemberId: number;
   recent: AttendanceListRow[];
@@ -777,18 +780,22 @@ export const attendanceRepository = {
       recentRows,
       scheduleLookup,
     ] = await Promise.all([
-      db.query<{ total: number | string }>(
-        'SELECT COUNT(*) AS total FROM members WHERE is_active = ?',
+      db.query<{ id: number; name: string }>(
+        'SELECT id, name FROM members WHERE is_active = ? ORDER BY name ASC',
         [activeVal]
       ),
       db.query<{
         member_id: number;
+        member_name: string;
         date: string;
         check_in_at: string;
         status: string;
         note: string | null;
       }>(
-        'SELECT member_id, date, check_in_at, status, note FROM attendances WHERE date = ?',
+        `SELECT a.member_id, m.name AS member_name, a.date, a.check_in_at, a.status, a.note
+         FROM attendances a
+         INNER JOIN members m ON m.id = a.member_id
+         WHERE a.date = ?`,
         [nowInfo.isoDate]
       ),
       db.query<{ latest_id: number | string | null }>(
@@ -821,11 +828,48 @@ export const attendanceRepository = {
       loadScheduleLateLookup(),
     ]);
 
-    const totalActiveMembers = Number(activeMembersRows[0]?.total ?? 0);
+    const activeMembers = activeMembersRows.map((m) => ({
+      id: Number(m.id),
+      name: String(m.name || '').trim(),
+    }));
+    const totalActiveMembers = activeMembers.length;
     const presentToday = todayRows.length;
-    const lateToday = todayRows.filter(
-      (r) => resolveScheduleAwareStatus(r, scheduleLookup) === 'late'
-    ).length;
+
+    const presentMemberIds = new Set<number>();
+    const presentNamesSet = new Set<string>();
+    const presentNames: string[] = [];
+    const lateNamesSet = new Set<string>();
+    const lateNames: string[] = [];
+
+    let lateToday = 0;
+    for (const r of todayRows) {
+      const mId = Number(r.member_id);
+      const mName = String(r.member_name || '').trim();
+      presentMemberIds.add(mId);
+      if (mName) {
+        const key = mName.toLowerCase();
+        if (!presentNamesSet.has(key)) {
+          presentNamesSet.add(key);
+          presentNames.push(mName);
+        }
+      }
+      if (resolveScheduleAwareStatus(r, scheduleLookup) === 'late') {
+        lateToday += 1;
+        if (mName) {
+          const key = mName.toLowerCase();
+          if (!lateNamesSet.has(key)) {
+            lateNamesSet.add(key);
+            lateNames.push(mName);
+          }
+        }
+      }
+    }
+
+    presentNames.sort((a, b) => a.localeCompare(b, 'id', { sensitivity: 'base' }));
+    lateNames.sort((a, b) => a.localeCompare(b, 'id', { sensitivity: 'base' }));
+    const notYetPresentNames = activeMembers
+      .filter((m) => !presentMemberIds.has(m.id) && m.name.length > 0)
+      .map((m) => m.name);
 
     return {
       todayDate: nowInfo.isoDate,
@@ -834,6 +878,9 @@ export const attendanceRepository = {
       notYetPresent: Math.max(0, totalActiveMembers - presentToday),
       lateToday,
       totalActiveMembers,
+      presentNames,
+      notYetPresentNames,
+      lateNames,
       latestAttendanceId: Number(maxAttendanceRows[0]?.latest_id ?? 0),
       latestMemberId: Number(maxMemberRows[0]?.latest_id ?? 0),
       recent: recentRows.map((r) =>
