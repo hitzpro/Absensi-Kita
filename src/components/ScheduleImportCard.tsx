@@ -7,7 +7,9 @@ import {
   type ChangeEvent,
   type DragEvent,
   type FormEvent,
+  type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowRightLeft,
   ChevronDown,
@@ -179,15 +181,42 @@ export function ScheduleImportCard({
   const [editingShiftMembers, setEditingShiftMembers] = useState<ManualMemberDraft[]>([]);
   const [savingShiftEdit, setSavingShiftEdit] = useState(false);
 
-  // Drag & Drop state (shift card swap OR assistant drag between shifts)
-  const [dragPayload, setDragPayload] = useState<
-    | { kind: 'shift'; dayKey: ScheduleDayKey; shiftNumber: number }
-    | { kind: 'slot'; dayKey: ScheduleDayKey; slotId: number; fromShift: number; memberName: string }
-    | null
-  >(null);
+  // Pointer-based Drag & Drop state (floating ghost + drop place preview + swap confirm modal)
+  interface PointerDragState {
+    kind: 'shift' | 'slot';
+    dayKey: ScheduleDayKey;
+    sourceShift: number;
+    slotId?: number;
+    memberName?: string;
+    memberCount?: number;
+    startX: number;
+    startY: number;
+    x: number;
+    y: number;
+    active: boolean;
+  }
+  const [pointerDrag, setPointerDrag] = useState<PointerDragState | null>(null);
+  const pointerDragRef = useRef<PointerDragState | null>(null);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
+  const dropTargetRef = useRef<{ cardKey: string; dayKey: ScheduleDayKey; shiftNumber: number } | null>(null);
+  const [pendingSwap, setPendingSwap] = useState<{
+    dayKey: ScheduleDayKey;
+    sourceShift: number;
+    targetShift: number;
+  } | null>(null);
   const [swapAnimatingShifts, setSwapAnimatingShifts] = useState<Record<string, number>>({});
   const [dndBusy, setDndBusy] = useState(false);
+  const dropSlotFnRef = useRef<
+    | ((
+        dayKey: ScheduleDayKey,
+        slotId: number,
+        fromShift: number,
+        memberName: string,
+        targetShift: number
+      ) => Promise<void>)
+    | null
+  >(null);
+  const isPointerDragging = Boolean(pointerDrag);
 
   // Excel import modal state
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -719,6 +748,171 @@ export function ScheduleImportCard({
     }
   };
 
+  dropSlotFnRef.current = handleDropSlotOnShift;
+
+  const isNoDragTarget = (target: EventTarget | null) => {
+    if (!(target instanceof HTMLElement)) return false;
+    return Boolean(target.closest('button, select, input, a, [data-no-drag]'));
+  };
+
+  const startShiftPointerDrag = (
+    e: ReactPointerEvent<HTMLElement>,
+    dayKey: ScheduleDayKey,
+    shiftNumber: number,
+    memberCount: number
+  ) => {
+    if (dndBusy || e.button !== 0 || isNoDragTarget(e.target)) return;
+    const next: PointerDragState = {
+      kind: 'shift',
+      dayKey,
+      sourceShift: shiftNumber,
+      memberCount,
+      startX: e.clientX,
+      startY: e.clientY,
+      x: e.clientX,
+      y: e.clientY,
+      active: false,
+    };
+    pointerDragRef.current = next;
+    dropTargetRef.current = null;
+    setPointerDrag(next);
+  };
+
+  const startSlotPointerDrag = (
+    e: ReactPointerEvent<HTMLElement>,
+    dayKey: ScheduleDayKey,
+    slotId: number,
+    fromShift: number,
+    memberName: string
+  ) => {
+    if (dndBusy || e.button !== 0 || isNoDragTarget(e.target)) return;
+    e.stopPropagation();
+    const next: PointerDragState = {
+      kind: 'slot',
+      dayKey,
+      sourceShift: fromShift,
+      slotId,
+      memberName,
+      startX: e.clientX,
+      startY: e.clientY,
+      x: e.clientX,
+      y: e.clientY,
+      active: false,
+    };
+    pointerDragRef.current = next;
+    dropTargetRef.current = null;
+    setPointerDrag(next);
+  };
+
+  useEffect(() => {
+    if (!isPointerDragging) return;
+
+    const findDropZone = (
+      clientX: number,
+      clientY: number,
+      cur: PointerDragState
+    ): { cardKey: string; dayKey: ScheduleDayKey; shiftNumber: number } | null => {
+      const zones = document.querySelectorAll<HTMLElement>('[data-shift-drop-zone]');
+      for (const el of zones) {
+        const rect = el.getBoundingClientRect();
+        if (
+          clientX >= rect.left &&
+          clientX <= rect.right &&
+          clientY >= rect.top &&
+          clientY <= rect.bottom
+        ) {
+          const raw = el.dataset.shiftDropZone || '';
+          const [zDay, zShiftStr] = raw.split(':');
+          const zShift = Number(zShiftStr);
+          const cardKey = el.dataset.dropCardKey || '';
+          if (zDay === cur.dayKey && zShift >= 1 && zShift <= 5 && zShift !== cur.sourceShift) {
+            return { cardKey, dayKey: zDay as ScheduleDayKey, shiftNumber: zShift };
+          }
+          return null;
+        }
+      }
+      return null;
+    };
+
+    const prevUserSelect = document.body.style.userSelect;
+    const prevCursor = document.body.style.cursor;
+
+    const onMove = (ev: globalThis.PointerEvent) => {
+      const cur = pointerDragRef.current;
+      if (!cur) return;
+      const dist = Math.hypot(ev.clientX - cur.startX, ev.clientY - cur.startY);
+      const becameActive = cur.active || dist >= 6;
+      if (!becameActive) return;
+
+      if (!cur.active) {
+        document.body.style.userSelect = 'none';
+        document.body.style.cursor = 'grabbing';
+        setOpenMenuKey(null);
+      }
+
+      const updated: PointerDragState = {
+        ...cur,
+        x: ev.clientX,
+        y: ev.clientY,
+        active: true,
+      };
+      pointerDragRef.current = updated;
+      setPointerDrag(updated);
+
+      const zone = findDropZone(ev.clientX, ev.clientY, updated);
+      dropTargetRef.current = zone;
+      setDropTargetKey(zone ? zone.cardKey : null);
+    };
+
+    const finishDrag = () => {
+      const cur = pointerDragRef.current;
+      const target = dropTargetRef.current;
+      pointerDragRef.current = null;
+      dropTargetRef.current = null;
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = prevCursor;
+      setPointerDrag(null);
+      setDropTargetKey(null);
+
+      if (!cur || !cur.active || !target) return;
+      if (target.dayKey !== cur.dayKey || target.shiftNumber === cur.sourceShift) return;
+
+      if (cur.kind === 'shift') {
+        setPendingSwap({
+          dayKey: cur.dayKey,
+          sourceShift: cur.sourceShift,
+          targetShift: target.shiftNumber,
+        });
+      } else if (cur.kind === 'slot' && cur.slotId != null && cur.memberName) {
+        void dropSlotFnRef.current?.(
+          cur.dayKey,
+          cur.slotId,
+          cur.sourceShift,
+          cur.memberName,
+          target.shiftNumber
+        );
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', finishDrag);
+    window.addEventListener('pointercancel', finishDrag);
+    return () => {
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = prevCursor;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', finishDrag);
+      window.removeEventListener('pointercancel', finishDrag);
+    };
+  }, [isPointerDragging]);
+
+  const handleConfirmSwapShifts = async () => {
+    if (!pendingSwap) return;
+    const { dayKey, sourceShift, targetShift } = pendingSwap;
+    setPendingSwap(null);
+    await handleSwapShifts(dayKey, sourceShift, targetShift);
+  };
+
   const handleSaveMoveShift = async (e: FormEvent) => {
     e.preventDefault();
     if (!moveSlot) return;
@@ -1000,7 +1194,11 @@ export function ScheduleImportCard({
   const renderSlotActionMenu = (slot: StoredScheduleSlot, menuKey: string) => {
     const isOpen = openMenuKey === menuKey;
     return (
-      <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="relative shrink-0"
+        data-no-drag="true"
+        onClick={(e) => e.stopPropagation()}
+      >
         <button
           type="button"
           onClick={() => setOpenMenuKey((cur) => (cur === menuKey ? null : menuKey))}
@@ -1071,154 +1269,141 @@ export function ScheduleImportCard({
     slotsByShift: Map<number, StoredScheduleSlot[]>,
     dayKey: ScheduleDayKey,
     prefix: string
-  ) => (
-    <div key={prefix} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-left">
-      {[1, 2, 3, 4, 5].map((sn, idx) => {
-        const members = slotsByShift.get(sn) || [];
-        const cardKey = `${prefix}:card:${sn}`;
-        const isDropTarget = dropTargetKey === cardKey;
-        const swapToken = swapAnimatingShifts[`${dayKey}:${sn}`] || 0;
-        const isBeingDragged =
-          dragPayload?.kind === 'shift' &&
-          dragPayload.dayKey === dayKey &&
-          dragPayload.shiftNumber === sn;
+  ) => {
+    const activeDrag = pointerDrag?.active ? pointerDrag : null;
 
-        return (
-          <div
-            key={`${sn}-${swapToken}`}
-            draggable={!dndBusy}
-            onDragStart={(e) => {
-              e.dataTransfer.effectAllowed = 'move';
-              e.dataTransfer.setData('text/plain', `shift:${dayKey}:${sn}`);
-              setDragPayload({ kind: 'shift', dayKey, shiftNumber: sn });
-            }}
-            onDragEnd={() => {
-              setDragPayload(null);
-              setDropTargetKey(null);
-            }}
-            onDragOver={(e) => {
-              if (!dragPayload || dragPayload.dayKey !== dayKey) return;
-              if (dragPayload.kind === 'shift' && dragPayload.shiftNumber === sn) return;
-              if (dragPayload.kind === 'slot' && dragPayload.fromShift === sn) return;
-              e.preventDefault();
-              e.dataTransfer.dropEffect = 'move';
-              if (dropTargetKey !== cardKey) setDropTargetKey(cardKey);
-            }}
-            onDragLeave={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                setDropTargetKey((cur) => (cur === cardKey ? null : cur));
-              }
-            }}
-            onDrop={(e) => {
-              e.preventDefault();
-              const current = dragPayload;
-              setDragPayload(null);
-              setDropTargetKey(null);
-              if (!current || current.dayKey !== dayKey) return;
-              if (current.kind === 'shift') {
-                void handleSwapShifts(dayKey, current.shiftNumber, sn);
-              } else if (current.kind === 'slot') {
-                void handleDropSlotOnShift(
-                  dayKey,
-                  current.slotId,
-                  current.fromShift,
-                  current.memberName,
-                  sn
-                );
-              }
-            }}
-            style={swapToken ? undefined : { animationDelay: `${Math.min(idx * 30, 200)}ms` }}
-            className={`${swapToken ? 'oa-smart-pop' : 'oa-row-stagger'} rounded-[var(--radius-md)] border p-3 space-y-2 transition-all duration-150 ${
-              isDropTarget
-                ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/5 ring-2 ring-[var(--color-accent)]/25 scale-[1.01]'
-                : isBeingDragged
-                  ? 'opacity-50 border-dashed border-[var(--color-accent)] bg-[var(--color-surface-muted)]'
-                  : 'border-[var(--color-border)] bg-[var(--color-bg)]'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[var(--color-border)]">
-              <div className="flex items-center gap-1 min-w-0 cursor-grab active:cursor-grabbing">
-                <GripVertical
-                  className="w-3.5 h-3.5 text-[var(--color-text-subtle)] shrink-0"
-                  aria-hidden="true"
-                />
-                <span className="text-xs font-bold text-[var(--color-text)] truncate">
-                  Shift {sn}
-                </span>
+    return (
+      <div
+        key={prefix}
+        className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-left ${
+          activeDrag ? 'select-none' : ''
+        }`}
+      >
+        {[1, 2, 3, 4, 5].map((sn, idx) => {
+          const members = slotsByShift.get(sn) || [];
+          const cardKey = `${prefix}:card:${sn}`;
+          const isDropTarget = Boolean(activeDrag) && dropTargetKey === cardKey;
+          const swapToken = swapAnimatingShifts[`${dayKey}:${sn}`] || 0;
+          const isBeingDragged =
+            activeDrag?.kind === 'shift' &&
+            activeDrag.dayKey === dayKey &&
+            activeDrag.sourceShift === sn;
+          const isShiftDropTarget = isDropTarget && activeDrag?.kind === 'shift';
+          const isSlotDropTarget = isDropTarget && activeDrag?.kind === 'slot';
+
+          return (
+            <div
+              key={`${sn}-${swapToken}`}
+              data-shift-drop-zone={`${dayKey}:${sn}`}
+              data-drop-card-key={cardKey}
+              style={swapToken ? undefined : { animationDelay: `${Math.min(idx * 30, 200)}ms` }}
+              className={`${swapToken ? 'oa-smart-pop' : 'oa-row-stagger'} rounded-[var(--radius-md)] border p-3 space-y-2 transition-all duration-150 ${
+                isDropTarget
+                  ? 'border-dashed border-2 border-[var(--color-accent)] bg-[var(--color-accent)]/[0.06] ring-2 ring-[var(--color-accent)]/20 scale-[1.015] shadow-md'
+                  : isBeingDragged
+                    ? 'opacity-45 border-dashed border-[var(--color-accent)] bg-[var(--color-surface-muted)] scale-[0.98]'
+                    : 'border-[var(--color-border)] bg-[var(--color-bg)]'
+              }`}
+            >
+              <div
+                onPointerDown={(e) => startShiftPointerDrag(e, dayKey, sn, members.length)}
+                className="flex items-center justify-between gap-2 pb-1.5 border-b border-[var(--color-border)] cursor-grab active:cursor-grabbing"
+                title={`Seret untuk menukar posisi Shift ${sn}`}
+              >
+                <div className="flex items-center gap-1 min-w-0">
+                  <GripVertical
+                    className="w-3.5 h-3.5 text-[var(--color-text-subtle)] shrink-0 touch-none"
+                    aria-hidden="true"
+                  />
+                  <span className="text-xs font-bold text-[var(--color-text)] truncate">
+                    Shift {sn}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="text-[10px] font-mono text-[var(--color-text-subtle)]">
+                    {SHIFT_TIMES[sn]}
+                  </span>
+                  <button
+                    type="button"
+                    data-no-drag="true"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openEditShiftModal(dayKey, sn);
+                    }}
+                    title={`Edit Shift ${sn}`}
+                    aria-label={`Edit Shift ${sn}`}
+                    className="oa-press inline-flex items-center justify-center w-6 h-6 rounded-[var(--radius-sm)] text-[var(--color-text-muted)] hover:text-[var(--color-accent)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
+                  >
+                    <PencilLine className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <span className="text-[10px] font-mono text-[var(--color-text-subtle)]">
-                  {SHIFT_TIMES[sn]}
-                </span>
-                <button
-                  type="button"
-                  draggable={false}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openEditShiftModal(dayKey, sn);
-                  }}
-                  title={`Edit Shift ${sn}`}
-                  aria-label={`Edit Shift ${sn}`}
-                  className="oa-press inline-flex items-center justify-center w-6 h-6 rounded-[var(--radius-sm)] text-[var(--color-text-muted)] hover:text-[var(--color-accent)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
-                >
-                  <PencilLine className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-            {members.length === 0 ? (
-              <p className="text-[11px] text-[var(--color-text-subtle)] py-1">
-                {isDropTarget ? 'Lepas di sini untuk memindahkan' : 'Belum ada jadwal'}
-              </p>
-            ) : (
-              <ul className="space-y-1.5">
-                {members.map((slot) => {
-                  const isSlotDragged =
-                    dragPayload?.kind === 'slot' && dragPayload.slotId === slot.id;
-                  return (
-                    <li
-                      key={slot.id}
-                      draggable={!dndBusy}
-                      onDragStart={(e) => {
-                        e.stopPropagation();
-                        e.dataTransfer.effectAllowed = 'move';
-                        e.dataTransfer.setData('text/plain', `slot:${slot.id}`);
-                        setDragPayload({
-                          kind: 'slot',
-                          dayKey,
-                          slotId: slot.id,
-                          fromShift: sn,
-                          memberName: slot.memberName,
-                        });
-                      }}
-                      onDragEnd={(e) => {
-                        e.stopPropagation();
-                        setDragPayload(null);
-                        setDropTargetKey(null);
-                      }}
-                      className={`flex items-center justify-between gap-1.5 text-xs rounded-[var(--radius-sm)] px-1 py-0.5 -mx-1 hover:bg-[var(--color-surface-muted)]/70 transition-colors cursor-grab active:cursor-grabbing ${
-                        isSlotDragged ? 'opacity-40' : ''
-                      }`}
-                    >
-                      <span className="flex items-center gap-1 min-w-0 flex-1">
-                        <GripVertical
-                          className="w-3 h-3 text-[var(--color-text-subtle)]/70 shrink-0"
-                          aria-hidden="true"
-                        />
-                        <span className="font-medium text-[var(--color-text)] truncate">
-                          {slot.memberName}
+
+              {/* Place preview banner when dragging another Shift card over this card */}
+              {isShiftDropTarget && activeDrag && (
+                <div className="flex items-center gap-2 rounded-[var(--radius-sm)] border border-dashed border-[var(--color-accent)] bg-[var(--color-surface)] px-2.5 py-2 text-[11px] font-semibold text-[var(--color-accent)]">
+                  <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Lepas untuk menukar dengan Shift {activeDrag.sourceShift}</span>
+                </div>
+              )}
+
+              {members.length === 0 ? (
+                isSlotDropTarget && activeDrag?.memberName ? (
+                  <div className="flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-dashed border-[var(--color-accent)] bg-[var(--color-accent)]/10 px-2 py-1.5 text-xs font-medium text-[var(--color-accent)]">
+                    <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{activeDrag.memberName}</span>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-[var(--color-text-subtle)] py-1">
+                    Belum ada jadwal
+                  </p>
+                )
+              ) : (
+                <ul className="space-y-1.5">
+                  {members.map((slot) => {
+                    const isSlotDragged =
+                      activeDrag?.kind === 'slot' && activeDrag.slotId === slot.id;
+                    return (
+                      <li
+                        key={slot.id}
+                        onPointerDown={(e) =>
+                          startSlotPointerDrag(e, dayKey, slot.id, sn, slot.memberName)
+                        }
+                        className={`flex items-center justify-between gap-1.5 text-xs rounded-[var(--radius-sm)] px-1 py-0.5 -mx-1 transition-all cursor-grab active:cursor-grabbing ${
+                          isSlotDragged
+                            ? 'opacity-35 border border-dashed border-[var(--color-accent)]/60 bg-[var(--color-surface-muted)]'
+                            : 'border border-transparent hover:bg-[var(--color-surface-muted)]/70'
+                        }`}
+                      >
+                        <span className="flex items-center gap-1 min-w-0 flex-1">
+                          <GripVertical
+                            className="w-3 h-3 text-[var(--color-text-subtle)]/70 shrink-0 touch-none"
+                            aria-hidden="true"
+                          />
+                          <span className="font-medium text-[var(--color-text)] truncate">
+                            {slot.memberName}
+                          </span>
                         </span>
-                      </span>
-                      {renderSlotActionMenu(slot, `${prefix}:${slot.id}`)}
+                        {renderSlotActionMenu(slot, `${prefix}:${slot.id}`)}
+                      </li>
+                    );
+                  })}
+
+                  {/* Place preview row when dragging an assistant into this non-empty shift */}
+                  {isSlotDropTarget && activeDrag?.memberName && (
+                    <li className="flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-dashed border-[var(--color-accent)] bg-[var(--color-accent)]/10 px-2 py-1 text-xs font-medium text-[var(--color-accent)]">
+                      <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{activeDrag.memberName}</span>
                     </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
+                  )}
+                </ul>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-4">
@@ -1779,43 +1964,59 @@ export function ScheduleImportCard({
           onSubmit={(e) => void handleSaveShiftEdit(e)}
           className="space-y-3 text-left"
         >
-          <datalist id="single-shift-aslab-names">
-            {allAssistantNames.map((name) => (
-              <option key={name} value={name} />
-            ))}
-          </datalist>
-
           <div className="space-y-2 max-h-[45vh] overflow-y-auto pr-0.5">
-            {editingShiftMembers.map((member, mIdx) => (
-              <div key={member.uid} className="flex items-center gap-2">
-                <input
-                  type="text"
-                  list="single-shift-aslab-names"
-                  value={member.name}
-                  onChange={(e) =>
-                    setEditingShiftMembers((prev) =>
-                      prev.map((m) => (m.uid === member.uid ? { ...m, name: e.target.value } : m))
-                    )
-                  }
-                  placeholder={`Pilih atau ketik asisten ${mIdx + 1}`}
-                  className="flex-1 min-w-0 h-9 px-3 text-xs rounded-[var(--radius-sm)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    setEditingShiftMembers((prev) => {
-                      if (prev.length <= 1) return [{ uid: makeUid(), name: '' }];
-                      return prev.filter((m) => m.uid !== member.uid);
-                    })
-                  }
-                  title="Hapus asisten dari shift"
-                  aria-label="Hapus asisten dari shift"
-                  className="oa-press inline-flex items-center justify-center w-9 h-9 rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)] shrink-0 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-              </div>
-            ))}
+            {editingShiftMembers.map((member) => {
+              const trimmedCurrent = member.name.trim().toLowerCase();
+              const selectedInOtherRows = new Set(
+                editingShiftMembers
+                  .filter((other) => other.uid !== member.uid)
+                  .map((other) => other.name.trim().toLowerCase())
+                  .filter(Boolean)
+              );
+              const isLegacyName =
+                trimmedCurrent.length > 0 &&
+                !allAssistantNames.some((n) => n.toLowerCase() === trimmedCurrent);
+
+              return (
+                <div key={member.uid} className="flex items-center gap-2">
+                  <select
+                    value={member.name}
+                    onChange={(e) =>
+                      setEditingShiftMembers((prev) =>
+                        prev.map((m) => (m.uid === member.uid ? { ...m, name: e.target.value } : m))
+                      )
+                    }
+                    className="flex-1 min-w-0 h-9 px-3 text-xs rounded-[var(--radius-sm)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] cursor-pointer"
+                  >
+                    <option value="">-- Pilih asisten --</option>
+                    {isLegacyName && <option value={member.name}>{member.name}</option>}
+                    {allAssistantNames.map((name) => {
+                      const isTaken = selectedInOtherRows.has(name.toLowerCase());
+                      return (
+                        <option key={name} value={name} disabled={isTaken}>
+                          {name}
+                          {isTaken ? ' (sudah dipilih)' : ''}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingShiftMembers((prev) => {
+                        if (prev.length <= 1) return [{ uid: makeUid(), name: '' }];
+                        return prev.filter((m) => m.uid !== member.uid);
+                      })
+                    }
+                    title="Hapus asisten dari shift"
+                    aria-label="Hapus asisten dari shift"
+                    className="oa-press inline-flex items-center justify-center w-9 h-9 rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)] shrink-0 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
 
           <Button
@@ -2057,6 +2258,81 @@ export function ScheduleImportCard({
           </p>
         </div>
       </Modal>
+
+      {/* Confirmation Modal: Swap Shift Schedules */}
+      <Modal
+        open={Boolean(pendingSwap)}
+        variant="info"
+        mode="dialog"
+        onClose={() => setPendingSwap(null)}
+        title="Konfirmasi Tukar Jadwal"
+        description={
+          pendingSwap
+            ? `Jadwal hari ${DAY_LABELS[pendingSwap.dayKey]}`
+            : undefined
+        }
+        footer={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setPendingSwap(null)}>
+              Batal
+            </Button>
+            <Button size="sm" loading={dndBusy} onClick={() => void handleConfirmSwapShifts()}>
+              <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              Ya, Tukar Shift
+            </Button>
+          </>
+        }
+      >
+        {pendingSwap && (
+          <p className="text-sm text-[var(--color-text)] leading-relaxed text-left">
+            Apakah jadwal <strong>Shift {pendingSwap.sourceShift}</strong> mau ditukar dengan jadwal{' '}
+            <strong>Shift {pendingSwap.targetShift}</strong>?
+          </p>
+        )}
+      </Modal>
+
+      {/* Floating Drag Ghost Preview (rendered into body so transformed parents never clip/offset it) */}
+      {pointerDrag?.active &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            style={{
+              left: pointerDrag.x,
+              top: pointerDrag.y,
+            }}
+            className="fixed z-[120] pointer-events-none -translate-x-1/2 -translate-y-1/2 rotate-[2deg] scale-[1.03]"
+          >
+            {pointerDrag.kind === 'shift' ? (
+              <div className="w-56 rounded-[var(--radius-md)] border-2 border-[var(--color-accent)] bg-[var(--color-surface)] px-3.5 py-2.5 shadow-2xl">
+                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[var(--color-border)]">
+                  <span className="flex items-center gap-1.5 text-xs font-bold text-[var(--color-text)]">
+                    <GripVertical className="w-3.5 h-3.5 text-[var(--color-accent)]" aria-hidden="true" />
+                    Shift {pointerDrag.sourceShift}
+                  </span>
+                  <span className="text-[10px] font-mono text-[var(--color-text-muted)]">
+                    {SHIFT_TIMES[pointerDrag.sourceShift]}
+                  </span>
+                </div>
+                <p className="pt-1.5 text-[11px] font-medium text-[var(--color-text-muted)]">
+                  {pointerDrag.memberCount ?? 0} asisten terdaftar
+                </p>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 rounded-[var(--radius-md)] border-2 border-[var(--color-accent)] bg-[var(--color-surface)] px-3 py-2 shadow-2xl min-w-[160px]">
+                <GripVertical className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[var(--color-text)] truncate">
+                    {pointerDrag.memberName}
+                  </p>
+                  <p className="text-[10px] text-[var(--color-text-muted)]">
+                    Dari Shift {pointerDrag.sourceShift}
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

@@ -132,6 +132,55 @@
   --focus-ring: 0 0 0 2px #f4f0eb, 0 0 0 4px #1a1d46;
 }
 
+/* Official Mode Aslab Dark Palette (Auto 18:00–06:00 or Manual Toggle) */
+:root[data-aslab-theme="true"].dark {
+  --color-surface: #0e1126;
+  --color-bg: #161a36;
+  --color-surface-elevated: #1b2042;
+  --color-surface-muted: #222850;
+  --color-blush: #d5b0b0;
+  --color-secondary: #9898c0;
+
+  --color-text: #f4f0eb;
+  --color-text-muted: #cbc7de;
+  --color-text-subtle: #9794b5;
+  --color-border: #2c325c;
+  --color-border-strong: #d5b0b0;
+
+  --color-h1: #f4f0eb;
+  --color-h2: #f4f0eb;
+  --color-h3: #e7e2dd;
+  --color-h4: #cbc7de;
+  --color-h5: #cbc7de;
+  --color-h6: #9794b5;
+
+  --color-accent: #d5b0b0;
+  --color-accent-hover: #e3c4c4;
+  --color-accent-text: #161a36;
+
+  --color-success: #4ade80;
+  --color-success-bg: #0f2c22;
+  --color-success-soft: #0f2c22;
+  --color-success-border: #1e5740;
+
+  --color-warning: #fbbf24;
+  --color-warning-bg: #32240d;
+  --color-warning-soft: #32240d;
+  --color-warning-border: #694b16;
+
+  --color-danger: #fb7185;
+  --color-danger-bg: #361724;
+  --color-danger-soft: #361724;
+  --color-danger-border: #702843;
+
+  --color-info: #a5b4fc;
+  --color-info-bg: #1c2247;
+  --color-info-soft: #1c2247;
+  --color-info-border: #37417c;
+
+  --focus-ring: 0 0 0 2px #161a36, 0 0 0 4px #d5b0b0;
+}
+
 .dark:not([data-aslab-theme="true"]) {
   --color-bg: #0b1120;
   --color-surface: #0f172a;

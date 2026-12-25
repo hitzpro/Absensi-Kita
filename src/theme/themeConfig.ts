@@ -307,7 +307,6 @@ export function applyAslabThemeFlag(enabled: boolean): void {
   const root = document.documentElement;
   if (enabled) {
     root.setAttribute('data-aslab-theme', 'true');
-    root.classList.remove('dark');
     for (const v of INLINE_THEME_VARS) {
       root.style.removeProperty(v);
     }
@@ -319,14 +318,18 @@ export function applyAslabThemeFlag(enabled: boolean): void {
 export function applyThemeToDocument(config: ThemeConfig): void {
   const root = document.documentElement;
   if (root.getAttribute('data-aslab-theme') === 'true') {
-    root.classList.remove('dark');
     for (const v of INLINE_THEME_VARS) {
       root.style.removeProperty(v);
     }
     return;
   }
 
-  root.classList.toggle('dark', config.darkMode);
+  const hasColorModeOverride =
+    typeof window !== 'undefined' && Boolean(window.localStorage.getItem('oa_color_mode_override'));
+  if (!hasColorModeOverride) {
+    const hour = new Date().getHours();
+    root.classList.toggle('dark', config.darkMode || hour < 6 || hour >= 18);
+  }
 
   root.style.setProperty('--font-display', `"${config.displayFont}", ui-sans-serif, system-ui, sans-serif`);
   root.style.setProperty('--font-sans', `"${config.bodyFont}", ui-sans-serif, system-ui, sans-serif`);

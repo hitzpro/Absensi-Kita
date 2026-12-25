@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } f
 import { ChevronLeft, ChevronRight, Download, Eye, Save, Upload } from 'lucide-react';
 import { ArchiveSimulationModal } from '../components/ArchiveSimulationModal';
 import { Button } from '../components/ui/Button';
+import { Card } from '../components/ui/Card';
 import { Input } from '../components/ui/Input';
+import { SegmentedSwitch } from '../components/ui/SegmentedSwitch';
 import {
   NoInternetState,
   SettingsSkeleton,
@@ -273,21 +275,7 @@ export function AslabSettingsPage({ isSplitPane = false }: AslabSettingsPageProp
     }
   };
 
-  const [activeSection, setActiveSection] = useState<'general' | 'rules' | 'backup'>('general');
-
-  const scrollToSection = (section: 'general' | 'rules' | 'backup') => {
-    setActiveSection(section);
-    const el = document.getElementById(`aslab-settings-${section}`);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  };
-
-  const navItems: Array<{ id: 'general' | 'rules' | 'backup'; label: string }> = [
-    { id: 'general', label: 'General' },
-    { id: 'rules', label: 'Aturan Keterlambatan' },
-    { id: 'backup', label: 'Backup Data' },
-  ];
+  const [activeTab, setActiveTab] = useState<'general' | 'rules' | 'backup'>('general');
 
   const rangeStart = archives.length === 0 ? 0 : (archivePage - 1) * BACKUP_PAGE_SIZE + 1;
   const rangeEnd = Math.min(archivePage * BACKUP_PAGE_SIZE, archives.length);
@@ -311,43 +299,25 @@ export function AslabSettingsPage({ isSplitPane = false }: AslabSettingsPageProp
       ) : (loadingArchives && archives.length === 0) || !isOnline ? (
         <SettingsSkeleton isSplitPane={isSplitPane} />
       ) : (
-        /* Screenshot 2-inspired clean container with left section menu and wide, clear section gaps */
-        <div className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-bg)] overflow-hidden">
-          <div className={isSplitPane ? 'flex flex-col' : 'flex flex-col md:flex-row'}>
-            {/* Left vertical category nav (collapses cleanly to horizontal tabs on mobile / split-pane) */}
-            <aside
-              aria-label="Bagian Pengaturan"
-              className={
-                isSplitPane
-                  ? 'border-b border-[var(--color-border)] px-4 py-3 flex items-center gap-1.5 overflow-x-auto bg-[var(--color-surface)]/45'
-                  : 'md:w-56 shrink-0 border-b md:border-b-0 md:border-r border-[var(--color-border)] p-3 md:p-6 flex md:flex-col gap-1.5 overflow-x-auto bg-[var(--color-surface)]/35'
-              }
-            >
-              {navItems.map((item) => {
-                const active = activeSection === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => scrollToSection(item.id)}
-                    className={`oa-press text-left px-3.5 py-2 text-sm rounded-[var(--radius-md)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      active
-                        ? 'bg-[var(--color-surface-muted)] text-[var(--color-accent)] font-semibold'
-                        : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)]/60'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
-            </aside>
+        <div className="space-y-5">
+          {/* Top Tab Navbar (only active tab content renders below) */}
+          <SegmentedSwitch<'general' | 'rules' | 'backup'>
+            ariaLabel="Tab Pengaturan"
+            variant="underline"
+            value={activeTab}
+            onChange={setActiveTab}
+            options={[
+              { id: 'general', label: 'General' },
+              { id: 'rules', label: 'Aturan Keterlambatan' },
+              { id: 'backup', label: 'Backup Data' },
+            ]}
+          />
 
-            {/* Right content area with unmistakable generous gaps between setting sections */}
-            <div className={`flex-1 min-w-0 text-left ${isSplitPane ? 'p-5 space-y-12' : 'p-5 sm:p-8 lg:p-10 space-y-14'}`}>
-              {/* SECTION 1: GENERAL */}
-              <section id="aslab-settings-general" className="scroll-mt-20 space-y-6">
+          <Card>
+            {activeTab === 'general' && (
+              <section key="tab-general" className="oa-tab-panel space-y-6 text-left">
                 <div className="space-y-1 pb-3 border-b border-[var(--color-border)]">
-                  <h2 className="text-lg font-semibold text-[var(--color-text)]">General</h2>
+                  <h2 className="text-base font-semibold text-[var(--color-text)]">General</h2>
                   <p className="text-xs text-[var(--color-text-muted)]">
                     Pengaturan keamanan akses akun admin pada perangkat ini.
                   </p>
@@ -383,14 +353,12 @@ export function AslabSettingsPage({ isSplitPane = false }: AslabSettingsPageProp
                   </button>
                 </div>
               </section>
+            )}
 
-              {/* SECTION 2: ATURAN KETERLAMBATAN */}
-              <section
-                id="aslab-settings-rules"
-                className="scroll-mt-20 pt-10 border-t-2 border-[var(--color-surface-muted)] space-y-6"
-              >
+            {activeTab === 'rules' && (
+              <section key="tab-rules" className="oa-tab-panel space-y-6 text-left">
                 <div className="space-y-1 pb-3 border-b border-[var(--color-border)]">
-                  <h2 className="text-lg font-semibold text-[var(--color-text)]">
+                  <h2 className="text-base font-semibold text-[var(--color-text)]">
                     Aturan Keterlambatan
                   </h2>
                   <p className="text-xs text-[var(--color-text-muted)]">
@@ -456,7 +424,7 @@ export function AslabSettingsPage({ isSplitPane = false }: AslabSettingsPageProp
                   </div>
                 )}
 
-                <div className="flex justify-end pt-2">
+                <div className="flex justify-end pt-2 border-t border-[var(--color-border)]">
                   <Button
                     size="sm"
                     loading={savingSettings}
@@ -467,15 +435,13 @@ export function AslabSettingsPage({ isSplitPane = false }: AslabSettingsPageProp
                   </Button>
                 </div>
               </section>
+            )}
 
-              {/* SECTION 3: BACKUP DATA (Rounded Table · 6 rows/page = 1 working week) */}
-              <section
-                id="aslab-settings-backup"
-                className="scroll-mt-20 pt-10 border-t-2 border-[var(--color-surface-muted)] space-y-6"
-              >
+            {activeTab === 'backup' && (
+              <section key="tab-backup" className="oa-tab-panel space-y-6 text-left">
                 <div className="flex flex-wrap items-start justify-between gap-4 pb-3 border-b border-[var(--color-border)]">
                   <div className="space-y-1">
-                    <h2 className="text-lg font-semibold text-[var(--color-text)]">Backup Data</h2>
+                    <h2 className="text-base font-semibold text-[var(--color-text)]">Backup Data</h2>
                     <p className="text-xs text-[var(--color-text-muted)]">
                       Setiap hasil assign harian tersimpan otomatis dalam format JSON. Ditampilkan 6 data per halaman (1 minggu hari masuk).
                     </p>
@@ -604,8 +570,8 @@ export function AslabSettingsPage({ isSplitPane = false }: AslabSettingsPageProp
                   </div>
                 )}
               </section>
-            </div>
-          </div>
+            )}
+          </Card>
         </div>
       )}
 

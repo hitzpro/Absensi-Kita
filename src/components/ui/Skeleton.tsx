@@ -167,53 +167,35 @@ export function AssignSkeleton() {
 
 export function SettingsSkeleton({ isSplitPane = false }: { isSplitPane?: boolean }) {
   return (
-    <div
-      aria-busy="true"
-      aria-label="Memuat pengaturan"
-      className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-bg)] overflow-hidden"
-    >
-      <div className={isSplitPane ? 'p-5 space-y-8' : 'flex flex-col md:flex-row'}>
-        {!isSplitPane && (
-          <div className="md:w-56 shrink-0 border-b md:border-b-0 md:border-r border-[var(--color-border)] p-4 sm:p-6 space-y-2">
-            <SkeletonBlock className="h-9 w-full rounded-[var(--radius-md)]" />
-            <SkeletonBlock className="h-9 w-4/5 rounded-[var(--radius-md)]" />
-            <SkeletonBlock className="h-9 w-3/4 rounded-[var(--radius-md)]" />
+    <div aria-busy="true" aria-label="Memuat pengaturan" className="space-y-5">
+      {/* Tab navbar skeleton */}
+      <div className="flex items-center gap-2 border-b border-[var(--color-border)] pb-2.5">
+        <SkeletonBlock className="h-8 w-24 rounded-[var(--radius-sm)]" />
+        <SkeletonBlock className="h-8 w-40 rounded-[var(--radius-sm)]" />
+        <SkeletonBlock className="h-8 w-28 rounded-[var(--radius-sm)]" />
+      </div>
+
+      {/* Active tab panel card skeleton */}
+      <div className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-bg)] p-5 sm:p-6 space-y-5">
+        <div className="space-y-2 pb-4 border-b border-[var(--color-border)]">
+          <SkeletonBlock className="h-5 w-36" />
+          <SkeletonBlock className="h-4 w-2/3" />
+        </div>
+        {isSplitPane ? (
+          <div className="space-y-4">
+            <SkeletonBlock className="h-10 w-full" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <SkeletonBlock className="h-10 w-full" />
+              <SkeletonBlock className="h-10 w-full" />
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <SkeletonBlock className="h-10 w-full" />
+            <SkeletonBlock className="h-10 w-full" />
+            <SkeletonBlock className="h-10 w-full" />
           </div>
         )}
-        <div className={`flex-1 space-y-10 ${isSplitPane ? '' : 'p-5 sm:p-8'}`}>
-          <div className="flex items-center justify-between gap-4 pb-8 border-b border-[var(--color-border)]">
-            <div className="space-y-2 flex-1">
-              <SkeletonBlock className="h-5 w-24" />
-              <SkeletonBlock className="h-4 w-3/4" />
-            </div>
-            <SkeletonBlock className="h-6 w-11 rounded-full shrink-0" />
-          </div>
-          <div className="space-y-4 pb-8 border-b border-[var(--color-border)]">
-            <SkeletonBlock className="h-5 w-44" />
-            {isSplitPane ? (
-              <div className="space-y-4">
-                <SkeletonBlock className="h-10 w-full" />
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <SkeletonBlock className="h-10 w-full" />
-                  <SkeletonBlock className="h-10 w-full" />
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <SkeletonBlock className="h-10 w-full" />
-                <SkeletonBlock className="h-10 w-full" />
-                <SkeletonBlock className="h-10 w-full" />
-              </div>
-            )}
-          </div>
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <SkeletonBlock className="h-5 w-32" />
-              <SkeletonBlock className="h-9 w-28" />
-            </div>
-            <TableSkeleton rows={6} cols={5} />
-          </div>
-        </div>
       </div>
     </div>
   );

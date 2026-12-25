@@ -340,36 +340,36 @@ function FolderStatCard({ item }: { item: StatSlideItem }) {
           };
 
   return (
-    <div className="oa-folder-card group relative pt-5 select-none cursor-default">
-      {/* Folder Back Flap + Top-Left Archive Tab */}
+    <div className="oa-folder-card group relative pt-7 select-none cursor-default">
+      {/* Folder Top-Left Archive Tab — tall enough so label stays 100% readable */}
       <div
         aria-hidden="true"
-        className={`absolute left-0 top-0 h-5 w-20 rounded-t-[10px] border border-b-0 ${palette.tabBg} flex items-center px-3`}
+        className={`absolute left-0 top-0 z-10 inline-flex items-center h-7 px-3.5 rounded-t-[10px] border border-b-0 ${palette.tabBg}`}
       >
-        <span className={`text-[10px] font-medium leading-none ${palette.accentText}`}>
+        <span className={`text-[11px] font-semibold leading-none tracking-wide ${palette.accentText}`}>
           {palette.tabLabel}
         </span>
       </div>
 
-      {/* Back folder body */}
+      {/* Back folder rim aligned directly beneath tab */}
       <div
         aria-hidden="true"
-        className={`absolute inset-x-0 top-4 bottom-0 rounded-[14px] rounded-tl-none border ${palette.backBg}`}
+        className={`absolute inset-x-0 top-6 bottom-0 rounded-[14px] rounded-tl-none border ${palette.backBg}`}
       />
 
-      {/* Inner stacked paper sheets that peek out on hover */}
+      {/* Inner stacked paper sheets tucked cleanly on the right of the tab so they never overlap tab text */}
       <div
         aria-hidden="true"
-        className="oa-folder-paper-back absolute inset-x-3.5 top-2.5 h-8 rounded-t-[8px] bg-[var(--color-surface)] border border-[var(--color-border)]/80"
+        className="oa-folder-paper-back absolute left-[76px] right-3 top-[22px] h-7 rounded-t-[8px] bg-[var(--color-surface)] border border-[var(--color-border)]/80"
       />
       <div
         aria-hidden="true"
-        className="oa-folder-paper absolute inset-x-2.5 top-3.5 h-8 rounded-t-[8px] bg-[var(--color-bg)] border border-[var(--color-border)]"
+        className="oa-folder-paper absolute left-[70px] right-2 top-[25px] h-7 rounded-t-[8px] bg-[var(--color-bg)] border border-[var(--color-border)]"
       />
 
       {/* Front Archive Folder Cover */}
       <div
-        className={`relative rounded-[14px] rounded-tl-none border ${palette.frontBg} px-5 py-5 shadow-[0_2px_10px_rgba(15,23,42,0.03)] group-hover:shadow-[0_10px_24px_rgba(15,23,42,0.07)] transition-shadow flex flex-col justify-between min-h-[112px]`}
+        className={`relative z-10 rounded-[14px] rounded-tl-none border ${palette.frontBg} px-5 py-5 shadow-[0_2px_10px_rgba(15,23,42,0.03)] group-hover:shadow-[0_10px_24px_rgba(15,23,42,0.09)] transition-shadow flex flex-col justify-between min-h-[112px]`}
       >
         <div className="flex items-center justify-between gap-2">
           <p className="text-xs font-semibold text-[var(--color-text-muted)] truncate">
@@ -3876,7 +3876,7 @@ export function KioskWireframe({
     <div
       className={
         isSplitPane
-          ? 'relative flex flex-col flex-1 min-h-full p-4'
+          ? 'relative flex flex-col flex-1 min-h-0 h-full overflow-hidden'
           : 'relative min-h-[calc(100vh-8rem)] flex flex-col justify-center'
       }
     >
@@ -3909,7 +3909,7 @@ export function KioskWireframe({
           isFullscreen
             ? 'fixed inset-0 z-50 flex flex-col justify-center bg-[var(--color-surface)] p-6'
             : isSplitPane
-              ? 'flex flex-col flex-1 relative'
+              ? 'flex flex-col flex-1 min-h-0 h-full relative overflow-hidden'
               : 'hidden md:flex flex-col justify-center flex-1 relative pb-14'
         }
       >
@@ -3927,18 +3927,18 @@ export function KioskWireframe({
             </button>
           </div>
         ) : isSplitPane ? (
-          <div className="flex items-center justify-between gap-2 pb-3 mb-2 border-b border-[var(--color-border)]">
-            <span className="text-xs font-semibold text-[var(--color-text)] flex items-center gap-1.5">
-              <Monitor className="w-3.5 h-3.5 text-[var(--color-accent)]" aria-hidden="true" />
+          <div className="shrink-0 h-14 px-5 flex items-center justify-between gap-2 border-b border-[var(--color-border)]/80 bg-[var(--color-bg)] rounded-t-[28px]">
+            <span className="text-xs font-semibold text-[var(--color-text)] flex items-center gap-2">
+              <Monitor className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
               Layar Kiosk
             </span>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => void enterFullscreenQr()}
                 title="Perbesar ke Layar Penuh"
                 aria-label="Perbesar ke Layar Penuh"
-                className="inline-flex items-center justify-center w-7 h-7 rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
+                className="oa-press inline-flex items-center justify-center w-8 h-8 rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)]/70 text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
               >
                 <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
@@ -3947,7 +3947,7 @@ export function KioskWireframe({
                 onClick={() => onExitSplit?.()}
                 title="Tutup Split Layar"
                 aria-label="Tutup Split Layar"
-                className="inline-flex items-center justify-center w-7 h-7 rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)] transition-colors cursor-pointer"
+                className="oa-press inline-flex items-center justify-center w-8 h-8 rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)]/70 text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)] transition-colors cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
@@ -4007,8 +4007,10 @@ export function KioskWireframe({
         )}
 
         <div
-          className={`my-auto flex flex-col items-center justify-center ${
-            isSplitPane ? 'py-3 gap-4' : 'py-6 gap-6'
+          className={`flex flex-col items-center justify-center ${
+            isSplitPane
+              ? 'flex-1 min-h-0 w-full overflow-y-auto px-4 py-5 gap-4'
+              : 'my-auto py-6 gap-6'
           }`}
         >
           <LiveClock compact={isSplitPane} />

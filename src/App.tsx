@@ -13,9 +13,11 @@ import {
   LogOut,
   Menu,
   Monitor,
+  Moon,
   Palette,
   Save,
   Settings,
+  Sun,
   UserCheck,
   Users,
   X,
@@ -27,6 +29,7 @@ import { Input } from './components/ui/Input';
 import { LiveClock } from './components/ui/LiveClock';
 import { Modal } from './components/ui/Modal';
 import { ToastProvider, useToast } from './components/ui/Toast';
+import { useColorMode } from './hooks/useColorMode';
 import { readLocalAslabMode, writeLocalAslabMode } from './config/aslabConfig';
 import {
   DEFAULT_SCHEDULE_SOP_CONFIG,
@@ -260,6 +263,7 @@ function AppShell() {
   });
   const [activePage, setActivePage] = useState<AdminPageId>('dashboard');
   const [requestedArchiveDate, setRequestedArchiveDate] = useState<string | undefined>(undefined);
+  const { isDark, toggleColorMode } = useColorMode();
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [kioskSplitMode, setKioskSplitMode] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() =>
@@ -852,7 +856,7 @@ function AppShell() {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--color-surface)] text-[var(--color-text)]">
+    <div className="min-h-screen md:h-screen md:overflow-hidden bg-[var(--color-surface)] text-[var(--color-text)] print:h-auto print:overflow-visible">
       {/* FIXED LEFT SIDEBAR (hidden during Kiosk Split Mode — collapses to burger drawer) */}
       {isSidebarMode && !kioskSplitMode && (
         <aside className="hidden md:flex md:fixed md:inset-y-0 md:left-0 md:w-64 z-30 flex-col justify-between bg-[var(--color-surface)] py-5 overflow-y-auto">
@@ -1102,27 +1106,27 @@ function AppShell() {
       )}
 
       {/* Main Content Wrapper (70% Left Admin + 30% Right Kiosk when Split Mode is active) */}
-      <div className={kioskSplitMode ? 'flex w-full min-h-screen' : 'w-full min-h-screen'}>
+      <div className={kioskSplitMode ? 'flex w-full min-h-screen md:h-screen md:overflow-hidden' : 'w-full min-h-screen md:h-screen md:overflow-hidden print:h-auto print:overflow-visible'}>
         <div
-          className={`min-h-screen flex flex-col min-w-0 ${
+          className={`min-h-screen md:min-h-0 md:h-screen flex flex-col min-w-0 print:h-auto print:overflow-visible ${
             kioskSplitMode
-              ? 'w-full md:w-[70%] md:p-3 md:pr-2'
+              ? 'w-full md:w-[70%] md:p-3 md:pr-1.5'
               : isSidebarMode
                 ? 'md:pl-64 md:py-3 md:pr-3 print-main-wrapper print:p-0'
-                : ''
+                : 'md:p-3'
           }`}
         >
-          {/* Rounded Main Content Surface Container (matching Screenshot 1) */}
+          {/* Rounded Main Content Surface Container (header fixed, only inner main scrolls) */}
           <div
-            className={`flex-1 flex flex-col min-w-0 bg-[var(--color-bg)] ${
+            className={`flex-1 flex flex-col min-w-0 min-h-0 bg-[var(--color-bg)] ${
               isSidebarMode || kioskSplitMode
-                ? 'md:rounded-[28px] md:border md:border-[var(--color-border)]/80 md:shadow-[0_2px_20px_rgba(15,23,42,0.04)] overflow-x-clip print:rounded-none print:border-0 print:shadow-none'
-                : ''
+                ? 'md:rounded-[28px] md:border md:border-[var(--color-border)]/80 md:shadow-[0_2px_20px_rgba(15,23,42,0.06)] md:overflow-hidden print:rounded-none print:border-0 print:shadow-none print:overflow-visible'
+                : 'md:rounded-[28px] md:border md:border-[var(--color-border)]/80 md:overflow-hidden'
             }`}
           >
-            {/* Top Navbar: Burger menu on mobile OR during Kiosk Split Mode */}
+            {/* Fixed Top Navbar inside Card */}
             <header
-              className={`sticky top-0 z-30 bg-[var(--color-bg)]/95 backdrop-blur-sm border-b border-[var(--color-border)]/80 ${
+              className={`shrink-0 sticky md:static top-0 z-30 bg-[var(--color-bg)]/95 backdrop-blur-sm border-b border-[var(--color-border)]/80 ${
                 isSidebarMode || kioskSplitMode ? 'md:rounded-t-[28px]' : ''
               }`}
             >
@@ -1135,7 +1139,7 @@ function AppShell() {
                       aria-label="Buka menu navigasi"
                       className={`${
                         kioskSplitMode ? '' : 'md:hidden'
-                      } w-9 h-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer`}
+                      } oa-press w-9 h-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer`}
                     >
                       <Menu className="w-4 h-4" aria-hidden="true" />
                     </button>
@@ -1162,8 +1166,8 @@ function AppShell() {
                   </div>
                 )}
 
-                {/* Right: Clock on mobile sidebar mode or when capsule top is active */}
-                <div className="flex items-center gap-3 shrink-0">
+                {/* Right: Clock (mobile/capsule) + Single Light/Dark Mode Switch Button */}
+                <div className="flex items-center gap-2.5 shrink-0">
                   {isCapsuleTop ? (
                     <LiveClock compact />
                   ) : (
@@ -1174,6 +1178,24 @@ function AppShell() {
                       </div>
                     )
                   )}
+
+                  <button
+                    type="button"
+                    onClick={toggleColorMode}
+                    aria-label={isDark ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}
+                    title={
+                      isDark
+                        ? 'Mode Gelap aktif — klik untuk Mode Terang (Otomatis 06:00–18:00)'
+                        : 'Mode Terang aktif — klik untuk Mode Gelap (Otomatis 18:00–06:00)'
+                    }
+                    className="oa-press w-9 h-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)]/70 text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
+                  >
+                    {isDark ? (
+                      <Sun className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Moon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    )}
+                  </button>
                 </div>
               </div>
 
@@ -1198,7 +1220,7 @@ function AppShell() {
           <div
             role="status"
             aria-live="polite"
-            className="oa-banner-in border-b transition-colors bg-[var(--color-warning-bg)] border-[var(--color-warning)]/35 text-[var(--color-warning)]"
+            className="shrink-0 oa-banner-in border-b transition-colors bg-[var(--color-warning-bg)] border-[var(--color-warning)]/35 text-[var(--color-warning)]"
           >
             <div className="w-full max-w-7xl mx-auto px-4 sm:px-8 py-3 flex items-center gap-2">
               <p className="text-sm font-semibold flex items-center gap-2">
@@ -1212,13 +1234,19 @@ function AppShell() {
         )}
 
         {/* Full-width dismissible AT Late Tolerance banner directly below header */}
-        {aslabMode && <AtLateOverviewPanel refreshTrigger={dashboardRefreshTick} />}
+        {aslabMode && (
+          <div className="shrink-0">
+            <AtLateOverviewPanel refreshTrigger={dashboardRefreshTick} />
+          </div>
+        )}
 
+        {/* Scrollable inner content area (page itself stays fixed) */}
         <main
-          className={`flex-1 w-full max-w-7xl mx-auto px-4 sm:px-8 py-7 ${
+          className={`flex-1 min-h-0 md:overflow-y-auto print:overflow-visible ${
             isCapsuleBottom ? 'pb-24' : ''
           }`}
         >
+          <div className="w-full max-w-7xl mx-auto px-4 sm:px-8 py-7">
           {safeActivePage === 'dashboard' ? (
             <DashboardWireframe refreshTrigger={dashboardRefreshTick} />
           ) : safeActivePage === 'assign' ? (
@@ -1268,22 +1296,25 @@ function AppShell() {
               }}
             />
           )}
+          </div>
         </main>
           </div>
         </div>
 
-        {/* Right 30% Sticky Kiosk Split Pane */}
+        {/* Right 30% Sticky Kiosk Split Pane — styled as a matching rounded card */}
         {kioskSplitMode && (
           <aside
             aria-label="Layar Kiosk Split"
-            className="hidden md:flex md:w-[30%] shrink-0 sticky top-0 h-screen border-l border-[var(--color-border)] bg-[var(--color-surface)] flex-col overflow-y-auto"
+            className="hidden md:flex md:w-[30%] md:h-screen shrink-0 p-3 pl-1.5 bg-[var(--color-surface)] flex-col min-h-0"
           >
-            <KioskWireframe
-              scheduleConfig={scheduleSopConfig}
-              aslabMode={aslabMode}
-              isSplitPane
-              onExitSplit={() => setKioskSplitMode(false)}
-            />
+            <div className="flex-1 flex flex-col min-h-0 rounded-[28px] border border-[var(--color-border)]/80 bg-[var(--color-bg)] shadow-[0_2px_20px_rgba(15,23,42,0.06)] overflow-hidden">
+              <KioskWireframe
+                scheduleConfig={scheduleSopConfig}
+                aslabMode={aslabMode}
+                isSplitPane
+                onExitSplit={() => setKioskSplitMode(false)}
+              />
+            </div>
           </aside>
         )}
       </div>
