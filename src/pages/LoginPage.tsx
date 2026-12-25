@@ -578,12 +578,33 @@ export function LoginPage({
             className="min-h-screen flex items-center justify-center p-4 sm:p-6"
           >
             <div className="w-full max-w-[420px] space-y-3.5">
-              {/* Single Clean Centered Login Card — no Storyset, no navbar, no clock, no tab switcher */}
-              <section className="rounded-[var(--radius-lg)] bg-[var(--color-surface-elevated)] border border-[var(--color-border)] p-6 sm:p-7 shadow-[0_14px_40px_-24px_rgba(26,29,70,0.22)]">
-                <div className="flex flex-col items-center text-center mb-6">
-                  <h1 className="text-xl font-bold tracking-tight text-[var(--color-text)] text-balance">
-                    {cardTitle}
-                  </h1>
+              {/* Single Clean Centered Login Card — curved archive folder top shape */}
+              <div className="relative shadow-[0_14px_40px_-24px_rgba(26,29,70,0.22)] rounded-[22px]">
+                {/* Curved folder notch cap (fixed height so curves stay crisp across all form heights) */}
+                <svg
+                  viewBox="0 0 420 34"
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                  className="block w-full h-[34px] -mb-[1px] pointer-events-none"
+                >
+                  {/* Subtle recessed back tab silhouette */}
+                  <path
+                    d="M 16 24 C 16 14 24 6 34 6 L 396 6 C 408 6 418 15 418 26 L 418 34 L 16 34 Z"
+                    className="fill-[#e0d6ca] dark:fill-[#222850] transition-colors duration-200"
+                  />
+                  {/* Main curved front folder top joining seamlessly into card body */}
+                  <path
+                    d="M 0.6 34 L 0.6 18 C 0.6 8.4 8.4 0.6 18 0.6 L 136 0.6 C 170 0.6 186 20 222 20 L 402 20 C 411.6 20 419.4 27.8 419.4 34"
+                    className="fill-[var(--color-surface-elevated)] stroke-[var(--color-border)] transition-colors duration-200"
+                    strokeWidth="1.2"
+                  />
+                </svg>
+
+                <section className="rounded-b-[22px] bg-[var(--color-surface-elevated)] border-x border-b border-[var(--color-border)] px-6 sm:px-7 pt-3 pb-6 sm:pb-7">
+                  <div className="flex flex-col items-center text-center mb-6">
+                    <h1 className="text-xl font-bold tracking-tight text-[var(--color-text)] text-balance">
+                      {cardTitle}
+                    </h1>
                   <p className="mt-1.5 text-xs sm:text-[13px] text-[var(--color-text-muted)] leading-relaxed max-w-xs">
                     {cardDescription}
                   </p>
@@ -1026,6 +1047,7 @@ export function LoginPage({
                   </div>
                 )}
               </section>
+              </div>
             </div>
           </motion.div>
         )}

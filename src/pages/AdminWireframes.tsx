@@ -329,6 +329,18 @@ function FolderStatCard({ item }: { item: StatSlideItem }) {
         ? Number(item.value)
         : 0;
   const hasContents = numericValue > 0;
+  const [pulsePhase, setPulsePhase] = useState<0 | 1 | 2>(0);
+
+  const triggerBounce = () => {
+    setPulsePhase((prev) => (prev === 1 ? 2 : 1));
+  };
+
+  const animClass =
+    pulsePhase === 1
+      ? 'oa-folder-bounce-a'
+      : pulsePhase === 2
+        ? 'oa-folder-bounce-b'
+        : '';
 
   const dotClass =
     tone === 'success'
@@ -338,8 +350,21 @@ function FolderStatCard({ item }: { item: StatSlideItem }) {
         : 'bg-[var(--color-text-subtle)]';
 
   return (
-    <div className="oa-folder-card relative select-none cursor-default pt-2">
-      <div className="relative h-[148px] w-full overflow-hidden rounded-[22px]">
+    <div
+      role="button"
+      tabIndex={0}
+      aria-label={`${item.label}: ${item.value}`}
+      onMouseEnter={triggerBounce}
+      onClick={triggerBounce}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          triggerBounce();
+        }
+      }}
+      className={`oa-folder-card ${animClass} relative select-none cursor-pointer pt-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] rounded-[22px]`}
+    >
+      <div className="relative h-[148px] w-full rounded-[22px]">
         {/* Back folder recessed silhouette (theme-aware: light vs dark) */}
         <svg
           viewBox="0 0 320 148"
@@ -355,11 +380,11 @@ function FolderStatCard({ item }: { item: StatSlideItem }) {
 
         {/* Inner paper sheets — rendered ONLY when value > 0 */}
         {hasContents && (
-          <div aria-hidden="true" className="absolute inset-x-0 top-0 bottom-5 z-[2] overflow-hidden pointer-events-none">
+          <div aria-hidden="true" className="absolute inset-x-0 -top-2.5 bottom-5 z-[2] overflow-hidden rounded-t-[16px] pointer-events-none">
             {/* Back right paper sheet */}
             <div
               style={{ ['--oa-paper-rot' as string]: '4.5deg' }}
-              className="oa-folder-paper oa-folder-paper-delay absolute right-6 top-3 h-20 w-[44%] rounded-t-[10px] border border-[#dad1c7] bg-white dark:border-[#cbc4bc] dark:bg-[#f2ede7] px-3 py-2.5"
+              className="oa-folder-paper oa-folder-paper-delay absolute right-6 top-5 h-20 w-[44%] rounded-t-[10px] border border-[#dad1c7] bg-white dark:border-[#cbc4bc] dark:bg-[#f2ede7] px-3 py-2.5"
             >
               <div className="h-1.5 w-8 rounded-full bg-slate-200 dark:bg-slate-400/55" />
               <div className="mt-1.5 h-1.5 w-12 rounded-full bg-slate-200/70 dark:bg-slate-400/35" />
@@ -368,7 +393,7 @@ function FolderStatCard({ item }: { item: StatSlideItem }) {
             {/* Front left paper sheet */}
             <div
               style={{ ['--oa-paper-rot' as string]: '-3.5deg' }}
-              className="oa-folder-paper absolute left-6 top-2 h-20 w-[46%] rounded-t-[10px] border border-[#d4cac0] bg-[#ffffff] dark:border-[#c8c0b8] dark:bg-[#fbf8f4] px-3 py-2.5"
+              className="oa-folder-paper absolute left-6 top-4 h-20 w-[46%] rounded-t-[10px] border border-[#d4cac0] bg-[#ffffff] dark:border-[#c8c0b8] dark:bg-[#fbf8f4] px-3 py-2.5"
             >
               <div className="h-1.5 w-10 rounded-full bg-slate-200 dark:bg-slate-400/60" />
               <div className="mt-1.5 h-1.5 w-14 rounded-full bg-slate-200/70 dark:bg-slate-400/35" />

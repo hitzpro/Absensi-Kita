@@ -60,6 +60,10 @@ const SHIFT_TIMES: Record<number, string> = {
 
 const DAY_KEYS: ScheduleDayKey[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
+function getShiftNumbersForDay(dayKey: ScheduleDayKey): number[] {
+  return dayKey === 'fri' ? [1, 2, 4, 5] : [1, 2, 3, 4, 5];
+}
+
 export interface StoredScheduleSlot {
   id: number;
   memberId: number;
@@ -195,6 +199,7 @@ export function ScheduleImportCard({
     slots?: SelectedDragSlot[];
     memberCount?: number;
     shiftKeyAtDown?: boolean;
+    clickedGrip?: boolean;
     toggledSlot?: SelectedDragSlot;
     startX: number;
     startY: number;
@@ -223,6 +228,7 @@ export function ScheduleImportCard({
       ) => Promise<void>)
     | null
   >(null);
+  const showDragTipFnRef = useRef<(() => void) | null>(null);
   const isPointerDragging = Boolean(pointerDrag);
 
   // Clear multi-select when switching day/tab or pressing Escape
@@ -250,12 +256,16 @@ export function ScheduleImportCard({
   const [importPassword, setImportPassword] = useState('asisten');
   const [resetExistingPasswords, setResetExistingPasswords] = useState(false);
 
-  // Manual schedule modal state (variant="info", single-expand accordion!)
+  // Manual schedule modal state (variant="info", fixed 5 shifts / 4 on Friday, single-expand accordion)
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [manualDay, setManualDay] = useState<ScheduleDayKey>('mon');
-  const [manualShifts, setManualShifts] = useState<ManualShiftDraft[]>([
-    { shiftNumber: 1, members: [{ uid: makeUid(), name: '' }] },
-  ]);
+  const [manualShifts, setManualShifts] = useState<ManualShiftDraft[]>(() =>
+    getShiftNumbersForDay('mon').map((shiftNumber) => ({
+      shiftNumber,
+      members: [{ uid: makeUid(), name: '' }],
+    }))
+  );
+  const manualDraftsByDayRef = useRef<Partial<Record<ScheduleDayKey, ManualShiftDraft[]>>>({});
   const [expandedShiftNum, setExpandedShiftNum] = useState<number | null>(1);
   const [savingManual, setSavingManual] = useState(false);
 
@@ -316,29 +326,30 @@ export function ScheduleImportCard({
 
   const buildShiftsDraftForDay = useCallback(
     (dayKey: ScheduleDayKey, currentState: ScheduleState | null): ManualShiftDraft[] => {
+      const shiftNums = getShiftNumbersForDay(dayKey);
       const daySlots = (currentState?.slots || []).filter((s) => s.dayKey === dayKey);
-      if (daySlots.length === 0) {
-        return [{ shiftNumber: 1, members: [{ uid: makeUid(), name: '' }] }];
-      }
       const byShift = new Map<number, StoredScheduleSlot[]>();
       for (const s of daySlots) {
         const list = byShift.get(s.shiftNumber) || [];
         list.push(s);
         byShift.set(s.shiftNumber, list);
       }
-      const shiftNums = Array.from(byShift.keys()).sort((a, b) => a - b);
-      return shiftNums.map((sn) => ({
-        shiftNumber: sn,
-        members: (byShift.get(sn) || []).map((slot) => ({
-          uid: makeUid(),
-          name: slot.memberName,
-        })),
-      }));
+      return shiftNums.map((sn) => {
+        const existing = byShift.get(sn) || [];
+        return {
+          shiftNumber: sn,
+          members:
+            existing.length > 0
+              ? existing.map((slot) => ({ uid: makeUid(), name: slot.memberName }))
+              : [{ uid: makeUid(), name: '' }],
+        };
+      });
     },
     []
   );
 
   const openManualModalForDay = (dayKey: ScheduleDayKey) => {
+    manualDraftsByDayRef.current = {};
     const shifts = buildShiftsDraftForDay(dayKey, state);
     setManualDay(dayKey);
     setManualShifts(shifts);
@@ -347,48 +358,31 @@ export function ScheduleImportCard({
   };
 
   const handleManualDayChange = (nextDay: ScheduleDayKey) => {
-    const shifts = buildShiftsDraftForDay(nextDay, state);
+    if (nextDay === manualDay) return;
+    // Save unsaved edits for the current day so toggling back preserves typed names
+    manualDraftsByDayRef.current[manualDay] = manualShifts;
+
+    const allowedNums = getShiftNumbersForDay(nextDay);
+    const savedDraft = manualDraftsByDayRef.current[nextDay];
+    const baseShifts = savedDraft ?? buildShiftsDraftForDay(nextDay, state);
+    const byNum = new Map<number, ManualShiftDraft>(baseShifts.map((s) => [s.shiftNumber, s]));
+    const nextShifts: ManualShiftDraft[] = allowedNums.map((sn) => {
+      const found = byNum.get(sn);
+      return found && found.members.length > 0
+        ? found
+        : { shiftNumber: sn, members: [{ uid: makeUid(), name: '' }] };
+    });
+
     setManualDay(nextDay);
-    setManualShifts(shifts);
-    setExpandedShiftNum(shifts[0]?.shiftNumber ?? 1);
+    setManualShifts(nextShifts);
+    setExpandedShiftNum((prev) =>
+      prev !== null && allowedNums.includes(prev) ? prev : allowedNums[0] ?? 1
+    );
   };
 
   // Single-expand accordion: opening a shift automatically collapses the previously open shift
   const handleToggleShiftExpand = (shiftNumber: number) => {
     setExpandedShiftNum((prev) => (prev === shiftNumber ? null : shiftNumber));
-  };
-
-  const handleAddNextShift = () => {
-    const used = new Set(manualShifts.map((s) => s.shiftNumber));
-    const nextNum = [1, 2, 3, 4, 5].find((n) => !used.has(n));
-    if (!nextNum) {
-      pushToast({
-        type: 'warning',
-        title: 'Batas shift tercapai',
-        message: 'Maksimal hanya tersedia Shift 1 s/d Shift 5 per hari.',
-      });
-      return;
-    }
-    setExpandedShiftNum(nextNum);
-    setManualShifts((prev) => {
-      if (prev.some((s) => s.shiftNumber === nextNum)) return prev;
-      return [
-        ...prev,
-        {
-          shiftNumber: nextNum,
-          members: [{ uid: makeUid(), name: '' }],
-        },
-      ].sort((a, b) => a.shiftNumber - b.shiftNumber);
-    });
-  };
-
-  const handleRemoveShift = (shiftNumber: number) => {
-    setManualShifts((prev) => {
-      if (prev.length <= 1) return prev;
-      const next = prev.filter((s) => s.shiftNumber !== shiftNumber);
-      setExpandedShiftNum((cur) => (cur === shiftNumber ? next[0]?.shiftNumber ?? null : cur));
-      return next;
-    });
   };
 
   const handleAddMemberRow = (shiftNumber: number) => {
@@ -804,13 +798,20 @@ export function ScheduleImportCard({
       type: 'info',
       title: 'Tips Drag & Drop',
       message:
-        'Seret header kartu shift untuk menukar isi shift. Tahan Shift lalu klik beberapa asisten untuk memindahkannya sekaligus.',
+        'Seret header kartu shift untuk menukar isi shift. Tahan Shift lalu klik beberapa asisten untuk memilih lebih dari satu, kemudian seret tanpa Shift.',
     });
   };
 
+  showDragTipFnRef.current = showDragTipToast;
+
   const isNoDragTarget = (target: EventTarget | null) => {
     if (!(target instanceof HTMLElement)) return false;
-    return Boolean(target.closest('button, select, input, a, [data-no-drag]'));
+    return Boolean(target.closest('button:not([data-drag-grip]), select, input, a, [data-no-drag]'));
+  };
+
+  const isGripTarget = (target: EventTarget | null) => {
+    if (!(target instanceof HTMLElement)) return false;
+    return Boolean(target.closest('[data-drag-grip]'));
   };
 
   const startShiftPointerDrag = (
@@ -820,11 +821,14 @@ export function ScheduleImportCard({
     memberCount: number
   ) => {
     if (dndBusy || e.button !== 0 || isNoDragTarget(e.target)) return;
+    // Prevent native text selection / drag ghost from canceling custom pointermove tracking
+    e.preventDefault();
     const next: PointerDragState = {
       kind: 'shift',
       dayKey,
       sourceShift: shiftNumber,
       memberCount,
+      clickedGrip: isGripTarget(e.target),
       startX: e.clientX,
       startY: e.clientY,
       x: e.clientX,
@@ -845,6 +849,8 @@ export function ScheduleImportCard({
   ) => {
     if (dndBusy || e.button !== 0 || isNoDragTarget(e.target)) return;
     e.stopPropagation();
+    // Prevent native text selection / drag ghost so dragging works smoothly without holding Shift
+    e.preventDefault();
 
     const clickedSlot: SelectedDragSlot = { slotId, dayKey, shiftNumber: fromShift, memberName };
     const isAlreadySelected = selectedSlots.some((s) => s.slotId === slotId);
@@ -869,6 +875,7 @@ export function ScheduleImportCard({
       sourceShift: fromShift,
       slots: dragList,
       shiftKeyAtDown: e.shiftKey,
+      clickedGrip: isGripTarget(e.target),
       toggledSlot: clickedSlot,
       startX: e.clientX,
       startY: e.clientY,
@@ -955,6 +962,10 @@ export function ScheduleImportCard({
 
       // Quick click (not dragged past threshold)
       if (!cur.active) {
+        if (cur.clickedGrip && !cur.shiftKeyAtDown) {
+          showDragTipFnRef.current?.();
+          return;
+        }
         if (cur.kind === 'slot' && cur.toggledSlot) {
           const item = cur.toggledSlot;
           if (cur.shiftKeyAtDown) {
@@ -1271,7 +1282,6 @@ export function ScheduleImportCard({
   }, [allMembers, state?.assistants]);
 
   const hasAnySchedules = (state?.slots.length || 0) > 0 || importLocked;
-  const canAddMoreShifts = manualShifts.length < 5;
 
   const renderSlotActionMenu = (slot: StoredScheduleSlot, menuKey: string) => {
     const isOpen = openMenuKey === menuKey;
@@ -1360,13 +1370,15 @@ export function ScheduleImportCard({
     );
     const draggedSlotNamesLabel =
       activeDrag?.kind === 'slot' && activeDrag.slots
-        ? activeDrag.slots.length > 2
-          ? `${activeDrag.slots.length} asisten (${activeDrag.slots
-              .slice(0, 2)
-              .map((s) => s.memberName)
-              .join(', ')}, ...)`
-          : activeDrag.slots.map((s) => s.memberName).join(', ')
+        ? activeDrag.slots.length > 1
+          ? `${activeDrag.slots.length} data`
+          : activeDrag.slots[0]?.memberName || ''
         : '';
+
+    const visibleShiftNums =
+      dayKey === 'fri'
+        ? [1, 2, 4, 5, ...((slotsByShift.get(3)?.length || 0) > 0 ? [3] : [])].sort((a, b) => a - b)
+        : [1, 2, 3, 4, 5];
 
     return (
       <div
@@ -1375,7 +1387,7 @@ export function ScheduleImportCard({
           activeDrag ? 'select-none' : ''
         }`}
       >
-        {[1, 2, 3, 4, 5].map((sn, idx) => {
+        {visibleShiftNums.map((sn, idx) => {
           const members = slotsByShift.get(sn) || [];
           const cardKey = `${prefix}:card:${sn}`;
           const isDropTarget = Boolean(activeDrag) && dropTargetKey === cardKey;
@@ -1403,18 +1415,14 @@ export function ScheduleImportCard({
             >
               <div
                 onPointerDown={(e) => startShiftPointerDrag(e, dayKey, sn, members.length)}
-                className="flex items-center justify-between gap-2 pb-1.5 border-b border-[var(--color-border)] cursor-grab active:cursor-grabbing"
+                className="flex items-center justify-between gap-2 pb-1.5 border-b border-[var(--color-border)] cursor-grab active:cursor-grabbing select-none touch-none"
               >
                 <div className="flex items-center gap-1 min-w-0">
                   <button
                     type="button"
-                    data-no-drag="true"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      showDragTipToast();
-                    }}
-                    aria-label="Tips drag & drop"
-                    className="inline-flex items-center justify-center w-5 h-5 rounded hover:bg-[var(--color-surface-muted)] text-[var(--color-text-subtle)] hover:text-[var(--color-accent)] shrink-0 cursor-pointer transition-colors touch-none"
+                    data-drag-grip="true"
+                    aria-label="Seret atau lihat tips drag & drop"
+                    className="inline-flex items-center justify-center w-5 h-5 rounded hover:bg-[var(--color-surface-muted)] text-[var(--color-text-subtle)] hover:text-[var(--color-accent)] shrink-0 cursor-grab active:cursor-grabbing transition-colors touch-none"
                   >
                     <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -1472,7 +1480,7 @@ export function ScheduleImportCard({
                         onPointerDown={(e) =>
                           startSlotPointerDrag(e, dayKey, slot.id, sn, slot.memberName)
                         }
-                        className={`flex items-center justify-between gap-1.5 text-xs rounded-[var(--radius-sm)] px-1 py-0.5 -mx-1 transition-all cursor-grab active:cursor-grabbing ${
+                        className={`flex items-center justify-between gap-1.5 text-xs rounded-[var(--radius-sm)] px-1 py-0.5 -mx-1 transition-all cursor-grab active:cursor-grabbing select-none touch-none ${
                           isSlotDragged
                             ? 'opacity-35 border border-dashed border-[var(--color-accent)]/60 bg-[var(--color-surface-muted)]'
                             : isSlotSelected
@@ -1483,13 +1491,9 @@ export function ScheduleImportCard({
                         <span className="flex items-center gap-1 min-w-0 flex-1">
                           <button
                             type="button"
-                            data-no-drag="true"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              showDragTipToast();
-                            }}
-                            aria-label="Tips drag & drop asisten"
-                            className="inline-flex items-center justify-center w-4 h-4 rounded text-[var(--color-text-subtle)]/70 hover:text-[var(--color-accent)] shrink-0 cursor-pointer touch-none"
+                            data-drag-grip="true"
+                            aria-label="Seret atau lihat tips drag & drop asisten"
+                            className="inline-flex items-center justify-center w-4 h-4 rounded text-[var(--color-text-subtle)]/70 hover:text-[var(--color-accent)] shrink-0 cursor-grab active:cursor-grabbing touch-none"
                           >
                             {isSlotSelected ? (
                               <Check className="w-3 h-3 text-[var(--color-accent)]" aria-hidden="true" />
@@ -1806,14 +1810,14 @@ export function ScheduleImportCard({
                     key={shift.shiftNumber}
                     className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] overflow-hidden"
                   >
-                    {/* Shift header: justify-between -> Left: chevron + Shift N | Right: + Tambah Shift */}
-                    <div className="px-3 py-2 flex items-center justify-between gap-2 bg-[var(--color-surface)] border-b border-[var(--color-border)]">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleShiftExpand(shift.shiftNumber)}
-                        aria-expanded={isExpanded}
-                        className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
-                      >
+                    {/* Shift header: fixed 5 shifts (Shift 3 omitted on Friday), click anywhere to expand/collapse */}
+                    <button
+                      type="button"
+                      onClick={() => handleToggleShiftExpand(shift.shiftNumber)}
+                      aria-expanded={isExpanded}
+                      className="w-full px-3 py-2.5 flex items-center justify-between gap-2 bg-[var(--color-surface)] hover:bg-[var(--color-surface-muted)]/60 transition-colors border-b border-[var(--color-border)] text-left cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
                         {isExpanded ? (
                           <ChevronUp className="w-4 h-4 text-[var(--color-text-muted)] shrink-0" aria-hidden="true" />
                         ) : (
@@ -1825,32 +1829,16 @@ export function ScheduleImportCard({
                         <span className="text-[11px] font-mono text-[var(--color-text-subtle)]">
                           {SHIFT_TIMES[shift.shiftNumber]}
                         </span>
-                      </button>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {canAddMoreShifts && (
-                          <button
-                            type="button"
-                            onClick={handleAddNextShift}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-[var(--radius-sm)] border border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] cursor-pointer"
-                          >
-                            <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            <span>Tambah Shift</span>
-                          </button>
-                        )}
-                        {manualShifts.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveShift(shift.shiftNumber)}
-                            title={`Hapus Shift ${shift.shiftNumber}`}
-                            aria-label={`Hapus Shift ${shift.shiftNumber}`}
-                            className="inline-flex items-center justify-center w-7 h-7 rounded-[var(--radius-sm)] text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-surface-muted)] cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
-                        )}
                       </div>
-                    </div>
+                      {(() => {
+                        const filledCount = shift.members.filter((m) => m.name.trim().length > 0).length;
+                        return filledCount > 0 ? (
+                          <span className="text-[11px] font-mono tabular-nums font-semibold text-[var(--color-accent)] shrink-0">
+                            {filledCount} orang
+                          </span>
+                        ) : null;
+                      })()}
+                    </button>
 
                     {isExpanded && (
                       <div className="p-3 space-y-2">
@@ -2209,8 +2197,8 @@ export function ScheduleImportCard({
           className="space-y-3 text-left"
         >
           <p className="text-xs font-medium text-[var(--color-text-muted)]">Pilih Shift Tujuan</p>
-          <div className="grid grid-cols-5 gap-2">
-            {[1, 2, 3, 4, 5].map((sn) => {
+          <div className="grid grid-cols-4 sm:grid-cols-5 gap-2">
+            {getShiftNumbersForDay(moveSlot?.dayKey || 'mon').map((sn) => {
               const selected = moveTargetShift === sn;
               return (
                 <button
@@ -2450,19 +2438,45 @@ export function ScheduleImportCard({
                   {pointerDrag.memberCount ?? 0} asisten terdaftar
                 </p>
               </div>
+            ) : pointerDrag.slots && pointerDrag.slots.length > 1 ? (
+              <div className="relative min-w-[190px] max-w-[260px]">
+                {/* Stacked back card layer 2 (when dragging 3+ items) */}
+                {pointerDrag.slots.length >= 3 && (
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 translate-x-[12px] translate-y-[12px] rotate-[4deg] rounded-[var(--radius-md)] border border-[var(--color-border-strong)]/40 bg-[var(--color-surface-muted)] shadow-lg"
+                  />
+                )}
+                {/* Stacked back card layer 1 */}
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 translate-x-[6px] translate-y-[6px] rotate-[2deg] rounded-[var(--radius-md)] border border-[var(--color-accent)]/50 bg-[var(--color-surface-elevated)] shadow-xl"
+                />
+                {/* Front card showing first assistant + compact count indicator */}
+                <div className="relative flex items-center gap-2 rounded-[var(--radius-md)] border-2 border-[var(--color-accent)] bg-[var(--color-surface)] px-3 py-2.5 shadow-2xl">
+                  <GripVertical className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" aria-hidden="true" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-[var(--color-text)] truncate">
+                      {pointerDrag.slots[0]?.memberName || ''}
+                    </p>
+                    <p className="text-[10px] text-[var(--color-text-muted)] truncate">
+                      Dari Shift {pointerDrag.sourceShift}
+                    </p>
+                  </div>
+                  <span className="ml-1 inline-flex items-center justify-center min-w-[22px] h-[22px] px-1.5 rounded-full bg-[var(--color-accent)] text-[var(--color-accent-text)] text-[11px] font-bold font-mono tabular-nums shrink-0">
+                    {pointerDrag.slots.length}
+                  </span>
+                </div>
+              </div>
             ) : (
               <div className="flex items-center gap-2 rounded-[var(--radius-md)] border-2 border-[var(--color-accent)] bg-[var(--color-surface)] px-3 py-2 shadow-2xl min-w-[170px] max-w-[260px]">
                 <GripVertical className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" aria-hidden="true" />
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-[var(--color-text)] truncate">
-                    {pointerDrag.slots && pointerDrag.slots.length > 1
-                      ? `${pointerDrag.slots.length} asisten dipilih`
-                      : pointerDrag.slots?.[0]?.memberName || ''}
+                    {pointerDrag.slots?.[0]?.memberName || ''}
                   </p>
                   <p className="text-[10px] text-[var(--color-text-muted)] truncate">
-                    {pointerDrag.slots && pointerDrag.slots.length > 1
-                      ? pointerDrag.slots.map((s) => s.memberName).join(', ')
-                      : `Dari Shift ${pointerDrag.sourceShift}`}
+                    Dari Shift {pointerDrag.sourceShift}
                   </p>
                 </div>
               </div>

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -95,6 +98,49 @@ const CACHE_KEY_SETTINGS = 'aslab_settings_snapshot';
 const CACHE_KEY_ARCHIVES = 'aslab_archives_list';
 const BACKUP_PAGE_SIZE = 6;
 
+const MONTH_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: '01', label: 'Januari' },
+  { value: '02', label: 'Februari' },
+  { value: '03', label: 'Maret' },
+  { value: '04', label: 'April' },
+  { value: '05', label: 'Mei' },
+  { value: '06', label: 'Juni' },
+  { value: '07', label: 'Juli' },
+  { value: '08', label: 'Agustus' },
+  { value: '09', label: 'September' },
+  { value: '10', label: 'Oktober' },
+  { value: '11', label: 'November' },
+  { value: '12', label: 'Desember' },
+];
+
+type ArchiveSortKey = 'date' | 'shiftCount' | 'assignedCount';
+
+function extractArchivesArray(raw: unknown): AslabArchiveSummary[] {
+  if (Array.isArray(raw)) {
+    return raw as AslabArchiveSummary[];
+  }
+  if (raw && typeof raw === 'object' && Array.isArray((raw as { archives?: unknown }).archives)) {
+    return (raw as { archives: AslabArchiveSummary[] }).archives;
+  }
+  return [];
+}
+
+function formatIndoDayDate(isoDate: string, fallbackDayLabel: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!match) return `${fallbackDayLabel}, ${isoDate}`;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const localDate = new Date(year, month - 1, day, 12);
+  if (Number.isNaN(localDate.getTime())) return `${fallbackDayLabel}, ${isoDate}`;
+  return new Intl.DateTimeFormat('id-ID', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(localDate);
+}
+
 export function AslabSettingsPage({
   isSplitPane = false,
   onFactoryResetComplete,
@@ -120,11 +166,17 @@ export function AslabSettingsPage({
   );
   const [savingSettings, setSavingSettings] = useState(false);
 
-  const [archives, setArchives] = useState<AslabArchiveSummary[]>(
-    () => getCachedData<AslabArchiveSummary[]>(CACHE_KEY_ARCHIVES) || []
+  const [archives, setArchives] = useState<AslabArchiveSummary[]>(() =>
+    extractArchivesArray(getCachedData<unknown>(CACHE_KEY_ARCHIVES))
   );
-  const [loadingArchives, setLoadingArchives] = useState(() => !getCachedData(CACHE_KEY_ARCHIVES));
+  const [loadingArchives, setLoadingArchives] = useState(
+    () => extractArchivesArray(getCachedData<unknown>(CACHE_KEY_ARCHIVES)).length === 0 && !getCachedData<unknown>(CACHE_KEY_ARCHIVES)
+  );
   const [archivePage, setArchivePage] = useState(1);
+  const [selectedMonth, setSelectedMonth] = useState<string>('all');
+  const [selectedYear, setSelectedYear] = useState<string>('all');
+  const [archiveSortKey, setArchiveSortKey] = useState<ArchiveSortKey>('date');
+  const [archiveSortDir, setArchiveSortDir] = useState<'asc' | 'desc'>('desc');
 
   // Fullscreen custom simulation modal state
   const [simModalOpen, setSimModalOpen] = useState(false);
@@ -134,7 +186,39 @@ export function AslabSettingsPage({
 
   const importFileRef = useRef<HTMLInputElement | null>(null);
 
-  const totalArchivePages = Math.max(1, Math.ceil(archives.length / BACKUP_PAGE_SIZE));
+  const availableYears = useMemo(() => {
+    const years = new Set<string>();
+    for (const item of archives) {
+      const m = /^(\d{4})-/.exec(item.date);
+      if (m) years.add(m[1]);
+    }
+    return Array.from(years).sort((a, b) => b.localeCompare(a));
+  }, [archives]);
+
+  const filteredSortedArchives = useMemo(() => {
+    const filtered = archives.filter((item) => {
+      const m = /^(\d{4})-(\d{2})-/.exec(item.date);
+      if (!m) return selectedMonth === 'all' && selectedYear === 'all';
+      if (selectedYear !== 'all' && m[1] !== selectedYear) return false;
+      if (selectedMonth !== 'all' && m[2] !== selectedMonth) return false;
+      return true;
+    });
+
+    const sorted = [...filtered].sort((a, b) => {
+      let cmp = 0;
+      if (archiveSortKey === 'date') {
+        cmp = a.date.localeCompare(b.date);
+      } else if (archiveSortKey === 'shiftCount') {
+        cmp = a.shiftCount - b.shiftCount;
+      } else {
+        cmp = a.assignedCount - b.assignedCount;
+      }
+      return archiveSortDir === 'asc' ? cmp : -cmp;
+    });
+    return sorted;
+  }, [archiveSortDir, archiveSortKey, archives, selectedMonth, selectedYear]);
+
+  const totalArchivePages = Math.max(1, Math.ceil(filteredSortedArchives.length / BACKUP_PAGE_SIZE));
 
   useEffect(() => {
     if (archivePage > totalArchivePages) {
@@ -144,8 +228,29 @@ export function AslabSettingsPage({
 
   const paginatedArchives = useMemo(() => {
     const start = (archivePage - 1) * BACKUP_PAGE_SIZE;
-    return archives.slice(start, start + BACKUP_PAGE_SIZE);
-  }, [archivePage, archives]);
+    return filteredSortedArchives.slice(start, start + BACKUP_PAGE_SIZE);
+  }, [archivePage, filteredSortedArchives]);
+
+  const handleToggleArchiveSort = (key: ArchiveSortKey) => {
+    setArchivePage(1);
+    if (archiveSortKey === key) {
+      setArchiveSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setArchiveSortKey(key);
+      setArchiveSortDir('asc');
+    }
+  };
+
+  const renderArchiveSortIcon = (key: ArchiveSortKey) => {
+    if (archiveSortKey !== key) {
+      return <ArrowUpDown className="w-3.5 h-3.5 opacity-55 shrink-0" aria-hidden="true" />;
+    }
+    return archiveSortDir === 'asc' ? (
+      <ArrowUp className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" aria-hidden="true" />
+    ) : (
+      <ArrowDown className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" aria-hidden="true" />
+    );
+  };
 
   const loadSettingsData = useCallback(async () => {
     const deviceId = getOrCreateDeviceId();
@@ -169,9 +274,10 @@ export function AslabSettingsPage({
       setMaxAssignInput(String(s.maxAssignPerShift));
     }
     if (archRes.status === 'fulfilled') {
-      const list = archRes.value.data.archives || [];
+      const list = extractArchivesArray(archRes.value.data);
       setArchives(list);
-      setCachedData(CACHE_KEY_ARCHIVES, list);
+      // Keep cache shape strictly consistent with fetchAndCache ({ archives: [...] })
+      setCachedData(CACHE_KEY_ARCHIVES, { archives: list });
     }
     setLoadingArchives(false);
   }, []);
@@ -412,8 +518,8 @@ export function AslabSettingsPage({
     }
   };
 
-  const rangeStart = archives.length === 0 ? 0 : (archivePage - 1) * BACKUP_PAGE_SIZE + 1;
-  const rangeEnd = Math.min(archivePage * BACKUP_PAGE_SIZE, archives.length);
+  const rangeStart = filteredSortedArchives.length === 0 ? 0 : (archivePage - 1) * BACKUP_PAGE_SIZE + 1;
+  const rangeEnd = Math.min(archivePage * BACKUP_PAGE_SIZE, filteredSortedArchives.length);
 
   return (
     <div className="space-y-6">
@@ -582,7 +688,39 @@ export function AslabSettingsPage({
                       Setiap hasil assign harian tersimpan otomatis dalam format JSON. Ditampilkan 6 data per halaman (1 minggu hari masuk).
                     </p>
                   </div>
-                  <div className="shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <select
+                      aria-label="Filter bulan arsip"
+                      value={selectedMonth}
+                      onChange={(e) => {
+                        setSelectedMonth(e.target.value);
+                        setArchivePage(1);
+                      }}
+                      className="h-9 px-3 text-xs font-medium rounded-[var(--radius-sm)] border border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] text-[var(--color-text)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] cursor-pointer"
+                    >
+                      <option value="all">Semua Bulan</option>
+                      {MONTH_OPTIONS.map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Filter tahun arsip"
+                      value={selectedYear}
+                      onChange={(e) => {
+                        setSelectedYear(e.target.value);
+                        setArchivePage(1);
+                      }}
+                      className="h-9 px-3 text-xs font-medium rounded-[var(--radius-sm)] border border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] text-[var(--color-text)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] cursor-pointer"
+                    >
+                      <option value="all">Semua Tahun</option>
+                      {availableYears.map((yr) => (
+                        <option key={yr} value={yr}>
+                          {yr}
+                        </option>
+                      ))}
+                    </select>
                     <input
                       ref={importFileRef}
                       type="file"
@@ -612,22 +750,69 @@ export function AslabSettingsPage({
                       Belum ada arsip penugasan yang tersimpan.
                     </p>
                   </div>
+                ) : filteredSortedArchives.length === 0 ? (
+                  <div className="py-8 flex flex-col items-center text-center gap-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)]/40">
+                    <StoryIllustration variant="empty" className="w-32" />
+                    <p className="text-xs text-[var(--color-text-muted)]">
+                      Tidak ada arsip pada filter bulan dan tahun yang dipilih.
+                    </p>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setSelectedMonth('all');
+                        setSelectedYear('all');
+                        setArchivePage(1);
+                      }}
+                    >
+                      Reset Filter
+                    </Button>
+                  </div>
                 ) : (
                   <div className="space-y-4">
                     <div className="overflow-x-auto rounded-[var(--radius-md)] border border-[var(--color-border)]">
                       <table className="w-full text-left text-sm border-collapse">
                         <thead className="bg-[var(--color-surface)] border-b border-[var(--color-border)] text-xs text-[var(--color-text-muted)]">
                           <tr>
-                            <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Hari</th>
-                            <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Tanggal</th>
-                            <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Shift</th>
-                            <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Penugasan</th>
+                            <th className="py-2.5 px-4 font-semibold whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleArchiveSort('date')}
+                                className="inline-flex items-center gap-1.5 hover:text-[var(--color-text)] transition-colors cursor-pointer"
+                              >
+                                <span>Hari &amp; Tanggal</span>
+                                {renderArchiveSortIcon('date')}
+                              </button>
+                            </th>
+                            <th className="py-2.5 px-4 font-semibold whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleArchiveSort('shiftCount')}
+                                className="inline-flex items-center gap-1.5 hover:text-[var(--color-text)] transition-colors cursor-pointer"
+                              >
+                                <span>Shift</span>
+                                {renderArchiveSortIcon('shiftCount')}
+                              </button>
+                            </th>
+                            <th className="py-2.5 px-4 font-semibold whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleArchiveSort('assignedCount')}
+                                className="inline-flex items-center gap-1.5 hover:text-[var(--color-text)] transition-colors cursor-pointer"
+                              >
+                                <span>Penugasan</span>
+                                {renderArchiveSortIcon('assignedCount')}
+                              </button>
+                            </th>
                             <th className="py-2.5 px-4 font-semibold whitespace-nowrap text-right">
                               Aksi
                             </th>
                           </tr>
                         </thead>
-                        <tbody key={archivePage} className="divide-y divide-[var(--color-border)] bg-[var(--color-bg)]">
+                        <tbody
+                          key={`${archivePage}-${selectedMonth}-${selectedYear}-${archiveSortKey}-${archiveSortDir}`}
+                          className="divide-y divide-[var(--color-border)] bg-[var(--color-bg)]"
+                        >
                           {paginatedArchives.map((item, idx) => (
                             <tr
                               key={item.date}
@@ -635,15 +820,12 @@ export function AslabSettingsPage({
                               className="oa-row-stagger hover:bg-[var(--color-surface-muted)] transition-colors"
                             >
                               <td className="py-3 px-4 font-medium text-[var(--color-text)] whitespace-nowrap">
-                                {item.dayLabel}
+                                {formatIndoDayDate(item.date, item.dayLabel)}
                               </td>
-                              <td className="py-3 px-4 font-mono text-xs tabular-nums text-[var(--color-text-muted)] whitespace-nowrap">
-                                {item.date}
-                              </td>
-                              <td className="py-3 px-4 text-xs text-[var(--color-text-muted)] whitespace-nowrap">
+                              <td className="py-3 px-4 text-xs text-[var(--color-text-muted)] whitespace-nowrap tabular-nums">
                                 {item.shiftCount} shift
                               </td>
-                              <td className="py-3 px-4 text-xs text-[var(--color-text-muted)] whitespace-nowrap">
+                              <td className="py-3 px-4 text-xs text-[var(--color-text-muted)] whitespace-nowrap tabular-nums">
                                 {item.assignedCount} penugasan
                               </td>
                               <td className="py-3 px-4 text-right whitespace-nowrap">
@@ -677,7 +859,7 @@ export function AslabSettingsPage({
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--color-text-muted)]">
                       <span>
                         Menampilkan <strong className="font-mono text-[var(--color-text)]">{rangeStart}–{rangeEnd}</strong> dari{' '}
-                        <strong className="font-mono text-[var(--color-text)]">{archives.length}</strong> data · Halaman{' '}
+                        <strong className="font-mono text-[var(--color-text)]">{filteredSortedArchives.length}</strong> data · Halaman{' '}
                         <strong className="font-mono text-[var(--color-text)]">{archivePage}</strong> / {totalArchivePages}
                       </span>
                       <div className="inline-flex items-center gap-1.5">
