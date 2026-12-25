@@ -25,8 +25,8 @@ export default defineConfig(() => {
           name: 'Open Attendance User',
           short_name: 'Absensi',
           description: 'Portal absensi user dengan scan QR dinamis dan kunci perangkat.',
-          theme_color: '#0F172A',
-          background_color: '#FFFFFF',
+          theme_color: '#0D1728',
+          background_color: '#0D1728',
           display: 'standalone',
           start_url: '/portal',
           scope: '/portal',
@@ -72,6 +72,7 @@ export default defineConfig(() => {
           skipWaiting: true,
           importScripts: ['/sw-push.js'],
           globPatterns: ['**/*.{js,css,ico,png,svg,woff,woff2}'],
+          globIgnores: ['assets/aistudio/**'],
           navigateFallback: null,
           runtimeCaching: [
             {

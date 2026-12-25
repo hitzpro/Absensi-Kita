@@ -360,8 +360,8 @@ function launchFolderPaperZoom(paperEl: HTMLButtonElement) {
 
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const opt: KeyframeAnimationOptions = {
-    duration: reduced ? 0 : 480,
-    easing: 'cubic-bezier(.22, 1, .36, 1)',
+    duration: reduced ? 0 : 520,
+    easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
     fill: 'both',
   };
 
@@ -440,7 +440,7 @@ function FolderStatCard({
   return (
     <div
       ref={folderRef}
-      style={{ ['--oa-tilt' as string]: n ? '-30deg' : '-45deg' }}
+      style={{ ['--oa-tilt' as string]: n ? '-28deg' : '-40deg' }}
       onPointerEnter={(e) => {
         if (e.pointerType === 'mouse') setOpenState(true);
       }}
@@ -464,7 +464,7 @@ function FolderStatCard({
         />
       </svg>
 
-      {/* Empty label inside back pocket OR staggered popping name papers */}
+      {/* Empty label inside back pocket OR staggered peeking/popping name papers */}
       {n === 0 ? (
         <span className="oa-folder-empty text-[var(--color-text-muted)] dark:text-[#c9c6e0]">
           Belum ada data
@@ -479,6 +479,18 @@ function FolderStatCard({
           const up = (rows - 1 - row) * rowStep + 14 - (mid !== 0 ? 0 : 6);
           const rowZClass = row === 0 ? 'z-[2]' : row === 1 ? 'z-[3]' : 'z-[4]';
 
+          // Subtle peeking resting pose when closed so non-empty folders visually show contents inside
+          const peekY =
+            row === 0
+              ? mid < 0
+                ? -28
+                : mid === 0
+                  ? -24
+                  : -18
+              : -12 + Math.min(row - 1, 2) * 3;
+          const peekX = mid * 3;
+          const peekR = row === 0 ? mid * 4 : mid * 2;
+
           return (
             <button
               key={`${name}-${i}`}
@@ -490,10 +502,13 @@ function FolderStatCard({
               }}
               style={{
                 left: `${50 + mid * 29}%`,
+                ['--oa-peek-x' as string]: `${peekX}px`,
+                ['--oa-peek-y' as string]: `${peekY}px`,
+                ['--oa-peek-r' as string]: `${peekR}deg`,
                 ['--oa-x' as string]: `${mid * 6}px`,
                 ['--oa-y' as string]: `${-34 - up}px`,
                 ['--oa-r' as string]: `${mid * 6}deg`,
-                ['--oa-delay' as string]: `${i * 35}ms`,
+                ['--oa-delay' as string]: `${i * 30}ms`,
               }}
               className={`oa-folder-paper-item ${rowZClass}`}
             >
