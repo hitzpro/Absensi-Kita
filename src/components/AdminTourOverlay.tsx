@@ -791,9 +791,33 @@ export function AdminTourOverlay({
   });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [closing, setClosing] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const savedVideoTimeRef = useRef(0);
+  const closeTimerRef = useRef<number | null>(null);
+
+  const triggerClose = useCallback((action: 'skip' | 'finish') => {
+    if (closing) return;
+    if (videoRef.current) {
+      savedVideoTimeRef.current = videoRef.current.currentTime || savedVideoTimeRef.current;
+      videoRef.current.pause();
+    }
+    setClosing(true);
+    closeTimerRef.current = window.setTimeout(() => {
+      setClosing(false);
+      if (action === 'skip') onSkip();
+      else onFinish();
+    }, 380);
+  }, [closing, onFinish, onSkip]);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
 
   // Reset cleanly every time the guide opens
   useEffect(() => {
@@ -804,6 +828,11 @@ export function AdminTourOverlay({
       }
       return;
     }
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    setClosing(false);
     setPhase('intro');
     setActiveSection('video');
     setExpandedGroup({ assign: false, settings: false });
@@ -975,26 +1004,28 @@ export function AdminTourOverlay({
       role="dialog"
       aria-modal="true"
       aria-label="Panduan Penggunaan Aplikasi"
-      className="oa-tour-slide-up fixed inset-0 z-[95] flex flex-col overflow-hidden bg-[var(--color-accent)] text-[var(--color-accent-text)]"
+      className={`${
+        closing ? 'oa-tour-slide-down' : 'oa-tour-slide-up'
+      } fixed inset-0 z-[95] flex flex-col overflow-hidden bg-[var(--color-bg)] text-[var(--color-text)]`}
     >
-      {/* PHASE 1: FULL-SCREEN PRIMARY-THEME INTRO MOTION GRAPHIC */}
+      {/* PHASE 1: FULL-SCREEN THEME-AWARE INTRO MOTION GRAPHIC */}
       {phase === 'intro' ? (
-        <div className="flex-1 flex flex-col items-center justify-center p-6 sm:p-10 text-center">
+        <div className="flex-1 flex flex-col items-center justify-center p-6 sm:p-10 text-center bg-[var(--color-bg)] text-[var(--color-text)]">
           <div className="max-w-2xl space-y-6">
             <p
-              className="oa-tour-text-rise text-xs font-semibold uppercase tracking-[0.22em] opacity-80"
+              className="oa-tour-text-rise text-xs font-semibold uppercase tracking-[0.22em] text-[var(--color-accent)]"
               style={{ animationDelay: '120ms' }}
             >
               Panduan Open Attendance
             </p>
             <h1
-              className="oa-tour-text-rise text-4xl sm:text-6xl font-bold tracking-tight leading-[1.1]"
+              className="oa-tour-text-rise text-4xl sm:text-6xl font-bold tracking-tight leading-[1.1] text-[var(--color-text)]"
               style={{ animationDelay: '220ms' }}
             >
               Yuk Lihat Cara Penggunaannya
             </h1>
             <p
-              className="oa-tour-text-rise text-sm sm:text-base opacity-85 max-w-md mx-auto leading-relaxed"
+              className="oa-tour-text-rise text-sm sm:text-base text-[var(--color-text-muted)] max-w-md mx-auto leading-relaxed"
               style={{ animationDelay: '340ms' }}
             >
               Panduan singkat berbentuk dokumentasi agar Anda langsung siap mengelola absensi dan jadwal.
@@ -1005,15 +1036,15 @@ export function AdminTourOverlay({
             >
               <button
                 type="button"
-                onClick={onSkip}
-                className="oa-press h-11 px-6 rounded-xl border border-current/35 bg-transparent text-sm font-semibold hover:bg-black/10 transition-colors cursor-pointer"
+                onClick={() => triggerClose('skip')}
+                className="oa-press h-11 px-6 rounded-xl border border-[var(--color-border-strong)]/45 bg-transparent text-[var(--color-text)] text-sm font-semibold hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
               >
                 Skip
               </button>
               <button
                 type="button"
                 onClick={() => setPhase('docs')}
-                className="oa-press inline-flex items-center gap-2 h-11 px-7 rounded-xl bg-[var(--color-bg)] text-[var(--color-text)] text-sm font-bold shadow-lg hover:opacity-95 transition-opacity cursor-pointer"
+                className="oa-press inline-flex items-center gap-2 h-11 px-7 rounded-xl bg-[var(--color-accent)] text-[var(--color-accent-text)] text-sm font-bold shadow-lg hover:opacity-95 transition-opacity cursor-pointer"
               >
                 <span>Lanjut</span>
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
@@ -1042,7 +1073,7 @@ export function AdminTourOverlay({
             <div className="pt-5 mt-5 border-t border-[var(--color-border)]">
               <button
                 type="button"
-                onClick={onFinish}
+                onClick={() => triggerClose('finish')}
                 className="oa-press w-full h-10 rounded-xl bg-[var(--color-accent)] text-[var(--color-accent-text)] text-sm font-semibold cursor-pointer"
               >
                 Selesai &amp; Masuk App
@@ -1093,7 +1124,7 @@ export function AdminTourOverlay({
 
               <button
                 type="button"
-                onClick={onFinish}
+                onClick={() => triggerClose('finish')}
                 aria-label="Tutup panduan"
                 className="oa-press inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-[var(--color-border)] text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] cursor-pointer"
               >

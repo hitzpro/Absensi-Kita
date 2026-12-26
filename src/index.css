@@ -238,6 +238,15 @@
   }
 }
 
+@keyframes oa-tour-slide-down {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 100%, 0);
+  }
+}
+
 @keyframes oa-tour-fade-in {
   from {
     opacity: 0;
@@ -260,6 +269,10 @@
 
 .oa-tour-slide-up {
   animation: oa-tour-slide-up 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.oa-tour-slide-down {
+  animation: oa-tour-slide-down 380ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 .oa-tour-fade-in {
