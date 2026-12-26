@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   CalendarClock,
   CalendarRange,
@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { AtLateOverviewPanel } from './components/AtLateOverviewPanel';
+import { SplashScreen } from './components/SplashScreen';
 import { Button } from './components/ui/Button';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { Input } from './components/ui/Input';
@@ -152,6 +153,8 @@ const ASLAB_SIDEBAR_ITEMS: SidebarItemConfig[] = [
   { id: 'settings', label: 'Pengaturan', visible: true },
 ];
 
+let hasPlayedSplash = false;
+
 function CapsuleDock({
   menuGroups,
   itemById,
@@ -235,7 +238,13 @@ function CapsuleDock({
 
 function AppShell() {
   const { pushToast } = useToast();
-  const { draftTheme, editorSession, hydrateThemePayload } = useTheme();
+  const { draftTheme, orgName, editorSession, hydrateThemePayload } = useTheme();
+
+  const [showSplash, setShowSplash] = useState<boolean>(() => !hasPlayedSplash);
+  const dismissSplash = useCallback(() => {
+    hasPlayedSplash = true;
+    setShowSplash(false);
+  }, []);
 
   const [pathname, setPathname] = useState<string>(() => window.location.pathname || '/');
   const [authChecked, setAuthChecked] = useState(false);
@@ -730,19 +739,38 @@ function AppShell() {
     return <ErrorPage code={404} onBackHome={navigateHome} />;
   }
 
+  const splashTitle = orgName || draftTheme.orgTitle || 'Open Attendance';
+
+  const renderWithSplash = (content: ReactNode) => (
+    <>
+      {content}
+      {showSplash && (
+        <SplashScreen title={splashTitle} isDark={isDark} onComplete={dismissSplash} />
+      )}
+    </>
+  );
+
   if (!authChecked) {
-    return (
-      <div className="min-h-screen bg-[var(--color-surface)] text-[var(--color-text-muted)] flex items-center justify-center p-6">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-6 h-6 rounded-full border-2 border-[var(--color-border-strong)] border-t-[var(--color-accent)] animate-spin" />
-          <p className="text-xs font-medium">Memuat aplikasi...</p>
+    return renderWithSplash(
+      showSplash ? (
+        <div
+          className={`min-h-screen ${
+            isDark ? 'bg-[#0f1829]' : 'bg-white'
+          }`}
+        />
+      ) : (
+        <div className="min-h-screen bg-[var(--color-surface)] text-[var(--color-text-muted)] flex items-center justify-center p-6">
+          <div className="flex flex-col items-center gap-3">
+            <div className="w-6 h-6 rounded-full border-2 border-[var(--color-border-strong)] border-t-[var(--color-accent)] animate-spin" />
+            <p className="text-xs font-medium">Memuat aplikasi...</p>
+          </div>
         </div>
-      </div>
+      )
     );
   }
 
   if (userPortalView !== null) {
-    return (
+    return renderWithSplash(
       <UserPortalWireframe
         config={userPortalConfig}
         scheduleConfig={scheduleSopConfig}
@@ -775,7 +803,7 @@ function AppShell() {
   }
 
   if (!adminUser) {
-    return (
+    return renderWithSplash(
       <LoginPage
         mode={isAdminLoginRoute ? 'admin' : 'user'}
         needsSetup={needsSetup}
@@ -802,7 +830,7 @@ function AppShell() {
   }
 
   if (editorSession && !aslabMode) {
-    return <FullScreenThemeEditor />;
+    return renderWithSplash(<FullScreenThemeEditor />);
   }
 
   const activeMenuGroups = aslabMode ? ASLAB_MENU_GROUPS : STANDARD_MENU_GROUPS;
@@ -855,7 +883,7 @@ function AppShell() {
     setMobileSidebarOpen(false);
   };
 
-  return (
+  return renderWithSplash(
     <div className="min-h-screen md:h-screen md:overflow-hidden bg-[var(--color-surface)] text-[var(--color-text)] print:h-auto print:overflow-visible">
       {/* FIXED LEFT SIDEBAR (hidden during Kiosk Split Mode — collapses to burger drawer) */}
       {isSidebarMode && !kioskSplitMode && (

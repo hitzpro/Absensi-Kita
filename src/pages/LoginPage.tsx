@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { CheckCircle2, Eye, EyeOff, ShieldAlert, Smartphone } from 'lucide-react';
 import { motion } from 'motion/react';
-import { SplashScreen } from '../components/SplashScreen';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
@@ -12,7 +11,6 @@ import {
   type UserProfileType,
 } from '../config/userPortalConfig';
 import { apiRequest, ApiError, setSessionToken, setUserSessionToken } from '../services/api';
-import { useTheme } from '../theme/ThemeContext';
 import { getDeviceLabel, getOrCreateDeviceId } from '../utils/deviceId';
 
 export interface AdminUser {
@@ -34,8 +32,6 @@ export interface LoginPageProps {
 
 const STORAGE_REMEMBER_ADMIN = 'oa_remember_admin_username';
 const STORAGE_REMEMBER_USER = 'oa_remember_user_identifier';
-
-let hasPlayedSplash = false;
 
 function readStorage(key: string): string | null {
   try {
@@ -67,10 +63,7 @@ export function LoginPage({
   onSuccess,
   onUserWireframeLogin,
 }: LoginPageProps) {
-  const { draftTheme, orgName } = useTheme();
   const { pushToast } = useToast();
-
-  const [showSplash, setShowSplash] = useState<boolean>(() => !hasPlayedSplash);
 
   const [username, setUsername] = useState<string>(() => {
     const remembered = readStorage(STORAGE_REMEMBER_ADMIN);
@@ -146,11 +139,6 @@ export function LoginPage({
     setDeviceResetResult(null);
     setDeviceManualSubmitted(false);
   }, [mode]);
-
-  const dismissSplash = () => {
-    hasPlayedSplash = true;
-    setShowSplash(false);
-  };
 
   const toggleAslabMode = () => {
     const next = !aslabMode;
@@ -516,8 +504,6 @@ export function LoginPage({
         : showDefaultAdminHint
           ? 'Masuk menggunakan akun administrator (default: admin / admin1234).'
           : 'Masuk menggunakan akun administrator.';
-
-  const splashTitle = orgName || draftTheme.orgTitle || 'Open Attendance';
 
   return (
     <div className="min-h-screen login-textured-bg text-[var(--color-text)] overflow-x-hidden">
@@ -999,7 +985,6 @@ export function LoginPage({
               </div>
             </div>
       </motion.div>
-      {showSplash && <SplashScreen title={splashTitle} onComplete={dismissSplash} />}
     </div>
   );
 }

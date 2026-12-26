@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 
 interface SplashScreenProps {
   title?: string;
+  isDark?: boolean;
   onComplete: () => void;
 }
 
@@ -58,15 +59,11 @@ function mixRgb(a: [number, number, number], b: [number, number, number], p: num
   return `rgb(${Math.round(lerp(a[0], b[0], p))},${Math.round(lerp(a[1], b[1], p))},${Math.round(lerp(a[2], b[2], p))})`;
 }
 
-function readThemeColors(): { ink: [number, number, number]; green: [number, number, number] } {
-  const isDark = document.documentElement.classList.contains('dark');
-  return {
-    ink: isDark ? [255, 255, 255] : [15, 24, 41],
-    green: [17, 179, 127],
-  };
-}
-
-export function SplashScreen({ title = 'Open Attendance', onComplete }: SplashScreenProps) {
+export function SplashScreen({
+  title = 'Open Attendance',
+  isDark,
+  onComplete,
+}: SplashScreenProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const splashLayerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -81,19 +78,17 @@ export function SplashScreen({ title = 'Open Attendance', onComplete }: SplashSc
   const nameRef = useRef<HTMLDivElement | null>(null);
   const washRef = useRef<HTMLDivElement | null>(null);
   const onCompleteRef = useRef(onComplete);
+  const isDarkRef = useRef<boolean | undefined>(isDark);
 
   useEffect(() => {
     onCompleteRef.current = onComplete;
   }, [onComplete]);
 
   useEffect(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      const quickTimer = window.setTimeout(() => {
-        onCompleteRef.current();
-      }, 300);
-      return () => window.clearTimeout(quickTimer);
-    }
+    isDarkRef.current = isDark;
+  }, [isDark]);
 
+  useEffect(() => {
     const svgEl = svgRef.current;
     const dotEl = dotRef.current;
     const pingEl = pingRef.current;
@@ -110,8 +105,9 @@ export function SplashScreen({ title = 'Open Attendance', onComplete }: SplashSc
 
     const getStrokePoint = (id: 's0' | 's1' | 's2', p: number): Point => {
       const el = strokeRefs.current[id];
-      if (!el) return { x: C, y: C };
-      const pt = el.getPointAtLength(lengths[id] * p);
+      const len = lengths[id];
+      if (!el || len <= 0) return { x: C, y: C };
+      const pt = el.getPointAtLength(len * p);
       return { x: pt.x, y: pt.y };
     };
 
@@ -148,7 +144,12 @@ export function SplashScreen({ title = 'Open Attendance', onComplete }: SplashSc
     };
 
     const render = (t: number) => {
-      const { ink, green } = readThemeColors();
+      const activeDark =
+        typeof isDarkRef.current === 'boolean'
+          ? isDarkRef.current
+          : document.documentElement.classList.contains('dark');
+      const ink: [number, number, number] = activeDark ? [255, 255, 255] : [15, 24, 41];
+      const green: [number, number, number] = [17, 179, 127];
 
       SHAPES.forEach((s, i) => {
         const el = shapeRefs.current[i];
@@ -157,7 +158,7 @@ export function SplashScreen({ title = 'Open Attendance', onComplete }: SplashSc
         const p = back(open);
         el.setAttribute('d', morph(s.p[0], p));
         el.setAttribute('fill', mixRgb(green, ink, clamp(open * 1.4)));
-        el.style.display = open > 0 ? '' : 'none';
+        el.style.visibility = open > 0 ? 'visible' : 'hidden';
       });
 
       STROKES.forEach(([id, a, b]) => {
@@ -166,7 +167,7 @@ export function SplashScreen({ title = 'Open Attendance', onComplete }: SplashSc
         const p = inOut(seg(t, a, b));
         el.style.strokeDasharray = `${lengths[id]}`;
         el.style.strokeDashoffset = `${lengths[id] * (1 - p)}`;
-        el.style.display = p > 0 ? '' : 'none';
+        el.style.visibility = p > 0 ? 'visible' : 'hidden';
       });
 
       const pos = getBallPos(t);
@@ -225,6 +226,13 @@ export function SplashScreen({ title = 'Open Attendance', onComplete }: SplashSc
     };
   }, []);
 
+  const surfaceBgClass =
+    typeof isDark === 'boolean'
+      ? isDark
+        ? 'bg-[#0f1829] text-white'
+        : 'bg-white text-[#0f1829]'
+      : 'bg-white text-[#0f1829] dark:bg-[#0f1829] dark:text-white';
+
   return (
     <div
       ref={rootRef}
@@ -235,7 +243,7 @@ export function SplashScreen({ title = 'Open Attendance', onComplete }: SplashSc
     >
       <div
         ref={splashLayerRef}
-        className="fixed inset-0 grid place-items-center bg-white text-[#0f1829] dark:bg-[#0f1829] dark:text-white transition-colors duration-200"
+        className={`fixed inset-0 grid place-items-center transition-colors duration-200 ${surfaceBgClass}`}
       >
         <svg
           ref={svgRef}
@@ -252,7 +260,7 @@ export function SplashScreen({ title = 'Open Attendance', onComplete }: SplashSc
                   shapeRefs.current[idx] = el;
                 }}
                 fillRule="evenodd"
-                style={{ display: 'none' }}
+                style={{ visibility: 'hidden' }}
               />
             ))}
           </g>
@@ -273,7 +281,7 @@ export function SplashScreen({ title = 'Open Attendance', onComplete }: SplashSc
             stroke="currentColor"
             strokeWidth={90}
             strokeLinejoin="bevel"
-            style={{ display: 'none' }}
+            style={{ visibility: 'hidden' }}
           />
           <g clipPath="url(#oa-splash-clip-a)">
             <path
@@ -285,7 +293,7 @@ export function SplashScreen({ title = 'Open Attendance', onComplete }: SplashSc
               stroke="currentColor"
               strokeWidth={112}
               strokeLinejoin="bevel"
-              style={{ display: 'none' }}
+              style={{ visibility: 'hidden' }}
             />
             <path
               ref={(el) => {
@@ -296,7 +304,7 @@ export function SplashScreen({ title = 'Open Attendance', onComplete }: SplashSc
               stroke="currentColor"
               strokeWidth={100}
               strokeLinejoin="bevel"
-              style={{ display: 'none' }}
+              style={{ visibility: 'hidden' }}
             />
           </g>
           <circle
