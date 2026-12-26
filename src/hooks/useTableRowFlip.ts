@@ -1,58 +1,69 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 
-const FLIP_DURASI_MS = 375; // total pindah = 2 * durasi (750ms), keluar = durasi / 2 (187.5ms)
-const FLIP_JEDA_MS = 0;
+const MOVE_DURATION_MS = 1000; // Exact 1000ms vertical FLIP glide as requested
+const EXIT_DURATION_MS = 220;  // Exit slide right before DOM reorder
+const ENTER_DURATION_MS = 500; // Enter slide from left
 
 /**
- * Exact two-phase FLIP + exit/enter table animation matching the user's reference:
- * 1. FIRST: measure live top offset relative to tbody (including rows currently animating),
- *    cancel active animations, remove `.moving`.
- * 2. EXIT: filtered-out rows fade out sliding right (`translateX(40px)`, 187.5ms) FIRST
- *    before the DOM reorders.
- * 3. LAST: commit the new row order / filtered list (reusing existing <tr> DOM nodes via React keys).
- * 4. INVERT + PLAY:
- *    - Newly appearing rows slide in from left (`translateX(-40px)`) fading in (375ms).
- *    - Moving rows lift (`scale(1) -> scale(1.08)` at offset 0.25 with `cubic-bezier(.6,0,.2,1)`),
- *      glide vertically while scaled (`offset 0.8`), and settle back to `scale(1)` (`offset 1`)
- *      over 750ms simultaneously (`delay: 0`), highlighted with `.moving`.
- *    - Unchanged rows stay completely still.
- *    - Rapid clicks mid-flight cancel previous runs cleanly via turn counter (`giliran`).
+ * Bulletproof FLIP (First, Last, Invert, Play) table row animation using Web Animations API.
+ * - `prefers-reduced-motion` check intentionally bypassed per user request so animation always plays.
+ * - Stores exact `posisiLama` (relative to tbody) before any DOM reorder and compares against live
+ *   `posisiBaru` in `useLayoutEffect` after React updates the DOM.
+ * - Reuses existing `<tr>` DOM nodes via unique stable keys (IDs, never array indices).
+ * - Moving rows glide simultaneously via `element.animate([{ transform: 'translateY(dy)' }, { transform: 'translateY(0)' }], { duration: 1000, easing: 'cubic-bezier(.6, 0, .2, 1)', fill: 'backwards' })`.
+ * - Filtered-out rows slide right (`translateX(40px)`) fading out first before remaining rows close the gap.
+ * - Newly appearing rows slide in from left (`translateX(-40px)`) fading in.
+ * - Mid-flight clicks capture live computed animated positions, cancel running animations, and continue smoothly.
  */
 export function useAnimatedTableRows<T>(rows: T[], getKey: (row: T) => string | number) {
   const tbodyRef = useRef<HTMLTableSectionElement | null>(null);
   const [displayedRows, setDisplayedRows] = useState<T[]>(rows);
-  const displayedRowsRef = useRef<T[]>(rows);
+
+  const displayedRowsRef = useRef<T[]>(displayedRows);
   displayedRowsRef.current = displayedRows;
 
   const getKeyRef = useRef(getKey);
   getKeyRef.current = getKey;
 
+  const latestRowsRef = useRef<T[]>(rows);
+  latestRowsRef.current = rows;
+
   const turnRef = useRef(0);
   const hasMeasuredRef = useRef(false);
+  const lastTopsRef = useRef<Map<string, number>>(new Map());
   const pendingFlipRef = useRef<{
     id: number;
     lama: Map<string, number>;
     hadPrevious: boolean;
   } | null>(null);
 
-  // Track exact row signature (order + identity) to detect changes cleanly
   const incomingSignature = rows.map((r) => String(getKey(r))).join('|');
   const prevIncomingSigRef = useRef<string>(incomingSignature);
 
-  // Keep fresh references without triggering re-runs when content updates inside same keys
-  const latestRowsRef = useRef<T[]>(rows);
-  latestRowsRef.current = rows;
-
+  // Sync incoming row changes: measure FIRST, exit filtered rows if any, then commit reorder
   useLayoutEffect(() => {
     const tbody = tbodyRef.current;
-    // Sync data inside unchanged rows immediately (e.g. name renamed, status updated)
+
     if (incomingSignature === prevIncomingSigRef.current) {
       if (tbody) {
-        hasMeasuredRef.current = true;
+        const atas = tbody.getBoundingClientRect().top;
+        const domRows = Array.from(tbody.querySelectorAll<HTMLTableRowElement>('tr[data-row-key]'));
+        if (domRows.length > 0) {
+          const map = new Map<string, number>();
+          for (const tr of domRows) {
+            const k = tr.dataset.rowKey;
+            if (k) map.set(k, tr.getBoundingClientRect().top - atas);
+          }
+          lastTopsRef.current = map;
+          hasMeasuredRef.current = true;
+        }
       }
-      setDisplayedRows(latestRowsRef.current);
+      if (displayedRowsRef.current !== latestRowsRef.current) {
+        setDisplayedRows(latestRowsRef.current);
+      }
       return;
     }
+
     prevIncomingSigRef.current = incomingSignature;
 
     const currentTurn = ++turnRef.current;
@@ -64,20 +75,10 @@ export function useAnimatedTableRows<T>(rows: T[], getKey: (row: T) => string | 
       return;
     }
 
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-    if (prefersReduced) {
-      setDisplayedRows(nextRows);
-      hasMeasuredRef.current = true;
-      return;
-    }
-
-    // 1. FIRST: measure live top positions relative to tbody (captures mid-flight animated positions!)
+    // 1. FIRST: measure live animated top positions relative to tbody BEFORE cancelling animations
     const atas = tbody.getBoundingClientRect().top;
-    const lama = new Map<string, number>();
     const domRows = Array.from(tbody.querySelectorAll<HTMLTableRowElement>('tr[data-row-key]'));
+    const lama = new Map<string, number>(lastTopsRef.current);
 
     for (const tr of domRows) {
       const key = tr.dataset.rowKey;
@@ -85,7 +86,7 @@ export function useAnimatedTableRows<T>(rows: T[], getKey: (row: T) => string | 
       lama.set(key, tr.getBoundingClientRect().top - atas);
     }
 
-    // Cancel running animations & clear moving z-index before starting exit or reorder
+    // Cancel running animations & clear moving z-index layer before exit/reorder
     for (const tr of domRows) {
       if (typeof tr.getAnimations === 'function') {
         for (const a of tr.getAnimations()) {
@@ -95,7 +96,7 @@ export function useAnimatedTableRows<T>(rows: T[], getKey: (row: T) => string | 
       tr.classList.remove('moving');
     }
 
-    // 2. EXIT: animate filtered-out rows out to the right FIRST (durasi / 2 = 187.5ms)
+    // 2. EXIT: animate filtered-out rows out to the right FIRST
     const keluarTrs = hasMeasuredRef.current
       ? domRows.filter((tr) => {
           const k = tr.dataset.rowKey;
@@ -108,7 +109,7 @@ export function useAnimatedTableRows<T>(rows: T[], getKey: (row: T) => string | 
       pendingFlipRef.current = {
         id: currentTurn,
         lama,
-        hadPrevious: hasMeasuredRef.current,
+        hadPrevious: hasMeasuredRef.current && lama.size > 0,
       };
       setDisplayedRows(nextRows);
     };
@@ -119,38 +120,24 @@ export function useAnimatedTableRows<T>(rows: T[], getKey: (row: T) => string | 
           (tr) =>
             tr.animate(
               [{ opacity: 1 }, { opacity: 0, transform: 'translateX(40px)' }],
-              {
-                duration: FLIP_DURASI_MS / 2,
-                fill: 'forwards',
-              }
+              { duration: EXIT_DURATION_MS, fill: 'forwards' }
             ).finished
         )
-      ).then(() => {
-        commitReorder();
-      });
+      ).then(commitReorder);
     } else {
       commitReorder();
     }
   }, [incomingSignature]);
 
-  // Keep non-key field updates in sync when rows array changes with identical keys
+  // 3. LAST + INVERT + PLAY: runs synchronously right after React commits reordered DOM rows
   useLayoutEffect(() => {
-    const pending = pendingFlipRef.current;
     const tbody = tbodyRef.current;
     if (!tbody) return;
 
-    if (!pending) {
-      hasMeasuredRef.current = true;
-      return;
-    }
-    pendingFlipRef.current = null;
-    if (pending.id !== turnRef.current || !pending.hadPrevious) {
-      hasMeasuredRef.current = true;
-      return;
-    }
-
+    const pending = pendingFlipRef.current;
     const domRows = Array.from(tbody.querySelectorAll<HTMLTableRowElement>('tr[data-row-key]'));
-    // Clear any leftover forwards fill from a cancelled exit animation if a row re-entered
+
+    // Measure final resting positions (cancel any leftover exit fill first)
     for (const tr of domRows) {
       if (typeof tr.getAnimations === 'function') {
         for (const a of tr.getAnimations()) {
@@ -161,54 +148,75 @@ export function useAnimatedTableRows<T>(rows: T[], getKey: (row: T) => string | 
     }
 
     const dasar = tbody.getBoundingClientRect().top;
-    let urutan = 0;
+    const nextTops = new Map<string, number>();
+
+    for (const tr of domRows) {
+      const key = tr.dataset.rowKey;
+      if (key) {
+        nextTops.set(key, tr.getBoundingClientRect().top - dasar);
+      }
+    }
+
+    if (!pending) {
+      if (nextTops.size > 0) {
+        lastTopsRef.current = nextTops;
+        hasMeasuredRef.current = true;
+      }
+      return;
+    }
+
+    pendingFlipRef.current = null;
+    if (pending.id !== turnRef.current || !pending.hadPrevious) {
+      lastTopsRef.current = nextTops;
+      hasMeasuredRef.current = nextTops.size > 0;
+      return;
+    }
 
     for (const tr of domRows) {
       const key = tr.dataset.rowKey;
       if (!key || typeof tr.animate !== 'function') continue;
 
-      const baru = tr.getBoundingClientRect().top - dasar;
-      const opsi: KeyframeAnimationOptions = {
-        duration: FLIP_DURASI_MS,
-        easing: 'cubic-bezier(.3,.8,.3,1)',
-        fill: 'backwards',
-      };
+      const posisiBaru = nextTops.get(key) ?? 0;
 
       if (!pending.lama.has(key)) {
-        // Newly appearing row slides in from LEFT (-40px) fading in
+        // Newly appearing row enters from left fading in
         tr.animate(
           [
             { opacity: 0, transform: 'translateX(-40px)' },
-            { opacity: 1, transform: 'none' },
+            { opacity: 1, transform: 'translateX(0)' },
           ],
-          { ...opsi, delay: urutan++ * FLIP_JEDA_MS }
+          {
+            duration: ENTER_DURATION_MS,
+            easing: 'cubic-bezier(.3, .8, .3, 1)',
+            fill: 'backwards',
+          }
         );
         continue;
       }
 
-      const geser = (pending.lama.get(key) ?? baru) - baru;
-      if (Math.abs(geser) < 1) continue;
+      const posisiLama = pending.lama.get(key) ?? posisiBaru;
+      const deltaY = posisiLama - posisiBaru;
+      if (Math.abs(deltaY) < 1) continue;
 
-      // Pure vertical glide only — no scale, no active color change
-      const tunda = urutan++ * FLIP_JEDA_MS;
+      // Exact requested animation: translateY(posisiLama - posisiBaru) -> translateY(0), 1000ms
+      tr.classList.add('moving');
       const anim = tr.animate(
-        [{ transform: `translateY(${geser}px)` }, { transform: 'none' }],
+        [
+          { transform: `translateY(${deltaY}px)` },
+          { transform: 'translateY(0)' },
+        ],
         {
-          duration: FLIP_DURASI_MS * 2,
-          delay: tunda,
-          easing: 'cubic-bezier(.6,0,.2,1)',
+          duration: MOVE_DURATION_MS,
+          easing: 'cubic-bezier(.6, 0, .2, 1)',
           fill: 'backwards',
         }
       );
-      const sorot = window.setTimeout(() => tr.classList.add('moving'), tunda);
       anim.finished
         .then(() => tr.classList.remove('moving'))
-        .catch(() => {
-          window.clearTimeout(sorot);
-          tr.classList.remove('moving');
-        });
+        .catch(() => tr.classList.remove('moving'));
     }
 
+    lastTopsRef.current = nextTops;
     hasMeasuredRef.current = true;
   }, [displayedRows]);
 

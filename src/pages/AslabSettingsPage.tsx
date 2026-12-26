@@ -769,24 +769,6 @@ export function AslabSettingsPage({
                       Belum ada arsip penugasan yang tersimpan.
                     </p>
                   </div>
-                ) : filteredSortedArchives.length === 0 ? (
-                  <div className="py-8 flex flex-col items-center text-center gap-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)]/40">
-                    <StoryIllustration variant="empty" className="w-32" />
-                    <p className="text-xs text-[var(--color-text-muted)]">
-                      Tidak ada arsip pada filter bulan dan tahun yang dipilih.
-                    </p>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setSelectedMonth('all');
-                        setSelectedYear('all');
-                        setArchivePage(1);
-                      }}
-                    >
-                      Reset Filter
-                    </Button>
-                  </div>
                 ) : (
                   <div className="space-y-4">
                     <div className="overflow-x-auto rounded-[var(--radius-md)] border border-[var(--color-border)]">
@@ -832,7 +814,30 @@ export function AslabSettingsPage({
                           ref={archiveTbodyRef}
                           className="divide-y divide-[var(--color-border)] bg-[var(--color-bg)]"
                         >
-                          {displayedArchives.map((item) => (
+                          {displayedArchives.length === 0 ? (
+                            <tr>
+                              <td colSpan={4} className="py-8 px-4 text-center bg-[var(--color-bg)]">
+                                <div className="flex flex-col items-center text-center gap-3">
+                                  <StoryIllustration variant="empty" className="w-32" />
+                                  <p className="text-xs text-[var(--color-text-muted)]">
+                                    Tidak ada arsip pada filter bulan dan tahun yang dipilih.
+                                  </p>
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => {
+                                      setSelectedMonth('all');
+                                      setSelectedYear('all');
+                                      setArchivePage(1);
+                                    }}
+                                  >
+                                    Reset Filter
+                                  </Button>
+                                </div>
+                              </td>
+                            </tr>
+                          ) : (
+                            displayedArchives.map((item) => (
                             <tr
                               key={item.date}
                               data-row-key={item.date}
@@ -869,7 +874,8 @@ export function AslabSettingsPage({
                                 </div>
                               </td>
                             </tr>
-                          ))}
+                          ))
+                          )}
                         </tbody>
                       </table>
                     </div>
