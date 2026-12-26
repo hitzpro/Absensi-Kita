@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
-import { useTableRowFlip } from '../../hooks/useTableRowFlip';
+import { useAnimatedTableRows } from '../../hooks/useTableRowFlip';
 import { useTheme } from '../../theme/ThemeContext';
 import type { TableStylePreset } from '../../theme/themeConfig';
 import { StoryIllustration } from './StoryIllustration';
@@ -34,8 +34,7 @@ export function Table<T>({
 }: TableProps<T>) {
   const { draftTheme } = useTheme();
   const activeStyle = stylePreset || draftTheme.tableStyle;
-  const orderedKeys = rows.map((r) => String(rowKey(r)));
-  const tbodyRef = useTableRowFlip(orderedKeys);
+  const { tbodyRef, displayedRows } = useAnimatedTableRows(rows, rowKey);
 
   const isCompact = activeStyle === 'compact';
   const isBordered = activeStyle === 'bordered';
@@ -45,7 +44,7 @@ export function Table<T>({
 
   return (
     <div
-      className={`overflow-x-auto rounded-[var(--radius-md)] ${
+      className={`overflow-x-auto md:overflow-visible rounded-[var(--radius-md)] ${
         isBordered
           ? 'border border-[var(--color-border-strong)] [border-width:var(--border-width)]'
           : 'border border-[var(--color-border)]'
@@ -98,7 +97,7 @@ export function Table<T>({
           </tr>
         </thead>
         <tbody ref={tbodyRef} className="divide-y divide-[var(--color-border)] bg-[var(--color-bg)]">
-          {rows.length === 0 ? (
+          {displayedRows.length === 0 ? (
             <tr className="oa-smart-pop">
               <td
                 colSpan={columns.length}
@@ -111,7 +110,7 @@ export function Table<T>({
               </td>
             </tr>
           ) : (
-            rows.map((row, idx) => {
+            displayedRows.map((row, idx) => {
               const keyStr = String(rowKey(row));
               return (
                 <tr

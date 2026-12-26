@@ -3530,7 +3530,46 @@ v1Router.put(
           `${updated.code}:${updated.name}`
         );
       }
-      res.json({ ok: true, data: { assistant: updated }, error: null });
+
+      const notifTitle = 'Password Akun Diperbarui';
+      const notifBody =
+        'Password akun Anda telah direset oleh Admin. Silakan login kembali dengan password baru Anda.';
+
+      try {
+        await userPortalRepository.sendAdminMessage(req.admin?.sub ?? 1, {
+          target: memberId,
+          title: notifTitle,
+          body: notifBody,
+        });
+      } catch {
+        // non-blocking if notification insert fails
+      }
+
+      let pushStats = { webSent: 0, expoSent: 0, failed: 0 };
+      try {
+        pushStats = await pushService.sendPushToMembers([memberId], {
+          title: notifTitle,
+          body: notifBody,
+          url: '/portal',
+          tag: `password-reset-${memberId}`,
+          data: {
+            type: 'password_reset',
+            memberId,
+          },
+        });
+      } catch {
+        // non-blocking if push delivery fails
+      }
+
+      res.json({
+        ok: true,
+        data: {
+          assistant: updated,
+          pushSentCount: pushStats.webSent + pushStats.expoSent,
+          pushStats,
+        },
+        error: null,
+      });
     } catch (err) {
       if ((err as Error).message === 'ASSISTANT_NOT_FOUND') {
         res.status(404).json({

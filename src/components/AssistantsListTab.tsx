@@ -254,14 +254,21 @@ export function AssistantsListTab({
     }
     setSavingPassword(true);
     try {
-      await apiRequest(`/aslab/assistants/${passwordTarget.id}/password`, {
-        method: 'PUT',
-        body: { password: newPassword },
-      });
+      const res = await apiRequest<{ pushSentCount?: number }>(
+        `/aslab/assistants/${passwordTarget.id}/password`,
+        {
+          method: 'PUT',
+          body: { password: newPassword },
+        }
+      );
+      const pushCount = res.data?.pushSentCount ?? 0;
       pushToast({
         type: 'success',
         title: 'Password diperbarui',
-        message: `Password untuk ${passwordTarget.name} berhasil diubah.`,
+        message:
+          pushCount > 0
+            ? `Password untuk ${passwordTarget.name} diubah & push notifikasi terkirim ke ${pushCount} perangkat.`
+            : `Password untuk ${passwordTarget.name} diubah & notifikasi masuk ke kotak masuk asisten.`,
       });
       setPasswordTarget(null);
       setNewPassword('');
@@ -346,12 +353,7 @@ export function AssistantsListTab({
             onSort: () => handleSort('name'),
             render: (row) => (
               <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="font-medium text-[var(--color-text)] truncate">{row.name}</p>
-                  <p className="text-[11px] font-mono text-[var(--color-text-subtle)] truncate">
-                    {row.username ? `@${row.username}` : row.code}
-                  </p>
-                </div>
+                <p className="font-medium text-[var(--color-text)] truncate min-w-0">{row.name}</p>
                 <button
                   type="button"
                   onClick={() => openEditIdentity(row)}

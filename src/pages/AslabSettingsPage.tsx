@@ -28,7 +28,7 @@ import {
 import { StoryIllustration } from '../components/ui/StoryIllustration';
 import { useToast } from '../components/ui/Toast';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
-import { useTableRowFlip } from '../hooks/useTableRowFlip';
+import { useAnimatedTableRows } from '../hooks/useTableRowFlip';
 import type {
   AslabArchiveSummary,
   AslabDailyArchive,
@@ -233,7 +233,10 @@ export function AslabSettingsPage({
     return filteredSortedArchives.slice(start, start + BACKUP_PAGE_SIZE);
   }, [archivePage, filteredSortedArchives]);
 
-  const archiveTbodyRef = useTableRowFlip(paginatedArchives.map((a) => a.date));
+  const { tbodyRef: archiveTbodyRef, displayedRows: displayedArchives } = useAnimatedTableRows(
+    paginatedArchives,
+    (a) => a.date
+  );
 
   const handleToggleArchiveSort = (key: ArchiveSortKey) => {
     setArchivePage(1);
@@ -786,7 +789,7 @@ export function AslabSettingsPage({
                   </div>
                 ) : (
                   <div className="space-y-4">
-                    <div className="overflow-x-auto rounded-[var(--radius-md)] border border-[var(--color-border)]">
+                    <div className="overflow-x-auto md:overflow-visible rounded-[var(--radius-md)] border border-[var(--color-border)]">
                       <table className="w-full text-left text-sm border-collapse">
                         <thead className="bg-[var(--color-surface)] border-b border-[var(--color-border)] text-xs text-[var(--color-text-muted)]">
                           <tr>
@@ -829,7 +832,7 @@ export function AslabSettingsPage({
                           ref={archiveTbodyRef}
                           className="divide-y divide-[var(--color-border)] bg-[var(--color-bg)]"
                         >
-                          {paginatedArchives.map((item) => (
+                          {displayedArchives.map((item) => (
                             <tr
                               key={item.date}
                               data-row-key={item.date}

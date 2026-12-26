@@ -496,14 +496,21 @@ export function ScheduleImportCard({
     }
     setSavingPw(true);
     try {
-      await apiRequest(`/aslab/assistants/${resetPwSlot.memberId}/password`, {
-        method: 'PUT',
-        body: { password: newPasswordInput },
-      });
+      const res = await apiRequest<{ pushSentCount?: number }>(
+        `/aslab/assistants/${resetPwSlot.memberId}/password`,
+        {
+          method: 'PUT',
+          body: { password: newPasswordInput },
+        }
+      );
+      const pushCount = res.data?.pushSentCount ?? 0;
       pushToast({
         type: 'success',
         title: 'Password diperbarui',
-        message: `Password untuk ${resetPwSlot.memberName} berhasil direset.`,
+        message:
+          pushCount > 0
+            ? `Password untuk ${resetPwSlot.memberName} direset & push notifikasi terkirim ke ${pushCount} perangkat.`
+            : `Password untuk ${resetPwSlot.memberName} berhasil direset.`,
       });
       setResetPwSlot(null);
       setNewPasswordInput('');
