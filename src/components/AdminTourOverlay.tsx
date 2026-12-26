@@ -20,6 +20,8 @@ export type AdminTourPage = 'dashboard' | 'kiosk' | 'assign' | 'settings';
 
 export interface AdminTourOverlayProps {
   open: boolean;
+  /** When true (tutorial has already been shown before), skip the intro splash and slide straight into the docs sidebar & content. */
+  skipIntro?: boolean;
   activePage: string;
   onNavigate: (page: AdminTourPage) => void;
   onFinish: () => void;
@@ -780,10 +782,11 @@ function SettingsDocView({
 
 export function AdminTourOverlay({
   open,
+  skipIntro = false,
   onFinish,
   onSkip,
 }: AdminTourOverlayProps) {
-  const [phase, setPhase] = useState<'intro' | 'docs'>('intro');
+  const [phase, setPhase] = useState<'intro' | 'docs'>(() => (skipIntro ? 'docs' : 'intro'));
   const [activeSection, setActiveSection] = useState<DocSectionId>('video');
   const [expandedGroup, setExpandedGroup] = useState<Record<ParentGroupId, boolean>>({
     assign: false,
@@ -796,6 +799,8 @@ export function AdminTourOverlay({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const savedVideoTimeRef = useRef(0);
   const closeTimerRef = useRef<number | null>(null);
+  const skipIntroRef = useRef(skipIntro);
+  skipIntroRef.current = skipIntro;
 
   const triggerClose = useCallback((action: 'skip' | 'finish') => {
     if (closing) return;
@@ -833,7 +838,7 @@ export function AdminTourOverlay({
       closeTimerRef.current = null;
     }
     setClosing(false);
-    setPhase('intro');
+    setPhase(skipIntroRef.current ? 'docs' : 'intro');
     setActiveSection('video');
     setExpandedGroup({ assign: false, settings: false });
     setMobileNavOpen(false);

@@ -1571,6 +1571,7 @@ function AppShell() {
 
       <AdminTourOverlay
         open={tourOpen}
+        skipIntro={tourCompleted}
         activePage={safeActivePage}
         onNavigate={handleTourNavigate}
         onFinish={() => {
