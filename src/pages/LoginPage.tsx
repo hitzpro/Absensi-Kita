@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { CheckCircle2, Eye, EyeOff, ShieldAlert, Smartphone } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { motion } from 'motion/react';
+import { SplashScreen } from '../components/SplashScreen';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
@@ -66,7 +67,7 @@ export function LoginPage({
   onSuccess,
   onUserWireframeLogin,
 }: LoginPageProps) {
-  const { draftTheme, orgName, orgLogo } = useTheme();
+  const { draftTheme, orgName } = useTheme();
   const { pushToast } = useToast();
 
   const [showSplash, setShowSplash] = useState<boolean>(() => !hasPlayedSplash);
@@ -145,15 +146,6 @@ export function LoginPage({
     setDeviceResetResult(null);
     setDeviceManualSubmitted(false);
   }, [mode]);
-
-  useEffect(() => {
-    if (!showSplash) return;
-    const timer = window.setTimeout(() => {
-      hasPlayedSplash = true;
-      setShowSplash(false);
-    }, 1100);
-    return () => window.clearTimeout(timer);
-  }, [showSplash]);
 
   const dismissSplash = () => {
     hasPlayedSplash = true;
@@ -529,55 +521,12 @@ export function LoginPage({
 
   return (
     <div className="min-h-screen login-textured-bg text-[var(--color-text)] overflow-x-hidden">
-      <AnimatePresence mode="wait">
-        {showSplash ? (
-          <motion.div
-            key="splash"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0, scale: 1.02 }}
-            transition={{ duration: 0.35, ease: 'easeOut' }}
-            onClick={dismissSplash}
-            className="min-h-screen flex flex-col items-center justify-center p-6 select-none cursor-pointer"
-            role="status"
-            aria-label={splashTitle}
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.92, y: 10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-              className="flex flex-col items-center gap-4"
-            >
-              <div className="w-16 h-16 overflow-hidden flex items-center justify-center border border-[var(--color-border-strong)] rounded-[var(--radius-lg)] bg-[var(--color-bg)] font-mono text-xl font-bold tracking-tight text-[var(--color-text)] shadow-sm">
-                {orgLogo ? (
-                  <img
-                    src={orgLogo}
-                    alt={splashTitle}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  'OA'
-                )}
-              </div>
-              <motion.h1
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.12, duration: 0.35, ease: 'easeOut' }}
-                className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--color-text)]"
-              >
-                {splashTitle}
-              </motion.h1>
-            </motion.div>
-          </motion.div>
-        ) : (
-          <motion.div
-            key="login"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.35, ease: 'easeOut' }}
-            className="min-h-screen flex items-center justify-center p-4 sm:p-6"
-          >
-            <div className="w-full max-w-[420px] space-y-3.5">
+      <motion.div
+        initial={{ opacity: 1 }}
+        animate={{ opacity: 1 }}
+        className="min-h-screen flex items-center justify-center p-4 sm:p-6"
+      >
+        <div className="w-full max-w-[420px] space-y-3.5">
               {/* Single Clean Centered Login Card — curved archive folder top shape */}
               <div className="relative shadow-[0_14px_40px_-24px_rgba(26,29,70,0.22)] rounded-[22px]">
                 {/* Curved folder notch cap (fixed height so curves stay crisp across all form heights) */}
@@ -1049,9 +998,8 @@ export function LoginPage({
               </section>
               </div>
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      </motion.div>
+      {showSplash && <SplashScreen title={splashTitle} onComplete={dismissSplash} />}
     </div>
   );
 }

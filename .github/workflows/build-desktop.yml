@@ -30,6 +30,13 @@ jobs:
       - name: Generate Tauri Windows icons
         run: npx --yes @tauri-apps/cli@2 icon public/pwa-512x512.png -o src-tauri/icons
 
+      - name: Clear stale app binary cache so new icon is embedded
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force "src-tauri/target/release/build/open-attendance-*" -ErrorAction SilentlyContinue
+          Remove-Item -Force "src-tauri/target/release/open-attendance.exe" -ErrorAction SilentlyContinue
+          Remove-Item -Recurse -Force "src-tauri/target/release/bundle" -ErrorAction SilentlyContinue
+
       - name: Build Tauri NSIS installer (.exe)
         run: npx --yes @tauri-apps/cli@2 build --bundles nsis
 
