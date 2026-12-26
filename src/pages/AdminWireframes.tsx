@@ -593,23 +593,24 @@ function FolderStatCard({
 
 function StatsCarousel({ items }: { items: StatSlideItem[] }) {
   const [openLabel, setOpenLabel] = useState<string | null>(null);
-  const openItem = openLabel ? items.find((i) => i.label === openLabel) : null;
-  const openPaperCount = openItem ? Math.min((openItem.names ?? []).length, 9) : 0;
+  const firstItem = items[0] ?? null;
+  const isFirstOpen = firstItem !== null && openLabel === firstItem.label;
+  const openPaperCount = isFirstOpen ? Math.min((firstItem.names ?? []).length, 9) : 0;
   const openRowCount = openPaperCount > 0 ? Math.ceil(openPaperCount / 3) : 0;
 
-  // Smoothly expand top gap while a folder with papers is hovered so fanned cards never collide with the greeting title
+  // Apply a compact (~40%) gap only when hovering the first card, with no push-down gap animation
   const topGapClass =
     openRowCount >= 3
-      ? 'pt-28'
+      ? 'pt-12'
       : openRowCount === 2
-        ? 'pt-20'
+        ? 'pt-9'
         : openRowCount === 1
-          ? 'pt-10'
+          ? 'pt-5'
           : 'pt-2';
 
   return (
     <div
-      className={`relative z-20 grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-5 transition-[padding] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${topGapClass}`}
+      className={`relative z-20 grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-5 ${topGapClass}`}
     >
       {items.map((item) => {
         const active = openLabel === item.label;

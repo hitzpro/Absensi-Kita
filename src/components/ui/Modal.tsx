@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
 
 export type ModalVariant = 'default' | 'success' | 'error' | 'warning' | 'info';
@@ -19,16 +19,16 @@ export interface ModalProps {
   bodyScrollable?: boolean;
 }
 
-// macOS-style pop-up animation constants matching user reference
-const MODAL_SMALL: Keyframe = { opacity: 0, transform: 'scale(0.6)' };
+// Fast, crisp macOS-style pop-up animation constants
+const MODAL_SMALL: Keyframe = { opacity: 0, transform: 'scale(0.86)' };
 const MODAL_NORMAL: Keyframe = { opacity: 1, transform: 'scale(1)' };
 const MODAL_OPEN_TIMING: KeyframeAnimationOptions = {
-  duration: 320,
-  easing: 'cubic-bezier(0.2, 0.9, 0.3, 1.12)',
-  fill: 'forwards',
+  duration: 150,
+  easing: 'cubic-bezier(0.2, 0.9, 0.25, 1.08)',
+  fill: 'both',
 };
 const MODAL_CLOSE_TIMING: KeyframeAnimationOptions = {
-  duration: 180,
+  duration: 95,
   easing: 'cubic-bezier(0.4, 0, 1, 1)',
   fill: 'forwards',
 };
@@ -103,11 +103,13 @@ export function Modal({
     runningAnimsRef.current = [];
   }, []);
 
-  // Coordinate mount + open/close animations
-  useEffect(() => {
+  // Coordinate mount + fast exit animation
+  useLayoutEffect(() => {
     if (open) {
       closingRef.current = false;
-      setRendered(true);
+      if (!rendered) {
+        setRendered(true);
+      }
       return;
     }
 
@@ -136,8 +138,8 @@ export function Modal({
       });
   }, [open, rendered, cancelRunningAnims]);
 
-  // Play macOS-style bouncy open animation once mounted
-  useEffect(() => {
+  // Play crisp macOS-style pop animation before first paint (zero open delay)
+  useLayoutEffect(() => {
     if (!open || !rendered) return;
     const panel = panelRef.current;
     const backdrop = backdropRef.current;
@@ -146,8 +148,9 @@ export function Modal({
     cancelRunningAnims();
     const panelAnim = panel.animate([MODAL_SMALL, MODAL_NORMAL], MODAL_OPEN_TIMING);
     const backdropAnim = backdrop.animate([{ opacity: 0 }, { opacity: 1 }], {
-      duration: 200,
-      fill: 'forwards',
+      duration: 110,
+      easing: 'ease-out',
+      fill: 'both',
     });
     runningAnimsRef.current = [panelAnim, backdropAnim];
   }, [open, rendered, cancelRunningAnims]);
@@ -177,7 +180,7 @@ export function Modal({
   return (
     <div
       ref={backdropRef}
-      className={`fixed inset-0 z-50 flex justify-center bg-slate-950/55 backdrop-blur-[2px] ${
+      className={`fixed inset-0 z-50 flex justify-center bg-slate-950/55 ${
         isDrawer ? 'items-end sm:items-center p-0 sm:p-4' : 'items-center p-4'
       }`}
       role="dialog"
@@ -188,7 +191,7 @@ export function Modal({
       <div
         ref={panelRef}
         style={{ transformOrigin: 'center center' }}
-        className={`w-full bg-[var(--color-surface)] border shadow-2xl flex flex-col max-h-[90vh] will-change-[transform,opacity] ${meta.border} ${
+        className={`w-full bg-[var(--color-surface)] border shadow-2xl flex flex-col max-h-[90vh] ${meta.border} ${
           isDrawer
             ? 'sm:max-w-lg rounded-t-2xl sm:rounded-[var(--radius-lg)] p-5 sm:p-6 border-b-0 sm:border-b'
             : 'max-w-lg rounded-[var(--radius-lg)] p-6'

@@ -71,7 +71,7 @@ export function AssistantSearchDropdown({
   searchPlaceholder = 'Cari nama asisten...',
   emptyText = 'Nama asisten tidak ditemukan.',
   allowCustom = false,
-  debounceMs = 180,
+  debounceMs = 60,
   disabled = false,
   id,
   ariaLabel,
@@ -200,7 +200,6 @@ export function AssistantSearchDropdown({
   );
 
   const displayLabel = selectedOption ? selectedOption.label : value.trim();
-  const isSearchingDebounce = searchInput !== debouncedQuery;
 
   const heightClass = size === 'md' ? 'h-10 text-sm' : 'h-9 text-xs';
 
@@ -296,11 +295,6 @@ export function AssistantSearchDropdown({
                   </button>
                 )}
               </div>
-              {isSearchingDebounce && (
-                <p className="mt-1 px-1 text-[10px] text-[var(--color-text-subtle)]">
-                  Mencari...
-                </p>
-              )}
             </div>
 
             {/* Option list */}
