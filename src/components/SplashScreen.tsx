@@ -112,7 +112,7 @@ export function SplashScreen({
     };
 
     const getBallPos = (t: number): Point => {
-      const svgWidth = svgEl.clientWidth || 320;
+      const svgWidth = svgEl.clientWidth || 180;
       const below = C + ((window.innerHeight / 2) * 1200) / svgWidth + 150;
       const mid: Point = { x: C, y: C };
       const dot: Point = { x: DOT[0], y: DOT[1] };
@@ -250,7 +250,7 @@ export function SplashScreen({
           viewBox="366 366 1200 1200"
           role="img"
           aria-label={title}
-          style={{ width: 'min(86vw, 56vh, 420px)', aspectRatio: '1', overflow: 'visible' }}
+          style={{ width: 'min(43vw, 28vh, 210px)', aspectRatio: '1', overflow: 'visible' }}
         >
           <g>
             {SHAPES.map((_, idx) => (
@@ -320,10 +320,10 @@ export function SplashScreen({
         <div
           ref={nameRef}
           style={{
-            top: 'calc(50% + min(86vw, 56vh, 420px) * 0.41 + 28px)',
+            top: 'calc(50% + min(43vw, 28vh, 210px) * 0.41 + 20px)',
             opacity: 0,
           }}
-          className="absolute inset-x-0 text-center text-[22px] font-semibold tracking-tight text-current"
+          className="absolute inset-x-0 text-center text-[18px] font-semibold tracking-tight text-current"
         >
           {title}
         </div>

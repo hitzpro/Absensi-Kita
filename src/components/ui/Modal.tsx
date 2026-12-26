@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
+import { useModalAnimation } from '../../hooks/useModalAnimation';
 
 export type ModalVariant = 'default' | 'success' | 'error' | 'warning' | 'info';
 
@@ -18,20 +19,6 @@ export interface ModalProps {
   /** When false, disables outer modal body scrolling so an inner list container can scroll independently. */
   bodyScrollable?: boolean;
 }
-
-// Fast, crisp macOS-style pop-up animation constants
-const MODAL_SMALL: Keyframe = { opacity: 0, transform: 'scale(0.86)' };
-const MODAL_NORMAL: Keyframe = { opacity: 1, transform: 'scale(1)' };
-const MODAL_OPEN_TIMING: KeyframeAnimationOptions = {
-  duration: 150,
-  easing: 'cubic-bezier(0.2, 0.9, 0.25, 1.08)',
-  fill: 'both',
-};
-const MODAL_CLOSE_TIMING: KeyframeAnimationOptions = {
-  duration: 95,
-  easing: 'cubic-bezier(0.4, 0, 1, 1)',
-  fill: 'forwards',
-};
 
 const modalVariantMeta: Record<
   ModalVariant,
@@ -86,74 +73,7 @@ export function Modal({
   footer,
   bodyScrollable = true,
 }: ModalProps) {
-  const [rendered, setRendered] = useState(open);
-  const backdropRef = useRef<HTMLDivElement | null>(null);
-  const panelRef = useRef<HTMLDivElement | null>(null);
-  const closingRef = useRef(false);
-  const runningAnimsRef = useRef<Animation[]>([]);
-
-  const cancelRunningAnims = useCallback(() => {
-    for (const anim of runningAnimsRef.current) {
-      try {
-        anim.cancel();
-      } catch {
-        // ignore finished animations
-      }
-    }
-    runningAnimsRef.current = [];
-  }, []);
-
-  // Coordinate mount + fast exit animation
-  useLayoutEffect(() => {
-    if (open) {
-      closingRef.current = false;
-      if (!rendered) {
-        setRendered(true);
-      }
-      return;
-    }
-
-    if (!rendered || closingRef.current) return;
-    const panel = panelRef.current;
-    const backdrop = backdropRef.current;
-    if (!panel || !backdrop || typeof panel.animate !== 'function') {
-      setRendered(false);
-      return;
-    }
-
-    closingRef.current = true;
-    cancelRunningAnims();
-    const panelAnim = panel.animate([MODAL_NORMAL, MODAL_SMALL], MODAL_CLOSE_TIMING);
-    const backdropAnim = backdrop.animate([{ opacity: 1 }, { opacity: 0 }], MODAL_CLOSE_TIMING);
-    runningAnimsRef.current = [panelAnim, backdropAnim];
-
-    panelAnim.finished
-      .catch(() => {})
-      .finally(() => {
-        if (closingRef.current) {
-          cancelRunningAnims();
-          closingRef.current = false;
-          setRendered(false);
-        }
-      });
-  }, [open, rendered, cancelRunningAnims]);
-
-  // Play crisp macOS-style pop animation before first paint (zero open delay)
-  useLayoutEffect(() => {
-    if (!open || !rendered) return;
-    const panel = panelRef.current;
-    const backdrop = backdropRef.current;
-    if (!panel || !backdrop || typeof panel.animate !== 'function') return;
-
-    cancelRunningAnims();
-    const panelAnim = panel.animate([MODAL_SMALL, MODAL_NORMAL], MODAL_OPEN_TIMING);
-    const backdropAnim = backdrop.animate([{ opacity: 0 }, { opacity: 1 }], {
-      duration: 110,
-      easing: 'ease-out',
-      fill: 'both',
-    });
-    runningAnimsRef.current = [panelAnim, backdropAnim];
-  }, [open, rendered, cancelRunningAnims]);
+  const { rendered, backdropRef, panelRef } = useModalAnimation(open);
 
   useEffect(() => {
     if (!open) return;
@@ -165,10 +85,6 @@ export function Modal({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open, onClose]);
-
-  useEffect(() => {
-    return () => cancelRunningAnims();
-  }, [cancelRunningAnims]);
 
   if (!rendered) return null;
 

@@ -1564,10 +1564,10 @@ export function ScheduleImportCard({
 
           {/* TAB 1: TAMBAH MANUAL (3-column Shift Cards directly inside Card 1 — NO Card 2) */}
           {activeTab === 'manual' && (
-            <div key="sched-manual" className="oa-tab-panel space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                {/* Soft-tinted day selector so only the primary CTA is solid accent */}
-                <div className="flex flex-wrap gap-1.5">
+            <div key="sched-manual" className="oa-tab-panel @container space-y-4">
+              <div className="flex flex-nowrap items-center justify-between gap-1.5 @[780px]:gap-3 overflow-x-auto pb-0.5">
+                {/* Soft-tinted day selector scaled down smoothly so all controls stay on one line in dual-layer mode */}
+                <div className="flex flex-nowrap items-center gap-1 @[780px]:gap-1.5 shrink-0">
                   {DAY_KEYS.map((day) => {
                     const count = (state?.slots || []).filter((s) => s.dayKey === day).length;
                     const active = activeDay === day;
@@ -1576,7 +1576,7 @@ export function ScheduleImportCard({
                         key={day}
                         type="button"
                         onClick={() => setActiveDay(day)}
-                        className={`px-3 py-1.5 text-xs rounded-[var(--radius-sm)] border transition-colors cursor-pointer ${
+                        className={`px-1.5 py-1 text-[11px] @[780px]:px-3 @[780px]:py-1.5 @[780px]:text-xs rounded-[var(--radius-sm)] border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                           active
                             ? 'bg-[var(--color-accent)]/10 text-[var(--color-accent)] border-[var(--color-accent)]/40 font-semibold'
                             : 'bg-[var(--color-surface)] text-[var(--color-text-muted)] border-[var(--color-border)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)]'
@@ -1588,22 +1588,28 @@ export function ScheduleImportCard({
                   })}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-nowrap items-center gap-1.5 @[780px]:gap-2 shrink-0">
                   {hasAnySchedules && (
                     <Button
                       variant="outline"
                       size="sm"
                       onClick={() => setDeleteAllModalOpen(true)}
-                      className="text-[var(--color-danger)] border-[var(--color-danger-border)] hover:bg-[var(--color-danger-soft)]"
+                      className="text-[var(--color-danger)] border-[var(--color-danger-border)] hover:bg-[var(--color-danger-soft)] whitespace-nowrap !h-7 !px-2 !text-[11px] @[780px]:!h-8 @[780px]:!px-3 @[780px]:!text-xs"
                     >
-                      <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      Hapus Semua Jadwal
+                      <Trash2 className="w-3 h-3 @[780px]:w-3.5 @[780px]:h-3.5 shrink-0" aria-hidden="true" />
+                      <span className="@[860px]:hidden">Hapus Semua</span>
+                      <span className="hidden @[860px]:inline">Hapus Semua Jadwal</span>
                     </Button>
                   )}
                   {activeDaySlots.length === 0 && (
-                    <Button size="sm" onClick={() => openManualModalForDay(activeDay)}>
-                      <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      Tambah Jadwal {DAY_LABELS[activeDay]}
+                    <Button
+                      size="sm"
+                      onClick={() => openManualModalForDay(activeDay)}
+                      className="whitespace-nowrap !h-7 !px-2 !text-[11px] @[780px]:!h-8 @[780px]:!px-3 @[780px]:!text-xs"
+                    >
+                      <Plus className="w-3 h-3 @[780px]:w-3.5 @[780px]:h-3.5 shrink-0" aria-hidden="true" />
+                      <span className="@[860px]:hidden">Tambah {DAY_LABELS[activeDay]}</span>
+                      <span className="hidden @[860px]:inline">Tambah Jadwal {DAY_LABELS[activeDay]}</span>
                     </Button>
                   )}
                 </div>

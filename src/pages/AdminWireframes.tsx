@@ -593,25 +593,10 @@ function FolderStatCard({
 
 function StatsCarousel({ items }: { items: StatSlideItem[] }) {
   const [openLabel, setOpenLabel] = useState<string | null>(null);
-  const firstItem = items[0] ?? null;
-  const isFirstOpen = firstItem !== null && openLabel === firstItem.label;
-  const openPaperCount = isFirstOpen ? Math.min((firstItem.names ?? []).length, 9) : 0;
-  const openRowCount = openPaperCount > 0 ? Math.ceil(openPaperCount / 3) : 0;
 
-  // Apply a compact (~40%) gap only when hovering the first card, with no push-down gap animation
-  const topGapClass =
-    openRowCount >= 3
-      ? 'pt-12'
-      : openRowCount === 2
-        ? 'pt-9'
-        : openRowCount === 1
-          ? 'pt-5'
-          : 'pt-2';
-
+  // Fixed static breathing gap above folders — no hover gap shift or push-down animation
   return (
-    <div
-      className={`relative z-20 grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-5 ${topGapClass}`}
-    >
+    <div className="relative z-20 grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-5 pt-4">
       {items.map((item) => {
         const active = openLabel === item.label;
         return (

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, Download, X } from 'lucide-react';
+import { useModalAnimation } from '../hooks/useModalAnimation';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
 import { StoryIllustration } from './ui/StoryIllustration';
@@ -56,6 +57,7 @@ export function ArchiveSimulationModal({
   onDownload,
 }: ArchiveSimulationModalProps) {
   const { pushToast } = useToast();
+  const { rendered, backdropRef, panelRef } = useModalAnimation(open);
   const [selectedShift, setSelectedShift] = useState<number>(1);
   const [copied, setCopied] = useState(false);
 
@@ -184,19 +186,22 @@ export function ArchiveSimulationModal({
     }
   };
 
-  if (!open) return null;
+  if (!rendered) return null;
 
   return (
     <div
+      ref={backdropRef}
       role="dialog"
       aria-modal="true"
       aria-label="Simulasi Tabel Assign Arsip"
       onClick={onClose}
-      className="oa-modal-backdrop fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-2 sm:p-4"
+      className="fixed inset-0 z-50 bg-slate-950/55 flex items-center justify-center p-2 sm:p-4"
     >
       <div
+        ref={panelRef}
+        style={{ transformOrigin: 'center center' }}
         onClick={(e) => e.stopPropagation()}
-        className="oa-modal-panel w-[96vw] h-[92vh] max-w-[1600px] rounded-[var(--radius-lg)] border border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] shadow-2xl flex flex-col overflow-hidden text-left"
+        className="w-[96vw] h-[92vh] max-w-[1600px] rounded-[var(--radius-lg)] border border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] shadow-2xl flex flex-col overflow-hidden text-left"
       >
         {/* Top Header */}
         <header className="shrink-0 px-5 py-4 bg-[var(--color-surface)] border-b border-[var(--color-border)] flex flex-wrap items-center justify-between gap-3">
