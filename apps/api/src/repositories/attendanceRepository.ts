@@ -622,8 +622,22 @@ export const attendanceRepository = {
       throw new Error('MEMBER_NOT_FOUND');
     }
 
-    await db.execute('DELETE FROM credentials WHERE member_id = ?', [memberId]);
-    await db.execute('DELETE FROM attendances WHERE member_id = ?', [memberId]);
+    const dependentTables = [
+      'aslab_schedules',
+      'member_accounts',
+      'member_requests',
+      'member_notifications',
+      'push_subscriptions',
+      'credentials',
+      'attendances',
+    ];
+    for (const table of dependentTables) {
+      try {
+        await db.execute(`DELETE FROM ${table} WHERE member_id = ?`, [memberId]);
+      } catch {
+        // ignore if optional table absent in legacy deployments
+      }
+    }
     await db.execute('DELETE FROM members WHERE id = ?', [memberId]);
 
     return {

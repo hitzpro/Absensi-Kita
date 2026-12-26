@@ -4,7 +4,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Copy,
   Download,
   GripVertical,
   Menu,
@@ -13,6 +12,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { AssignTourCarousels } from './AssignTourCarousels';
 import { StoryIllustration } from './ui/StoryIllustration';
 
 export const ADMIN_TOUR_STORAGE_KEY = 'oa_admin_tour_completed_v1';
@@ -474,179 +474,7 @@ function DaftarAsistenDocView() {
   );
 }
 
-/** 5. Assign Children Views */
-function AssignDocView({ section }: { section: 'assign-manual' | 'assign-auto' | 'assign-move' | 'assign-role' }) {
-  if (section === 'assign-manual') {
-    return (
-      <div className="space-y-6 max-w-4xl">
-        <div className="space-y-1.5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-accent)]">
-            Assign · 1 / 4
-          </p>
-          <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--color-text)]">
-            Cara Tambah Jadwal Manual
-          </h2>
-        </div>
-        <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)]/60 p-6 grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_180px] gap-6 items-center">
-          <div className="space-y-4">
-            <p className="text-sm text-[var(--color-text-muted)] leading-relaxed">
-              Pilih hari pada tab <strong>Daftar Asisten</strong>, lalu klik <strong>Tambah Jadwal</strong>.
-              Form default langsung menyiapkan <strong>5 shift</strong> (khusus hari Jumat, Shift 3 otomatis
-              ditiadakan). Cari nama asisten lewat dropdown pencarian cepat lalu simpan.
-            </p>
-            <div className="flex flex-wrap gap-2 text-xs">
-              {['Shift 1', 'Shift 2', 'Shift 3 (Jumat Libur)', 'Shift 4', 'Shift 5'].map((label, idx) => (
-                <span
-                  key={label}
-                  className={`px-3 py-1.5 rounded-lg border ${
-                    idx === 2
-                      ? 'border-dashed border-[var(--color-border-strong)]/40 text-[var(--color-text-subtle)] line-through'
-                      : 'border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text)] font-medium'
-                  }`}
-                >
-                  {label}
-                </span>
-              ))}
-            </div>
-          </div>
-          <StoryIllustration variant="empty" className="w-36 mx-auto" />
-        </div>
-      </div>
-    );
-  }
-
-  if (section === 'assign-auto') {
-    return (
-      <div className="space-y-6 max-w-4xl">
-        <div className="space-y-1.5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-accent)]">
-            Assign · 2 / 4
-          </p>
-          <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--color-text)]">
-            Cara Tambah Jadwal Otomatis (Excel)
-          </h2>
-        </div>
-        <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)]/60 p-6 grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_180px] gap-6 items-center">
-          <div className="space-y-4">
-            <p className="text-sm text-[var(--color-text-muted)] leading-relaxed">
-              Kosongkan seluruh jadwal terlebih dahulu dengan tombol <strong>Hapus Semua Jadwal</strong>.
-              Setelah kosong, buka tab <strong>Import Excel</strong>, unduh template resmi, isi sesuai format
-              pada <strong>Sheet 2 (blok OFFLINE)</strong>, lalu unggah file tersebut.
-            </p>
-            <div className="flex flex-wrap gap-2 text-xs">
-              <span className="px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] font-medium">
-                1. Kosongkan jadwal
-              </span>
-              <span className="px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] font-medium">
-                2. Unduh template
-              </span>
-              <span className="px-3 py-1.5 rounded-lg border border-[var(--color-accent)]/40 bg-[var(--color-accent)]/10 text-[var(--color-accent)] font-semibold">
-                3. Upload file Excel
-              </span>
-            </div>
-          </div>
-          <StoryIllustration variant="off-hours" className="w-36 mx-auto" />
-        </div>
-      </div>
-    );
-  }
-
-  if (section === 'assign-move') {
-    return (
-      <div className="space-y-6 max-w-4xl">
-        <div className="space-y-1.5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-accent)]">
-            Assign · 3 / 4
-          </p>
-          <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--color-text)]">
-            Cara Mindahin Shift &amp; Edit Asisten
-          </h2>
-        </div>
-        <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)]/60 p-6 space-y-5">
-          <p className="text-sm text-[var(--color-text-muted)] leading-relaxed">
-            Seret kartu asisten ke shift lain untuk memindahkan jadwal. Untuk memindahkan banyak asisten
-            sekaligus, tahan tombol <strong>Shift</strong> lalu klik asisten yang ingin dipilih, lepas Shift,
-            kemudian seret seperti biasa. Anda juga bisa mengganti atau menghapus nama asisten langsung dari
-            ikon aksi di kartu shift.
-          </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
-            <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] p-3.5 space-y-2">
-              <p className="text-[11px] font-semibold text-[var(--color-text-muted)]">Shift 1</p>
-              {['Marsel Pratama', 'Dinda Putri'].map((name) => (
-                <div
-                  key={name}
-                  className="flex items-center gap-2 rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent)]/10 px-3 py-2 text-xs font-medium text-[var(--color-text)]"
-                >
-                  <GripVertical className="w-3.5 h-3.5 text-[var(--color-accent)]" aria-hidden="true" />
-                  {name}
-                </div>
-              ))}
-            </div>
-            <div className="rounded-xl border-2 border-dashed border-[var(--color-accent)] bg-[var(--color-accent)]/[0.06] p-6 text-center space-y-1">
-              <p className="text-xs font-semibold text-[var(--color-accent)]">Shift 2</p>
-              <p className="text-sm font-bold text-[var(--color-text)]">Lepas untuk memindahkan 2 data</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-6 max-w-4xl">
-      <div className="space-y-1.5">
-        <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-accent)]">
-          Assign · 4 / 4
-        </p>
-        <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--color-text)]">
-          Cara Assign Role Asisten
-        </h2>
-      </div>
-      <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)]/60 p-6 space-y-5">
-        <p className="text-sm text-[var(--color-text-muted)] leading-relaxed">
-          Asisten yang sudah memiliki jadwal akan muncul otomatis di shift yang sedang berjalan. Pilih dan
-          tentukan perannya (<strong>PJ</strong>, <strong>PJL</strong>, atau <strong>Penilai + Baris</strong>).
-          Jika status asisten <strong>Terlambat</strong>, maka tidak bisa di-assign role. Setelah selesai,
-          klik <strong>Assign / Submit</strong> lalu salin hasilnya untuk dibagikan ke grup WA asisten jaga
-          hari itu.
-        </p>
-
-        <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] divide-y divide-[var(--color-border)] text-xs">
-          <div className="px-4 py-3 flex items-center justify-between gap-2">
-            <div>
-              <p className="font-semibold text-[var(--color-text)]">Marsel Pratama</p>
-              <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">Hadir</span>
-            </div>
-            <span className="px-2.5 py-1 rounded-lg border border-emerald-500/35 bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 font-semibold">
-              PJ
-            </span>
-          </div>
-          <div className="px-4 py-3 flex items-center justify-between gap-2 opacity-65">
-            <div>
-              <p className="font-semibold text-[var(--color-text)]">Nadia Safira</p>
-              <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">Terlambat</span>
-            </div>
-            <span className="px-2.5 py-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] text-[var(--color-text-subtle)]">
-              Dinonaktifkan
-            </span>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--color-accent)] text-[var(--color-accent-text)] text-xs font-semibold">
-            Submit Assign
-          </span>
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] text-xs font-medium text-[var(--color-text)]">
-            <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-            Salin ke Grup WA
-          </span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/** 6. Pengaturan Children Views */
+/** 5. Pengaturan Children Views */
 function SettingsDocView({
   section,
 }: {
@@ -1160,7 +988,7 @@ export function AdminTourOverlay({
                   activeSection === 'assign-auto' ||
                   activeSection === 'assign-move' ||
                   activeSection === 'assign-role' ? (
-                  <AssignDocView section={activeSection} />
+                  <AssignTourCarousels key={activeSection} section={activeSection} />
                 ) : (
                   <SettingsDocView section={activeSection} />
                 )}

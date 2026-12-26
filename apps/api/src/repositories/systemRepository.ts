@@ -370,7 +370,7 @@ export const systemRepository = {
     ];
     for (const table of wipeTables) {
       try {
-        await db.execute(`DELETE FROM ${table}`);
+        await db.execute(`DELETE FROM ${table} WHERE 1 = 1`);
       } catch {
         // ignore if legacy deployment lacks optional table
       }

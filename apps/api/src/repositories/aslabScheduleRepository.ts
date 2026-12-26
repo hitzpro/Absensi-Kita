@@ -417,7 +417,7 @@ export const aslabScheduleRepository = {
     }
 
     if (params.replaceExisting !== false) {
-      await db.execute('DELETE FROM aslab_schedules');
+      await db.execute('DELETE FROM aslab_schedules WHERE id > 0');
     }
 
     const validDays = new Set<string>(['mon', 'tue', 'wed', 'thu', 'fri', 'sat']);
@@ -670,6 +670,19 @@ export const aslabScheduleRepository = {
     return res.rowCount > 0;
   },
 
+  async deleteAllSchedulesOnly(): Promise<{
+    deletedSchedules: number;
+    deletedAssistants: number;
+  }> {
+    const db = getDb();
+    const scheduleRes = await db.execute('DELETE FROM aslab_schedules WHERE id > 0');
+    await systemRepository.upsertSetting(IMPORT_LOCK_SETTING_KEY, 'false');
+    return {
+      deletedSchedules: scheduleRes.rowCount,
+      deletedAssistants: 0,
+    };
+  },
+
   async deleteAllAssistantsAndSchedules(): Promise<{
     deletedSchedules: number;
     deletedAssistants: number;
@@ -678,12 +691,12 @@ export const aslabScheduleRepository = {
     const { protectedMemberIds } = await loadProtectedAdminIdentifiers();
     const protectedIds = Array.from(protectedMemberIds);
 
-    const scheduleRes = await db.execute('DELETE FROM aslab_schedules');
+    const scheduleRes = await db.execute('DELETE FROM aslab_schedules WHERE id > 0');
     const deletedSchedules = scheduleRes.rowCount;
 
     // Clear dependent late confirmation events safely
     try {
-      await db.execute('DELETE FROM aslab_at_late_confirmations');
+      await db.execute('DELETE FROM aslab_at_late_confirmations WHERE 1 = 1');
     } catch {
       // ignore if table absent
     }
@@ -691,11 +704,11 @@ export const aslabScheduleRepository = {
     const memberCondition =
       protectedIds.length > 0
         ? `WHERE member_id NOT IN (${protectedIds.map(() => '?').join(', ')})`
-        : '';
+        : 'WHERE 1 = 1';
     const memberDeleteCondition =
       protectedIds.length > 0
         ? `WHERE id NOT IN (${protectedIds.map(() => '?').join(', ')})`
-        : '';
+        : 'WHERE 1 = 1';
 
     const dependentTables = [
       'push_subscriptions',

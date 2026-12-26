@@ -63,6 +63,7 @@ import { SegmentedSwitch } from '../components/ui/SegmentedSwitch';
 import { StoryIllustration } from '../components/ui/StoryIllustration';
 import { Table } from '../components/ui/Table';
 import { useToast } from '../components/ui/Toast';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
 import { useRefreshCooldown } from '../hooks/useRefreshCooldown';
 import {
@@ -698,6 +699,7 @@ export function DashboardWireframe({
   }, []);
 
   const [recentSearch, setRecentSearch] = useState('');
+  const debouncedRecentSearch = useDebouncedValue(recentSearch, 400);
   const [statusFilter, setStatusFilter] = useState<'all' | 'on_time' | 'late'>('all');
   const [sortKey, setSortKey] = useState<'name' | 'checkIn' | 'status' | null>(null);
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
@@ -1023,7 +1025,7 @@ export function DashboardWireframe({
 
   const filteredRecent = (snapshot?.recent || [])
     .filter((r) => {
-      const q = recentSearch.trim().toLowerCase();
+      const q = debouncedRecentSearch.trim().toLowerCase();
       if (
         q &&
         !r.memberName.toLowerCase().includes(q) &&
@@ -1198,7 +1200,7 @@ export function DashboardWireframe({
         </div>
 
         <Table
-          animateKey={`${statusFilter}:${sortKey ?? 'none'}:${sortDir}:${recentSearch}:${loading}`}
+          animateKey={`${statusFilter}:${sortKey ?? 'none'}:${sortDir}:${debouncedRecentSearch}:${loading}`}
           rows={filteredRecent}
           rowKey={(r) => r.id}
           emptyText={loading ? 'Memuat data absensi...' : 'Belum ada absensi hari ini.'}

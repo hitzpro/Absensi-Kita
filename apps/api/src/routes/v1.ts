@@ -4387,12 +4387,12 @@ v1Router.put('/aslab/schedules/slot/:id/move', requireAdminAuth, async (req, res
 v1Router.delete('/aslab/schedules/all', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
   try {
     res.setHeader('Cache-Control', 'no-store');
-    const result = await aslabScheduleRepository.deleteAllAssistantsAndSchedules();
+    const result = await aslabScheduleRepository.deleteAllSchedulesOnly();
     if (req.admin) {
       await systemRepository.logAudit(
         req.admin.sub,
-        'ASLAB_ALL_DELETED',
-        `schedules=${result.deletedSchedules},assistants=${result.deletedAssistants}`
+        'ASLAB_SCHEDULES_CLEARED',
+        `schedules=${result.deletedSchedules},assistants_preserved=true`
       );
     }
     const scheduleState = await aslabScheduleRepository.getAllSchedules();

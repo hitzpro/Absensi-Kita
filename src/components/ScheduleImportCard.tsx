@@ -28,6 +28,7 @@ import {
   Upload,
   Users,
 } from 'lucide-react';
+import { AssistantsListTab } from './AssistantsListTab';
 import { AssistantSearchDropdown } from './ui/AssistantSearchDropdown';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -157,12 +158,12 @@ export function ScheduleImportCard({
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const [state, setState] = useState<ScheduleState | null>(null);
-  const [activeTab, setActiveTab] = useState<'manual' | 'excel'>('manual');
+  const [activeTab, setActiveTab] = useState<'manual' | 'excel' | 'assistants'>('manual');
 
   useEffect(() => {
     const handleTourScheduleTab = (e: Event) => {
-      const detail = (e as CustomEvent<'manual' | 'excel'>).detail;
-      if (detail === 'manual' || detail === 'excel') {
+      const detail = (e as CustomEvent<'manual' | 'excel' | 'assistants'>).detail;
+      if (detail === 'manual' || detail === 'excel' || detail === 'assistants') {
         setActiveTab(detail);
       }
     };
@@ -1102,8 +1103,8 @@ export function ScheduleImportCard({
       setUploadedFileName('');
       pushToast({
         type: 'success',
-        title: 'Semua jadwal & asisten berhasil dihapus',
-        message: `${res.data.deletedAssistants} akun asisten dihapus (akun admin tetap aman). Anda sekarang dapat mengimpor file Excel kembali.`,
+        title: 'Semua jadwal berhasil dihapus',
+        message: `${res.data.deletedSchedules} slot jadwal dikosongkan. Seluruh akun asisten tetap aman tersimpan.`,
       });
       onImported?.();
     } catch (err) {
@@ -1562,7 +1563,7 @@ export function ScheduleImportCard({
           </div>
 
           {/* Mode Underline Tabs with sliding indicator */}
-          <SegmentedSwitch
+          <SegmentedSwitch<'manual' | 'excel' | 'assistants'>
             ariaLabel="Mode Pengelolaan Jadwal"
             variant="underline"
             value={activeTab}
@@ -1570,6 +1571,7 @@ export function ScheduleImportCard({
             options={[
               { id: 'manual', label: 'Tambah Manual' },
               { id: 'excel', label: 'Import Excel' },
+              { id: 'assistants', label: 'Daftar Asisten' },
             ]}
           />
 
@@ -1744,6 +1746,17 @@ export function ScheduleImportCard({
                 </>
               )}
             </div>
+          )}
+
+          {/* TAB 3: DAFTAR ASISTEN (10/page, 400ms debounced search, FLIP sort, inline edit & delete) */}
+          {activeTab === 'assistants' && (
+            <AssistantsListTab
+              allMembers={allMembers}
+              onChanged={() => {
+                void loadSchedules();
+                onImported?.();
+              }}
+            />
           )}
         </div>
       </Card>
@@ -2377,8 +2390,8 @@ export function ScheduleImportCard({
         onClose={() => {
           if (!deletingAll) setDeleteAllModalOpen(false);
         }}
-        title="Hapus Semua Jadwal & Data Asisten?"
-        description="Tindakan ini akan menghapus seluruh jadwal jaga beserta semua akun asisten biasa (akun admin tetap aman dan tidak terhapus)."
+        title="Hapus Semua Jadwal?"
+        description="Tindakan ini hanya menghapus seluruh jadwal jaga. Semua akun asisten dan admin tetap aman dan tidak terhapus."
         footer={
           <>
             <Button
@@ -2396,18 +2409,19 @@ export function ScheduleImportCard({
               onClick={() => void handleConfirmDeleteAll()}
             >
               <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              Ya, Hapus Semua
+              Ya, Hapus Jadwal
             </Button>
           </>
         }
       >
         <div className="space-y-2 text-left text-xs text-[var(--color-text-muted)] leading-relaxed">
           <p className="text-sm font-medium text-[var(--color-text)]">
-            Apakah Anda yakin ingin mengosongkan seluruh jadwal dan akun asisten?
+            Apakah Anda yakin ingin mengosongkan seluruh jadwal jaga?
           </p>
           <p>
-            Setelah dihapus, halaman akan kembali kosong dan tab <strong>Import Excel</strong> akan
-            muncul kembali agar Anda dapat mengimpor jadwal baru.
+            Setelah dikosongkan, akun asisten tetap tersimpan di tab{' '}
+            <strong>Daftar Asisten</strong> dan tab <strong>Import Excel</strong> siap digunakan
+            kembali.
           </p>
         </div>
       </Modal>
