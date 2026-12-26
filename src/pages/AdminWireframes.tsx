@@ -1120,40 +1120,43 @@ export function DashboardWireframe({
       ) : (
       <>
       {draftTheme.showDashboardKpi && (
-        <StatsCarousel
-          items={[
-            {
-              label: 'Hadir',
-              value: snapshot ? snapshot.presentToday : '—',
-              names:
-                snapshot?.presentNames ??
-                Array.from(new Set((snapshot?.recent ?? []).map((r) => r.memberName))).filter(Boolean),
-              tone: 'success',
-            },
-            {
-              label: 'Belum Hadir',
-              value: snapshot ? snapshot.notYetPresent : '—',
-              names: snapshot?.notYetPresentNames ?? [],
-              tone: 'neutral',
-            },
-            {
-              label: 'Terlambat',
-              value: snapshot ? snapshot.lateToday : '—',
-              names:
-                snapshot?.lateNames ??
-                Array.from(
-                  new Set(
-                    (snapshot?.recent ?? [])
-                      .filter((r) => r.status === 'late')
-                      .map((r) => r.memberName)
-                  )
-                ).filter(Boolean),
-              tone: 'warning',
-            },
-          ]}
-        />
+        <div data-tour="dashboard-stats">
+          <StatsCarousel
+            items={[
+              {
+                label: 'Hadir',
+                value: snapshot ? snapshot.presentToday : '—',
+                names:
+                  snapshot?.presentNames ??
+                  Array.from(new Set((snapshot?.recent ?? []).map((r) => r.memberName))).filter(Boolean),
+                tone: 'success',
+              },
+              {
+                label: 'Belum Hadir',
+                value: snapshot ? snapshot.notYetPresent : '—',
+                names: snapshot?.notYetPresentNames ?? [],
+                tone: 'neutral',
+              },
+              {
+                label: 'Terlambat',
+                value: snapshot ? snapshot.lateToday : '—',
+                names:
+                  snapshot?.lateNames ??
+                  Array.from(
+                    new Set(
+                      (snapshot?.recent ?? [])
+                        .filter((r) => r.status === 'late')
+                        .map((r) => r.memberName)
+                    )
+                  ).filter(Boolean),
+                tone: 'warning',
+              },
+            ]}
+          />
+        </div>
       )}
 
+      <div data-tour="dashboard-table">
       <Card>
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 pb-4 mb-5 border-b border-[var(--color-border)]">
           <h2 className="text-base font-semibold tracking-tight text-left">Absensi Terbaru</h2>
@@ -1233,6 +1236,7 @@ export function DashboardWireframe({
           ]}
         />
       </Card>
+      </div>
       </>
       )}
 
@@ -4059,6 +4063,12 @@ export function KioskWireframe({
   const kioskFullscreenRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    const handleForceQr = () => setKioskMode('qr');
+    window.addEventListener('oa:tour-force-qr', handleForceQr);
+    return () => window.removeEventListener('oa:tour-force-qr', handleForceQr);
+  }, []);
+
+  useEffect(() => {
     if (!displayMenuOpen) return;
     const handleClick = () => setDisplayMenuOpen(false);
     const handleKey = (e: KeyboardEvent) => {
@@ -4598,10 +4608,14 @@ export function KioskWireframe({
             )}
           </div>
         ) : effectiveKioskMode === 'qr' || isFullscreen ? (
-          <Card
-            className={`w-full text-center ${
+          <div
+            data-tour="kiosk-qr"
+            className={`w-full flex justify-center ${
               isFullscreen ? 'max-w-md' : isSplitPane ? 'max-w-full' : 'max-w-sm'
             }`}
+          >
+          <Card
+            className="w-full text-center"
             layoutPreset="centered"
           >
             <div className="flex flex-col items-center gap-3 py-2">
@@ -4661,6 +4675,7 @@ export function KioskWireframe({
               </div>
             </div>
           </Card>
+          </div>
         ) : (
           <div className="w-full flex flex-col items-center gap-4">
             <p className="text-sm text-[var(--color-text-muted)] flex items-center gap-2">

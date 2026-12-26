@@ -149,6 +149,17 @@ export function AslabAssignPage({
   const { tryRefresh, isCoolingDown, remainingSeconds } = useRefreshCooldown(4000);
 
   const [activeTab, setActiveTab] = useState<'main' | 'assistants'>('main');
+
+  useEffect(() => {
+    const handleTourTab = (e: Event) => {
+      const detail = (e as CustomEvent<'main' | 'assistants'>).detail;
+      if (detail === 'main' || detail === 'assistants') {
+        setActiveTab(detail);
+      }
+    };
+    window.addEventListener('oa:tour-assign-tab', handleTourTab);
+    return () => window.removeEventListener('oa:tour-assign-tab', handleTourTab);
+  }, []);
   const [selectedDate, setSelectedDate] = useState<string | undefined>(externalDate);
   const initialCacheKey = `aslab_day:${externalDate || 'today'}`;
   const [dayState, setDayState] = useState<AslabDayStateResponse | null>(() =>
@@ -1065,6 +1076,7 @@ export function AslabAssignPage({
           )}
         </div>
 
+        <div data-tour="assign-tabs">
         <SegmentedSwitch
           ariaLabel="Tab Assign Aslab"
           value={activeTab}
@@ -1090,6 +1102,7 @@ export function AslabAssignPage({
             },
           ]}
         />
+        </div>
       </div>
 
       {/* TAB 1: ASSIGN (ACTIVE INLINE TABLE) */}
@@ -1153,7 +1166,7 @@ export function AslabAssignPage({
                 </div>
 
                 {!isHolidayDay && (
-                  <div className="p-3.5 sm:p-4 flex flex-wrap items-center gap-2">
+                  <div data-tour="assign-shifts" className="p-3.5 sm:p-4 flex flex-wrap items-center gap-2">
                     {scheduleInfo.shifts.map((s) => {
                       const isActive = selectedShiftNum !== null && s.shiftNumber === selectedShiftNum;
                       const savedCount =
@@ -1253,6 +1266,7 @@ export function AslabAssignPage({
             </Card>
           ) : (
             <>
+              <div data-tour="assign-container">
               <Card
                 action={
                   <div className="flex flex-wrap items-center gap-3">
@@ -1369,6 +1383,7 @@ export function AslabAssignPage({
                   />
                 )}
               </Card>
+              </div>
 
               {/* Copyable Output */}
               {cumulativeCopyText && (

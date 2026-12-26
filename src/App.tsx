@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
+  BookOpen,
   CalendarClock,
   CalendarRange,
   CheckCircle2,
@@ -22,6 +23,11 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import {
+  ADMIN_TOUR_STORAGE_KEY,
+  AdminTourOverlay,
+  type AdminTourPage,
+} from './components/AdminTourOverlay';
 import { AtLateOverviewPanel } from './components/AtLateOverviewPanel';
 import { SplashScreen } from './components/SplashScreen';
 import { Button } from './components/ui/Button';
@@ -199,6 +205,7 @@ function CapsuleDock({
                 <button
                   key={item.id}
                   type="button"
+                  data-tour={`nav-${item.id}`}
                   title={showDot ? `${item.label} (${pendingRequestsCount})` : item.label}
                   aria-label={item.label}
                   onClick={() => onSelect(item.id)}
@@ -295,6 +302,16 @@ function AppShell() {
   const [dashboardRefreshTick, setDashboardRefreshTick] = useState(0);
   const atDismissTimerRef = useRef<number | null>(null);
 
+  // Admin interactive onboarding walkthrough state (auto-runs once on first dashboard visit)
+  const [tourCompleted, setTourCompleted] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(ADMIN_TOUR_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [tourOpen, setTourOpen] = useState(false);
+
   // Forced credential change modal state for default initial admin
   const [credNewUsername, setCredNewUsername] = useState('');
   const [credNewPassword, setCredNewPassword] = useState('');
@@ -323,6 +340,60 @@ function AppShell() {
         window.clearTimeout(atDismissTimerRef.current);
       }
     };
+  }, []);
+
+  // Auto-open interactive onboarding tour once on first admin dashboard visit
+  useEffect(() => {
+    if (
+      !authChecked ||
+      !adminUser ||
+      userPortalView !== null ||
+      showSplash ||
+      tourCompleted ||
+      tourOpen ||
+      atModalOpen ||
+      showDefaultAdminHint
+    ) {
+      return;
+    }
+    if (activePage !== 'dashboard') return;
+    const t = window.setTimeout(() => {
+      setTourOpen(true);
+    }, 350);
+    return () => window.clearTimeout(t);
+  }, [
+    activePage,
+    adminUser,
+    atModalOpen,
+    authChecked,
+    showDefaultAdminHint,
+    showSplash,
+    tourCompleted,
+    tourOpen,
+    userPortalView,
+  ]);
+
+  const markTourFinished = useCallback(() => {
+    setTourOpen(false);
+    setTourCompleted(true);
+    try {
+      window.localStorage.setItem(ADMIN_TOUR_STORAGE_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleRestartTour = useCallback(() => {
+    setKioskSplitMode(false);
+    setMobileSidebarOpen(false);
+    setActivePage('dashboard');
+    setTourOpen(true);
+  }, []);
+
+  const handleTourNavigate = useCallback((page: AdminTourPage) => {
+    setKioskSplitMode(false);
+    setMobileSidebarOpen(false);
+    setActivePage(page);
   }, []);
 
   const handleUpdateInitialAdminCredentials = async (e: FormEvent) => {
@@ -962,6 +1033,7 @@ function AppShell() {
                             <button
                               key={item.id}
                               type="button"
+                              data-tour={`nav-${item.id}`}
                               onClick={() => selectPage(item.id)}
                               className={`oa-press relative w-full flex flex-row items-center justify-between gap-2 pl-5 pr-4 py-2.5 text-sm transition-colors cursor-pointer ${
                                 active
@@ -1086,6 +1158,7 @@ function AppShell() {
                               <button
                                 key={item.id}
                                 type="button"
+                                data-tour={`nav-${item.id}`}
                                 onClick={() => selectPage(item.id)}
                                 className={`oa-press relative w-full flex flex-row items-center justify-between gap-2 pl-5 pr-4 py-2.5 text-sm transition-colors cursor-pointer ${
                                   active
@@ -1228,6 +1301,18 @@ function AppShell() {
                         <LiveClock compact />
                       </div>
                     )
+                  )}
+
+                  {tourCompleted && !tourOpen && (
+                    <button
+                      type="button"
+                      onClick={handleRestartTour}
+                      aria-label="Mulai ulang panduan aplikasi"
+                      title="Panduan Penggunaan Aplikasi (Mulai dari Awal)"
+                      className="oa-press w-9 h-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)]/70 text-[var(--color-text-muted)] hover:text-[var(--color-accent)] hover:border-[var(--color-accent)]/40 hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer"
+                    >
+                      <BookOpen className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    </button>
                   )}
 
                   <button
@@ -1483,6 +1568,29 @@ function AppShell() {
           />
         </form>
       </Modal>
+
+      <AdminTourOverlay
+        open={tourOpen}
+        activePage={safeActivePage}
+        onNavigate={handleTourNavigate}
+        onFinish={() => {
+          markTourFinished();
+          setActivePage('dashboard');
+          pushToast({
+            type: 'success',
+            title: 'Panduan selesai!',
+            message: 'Klik ikon buku di sebelah tombol tema kapan saja untuk mengulang panduan.',
+          });
+        }}
+        onSkip={() => {
+          markTourFinished();
+          pushToast({
+            type: 'info',
+            title: 'Panduan dilewati',
+            message: 'Anda bisa membukanya lagi lewat ikon panduan di sebelah tombol tema.',
+          });
+        }}
+      />
     </div>
   );
 }

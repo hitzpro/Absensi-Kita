@@ -158,6 +158,17 @@ export function ScheduleImportCard({
 
   const [state, setState] = useState<ScheduleState | null>(null);
   const [activeTab, setActiveTab] = useState<'manual' | 'excel'>('manual');
+
+  useEffect(() => {
+    const handleTourScheduleTab = (e: Event) => {
+      const detail = (e as CustomEvent<'manual' | 'excel'>).detail;
+      if (detail === 'manual' || detail === 'excel') {
+        setActiveTab(detail);
+      }
+    };
+    window.addEventListener('oa:tour-schedule-tab', handleTourScheduleTab);
+    return () => window.removeEventListener('oa:tour-schedule-tab', handleTourScheduleTab);
+  }, []);
   const [activeDay, setActiveDay] = useState<ScheduleDayKey>('mon');
   const [isDragging, setIsDragging] = useState(false);
 
@@ -1564,7 +1575,7 @@ export function ScheduleImportCard({
 
           {/* TAB 1: TAMBAH MANUAL (3-column Shift Cards directly inside Card 1 — NO Card 2) */}
           {activeTab === 'manual' && (
-            <div key="sched-manual" className="oa-tab-panel @container space-y-4">
+            <div key="sched-manual" data-tour="schedule-manual-area" className="oa-tab-panel @container space-y-4">
               <div className="flex flex-nowrap items-center justify-between gap-1.5 @[780px]:gap-3 overflow-x-auto pb-0.5">
                 {/* Soft-tinted day selector scaled down smoothly so all controls stay on one line in dual-layer mode */}
                 <div className="flex flex-nowrap items-center gap-1 @[780px]:gap-1.5 shrink-0">
@@ -1647,7 +1658,7 @@ export function ScheduleImportCard({
 
           {/* TAB 2: IMPORT EXCEL (Dropzone ONLY when ZERO schedule slots exist anywhere) */}
           {activeTab === 'excel' && (
-            <div key="sched-excel" className="oa-tab-panel space-y-4">
+            <div key="sched-excel" data-tour="schedule-excel-area" className="oa-tab-panel space-y-4">
               <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
                 Sistem otomatis membaca <strong>Sheet 2</strong> dan hanya mengambil blok{' '}
                 <strong>OFFLINE</strong>. Nama ganda digabung jadi 1 akun, dan nama admin dilewati
