@@ -28,6 +28,7 @@ import {
   Upload,
   Users,
 } from 'lucide-react';
+import { AssistantSearchDropdown } from './ui/AssistantSearchDropdown';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
 import { Card } from './ui/Card';
@@ -1767,12 +1768,6 @@ export function ScheduleImportCard({
           onSubmit={(e) => void handleSaveManualSchedule(e)}
           className="flex flex-col flex-1 min-h-0 gap-4 text-left"
         >
-          <datalist id="existing-aslab-names">
-            {allMembers.map((m) => (
-              <option key={m.id} value={m.name} />
-            ))}
-          </datalist>
-
           {/* SECTION 1: Hari (clickable buttons only, NO Nama Lab input) */}
           <section className="shrink-0 space-y-2">
             <p className="text-xs font-semibold text-[var(--color-text)]">Pilih Hari</p>
@@ -1842,19 +1837,35 @@ export function ScheduleImportCard({
 
                     {isExpanded && (
                       <div className="p-3 space-y-2">
-                        {shift.members.map((member, mIdx) => (
-                          <div key={member.uid} className="flex items-center gap-2">
-                            <input
-                              type="text"
-                              list="existing-aslab-names"
-                              value={member.name}
-                              onChange={(e) =>
-                                handleUpdateMemberName(shift.shiftNumber, member.uid, e.target.value)
-                              }
-                              placeholder={`Nama asisten ${mIdx + 1}`}
-                              className="flex-1 min-w-0 h-8 px-2.5 text-xs rounded-[var(--radius-sm)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)]"
-                            />
-                            <button
+                        {shift.members.map((member, mIdx) => {
+                          const takenInShift = new Set(
+                            shift.members
+                              .filter((other) => other.uid !== member.uid)
+                              .map((other) => other.name.trim().toLowerCase())
+                              .filter(Boolean)
+                          );
+                          return (
+                            <div key={member.uid} className="flex items-center gap-2">
+                              <AssistantSearchDropdown
+                                value={member.name}
+                                onChange={(nextName) =>
+                                  handleUpdateMemberName(shift.shiftNumber, member.uid, nextName)
+                                }
+                                options={allAssistantNames.map((name) => {
+                                  const isTaken = takenInShift.has(name.toLowerCase());
+                                  return {
+                                    value: name,
+                                    label: name,
+                                    disabled: isTaken,
+                                    disabledReason: isTaken ? 'Sudah dipilih' : undefined,
+                                  };
+                                })}
+                                placeholder={`Pilih / cari asisten ${mIdx + 1}...`}
+                                searchPlaceholder="Ketik nama asisten (mis. mar)..."
+                                allowCustom
+                                ariaLabel={`Asisten ${mIdx + 1} Shift ${shift.shiftNumber}`}
+                              />
+                              <button
                               type="button"
                               onClick={() => handleRemoveMemberRow(shift.shiftNumber, member.uid)}
                               title="Hapus baris asisten"
@@ -1873,7 +1884,8 @@ export function ScheduleImportCard({
                               <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -2022,20 +2034,19 @@ export function ScheduleImportCard({
             >
               Pilih Asisten Pengganti
             </label>
-            <select
+            <AssistantSearchDropdown
               id="replace-assistant-select"
+              size="md"
               value={replaceTargetName}
-              onChange={(e) => setReplaceTargetName(e.target.value)}
-              required
-              className="w-full h-10 px-3 text-sm bg-[var(--color-bg)] text-[var(--color-text)] border-[1.5px] border-[var(--color-border-strong)] rounded-[var(--radius-md)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
-            >
-              <option value="">-- Pilih nama asisten --</option>
-              {allAssistantNames.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
+              onChange={setReplaceTargetName}
+              options={allAssistantNames.map((name) => ({
+                value: name,
+                label: name,
+              }))}
+              placeholder="-- Pilih nama asisten --"
+              searchPlaceholder="Cari nama asisten pengganti..."
+              ariaLabel="Pilih Asisten Pengganti"
+            />
           </div>
         </form>
       </Modal>
@@ -2098,29 +2109,33 @@ export function ScheduleImportCard({
                 trimmedCurrent.length > 0 &&
                 !allAssistantNames.some((n) => n.toLowerCase() === trimmedCurrent);
 
+              const editOptions = [
+                ...(isLegacyName ? [{ value: member.name, label: member.name }] : []),
+                ...allAssistantNames.map((name) => {
+                  const isTaken = selectedInOtherRows.has(name.toLowerCase());
+                  return {
+                    value: name,
+                    label: name,
+                    disabled: isTaken,
+                    disabledReason: isTaken ? 'Sudah dipilih' : undefined,
+                  };
+                }),
+              ];
+
               return (
                 <div key={member.uid} className="flex items-center gap-2">
-                  <select
+                  <AssistantSearchDropdown
                     value={member.name}
-                    onChange={(e) =>
+                    onChange={(nextName) =>
                       setEditingShiftMembers((prev) =>
-                        prev.map((m) => (m.uid === member.uid ? { ...m, name: e.target.value } : m))
+                        prev.map((m) => (m.uid === member.uid ? { ...m, name: nextName } : m))
                       )
                     }
-                    className="flex-1 min-w-0 h-9 px-3 text-xs rounded-[var(--radius-sm)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] cursor-pointer"
-                  >
-                    <option value="">-- Pilih asisten --</option>
-                    {isLegacyName && <option value={member.name}>{member.name}</option>}
-                    {allAssistantNames.map((name) => {
-                      const isTaken = selectedInOtherRows.has(name.toLowerCase());
-                      return (
-                        <option key={name} value={name} disabled={isTaken}>
-                          {name}
-                          {isTaken ? ' (sudah dipilih)' : ''}
-                        </option>
-                      );
-                    })}
-                  </select>
+                    options={editOptions}
+                    placeholder="-- Pilih / cari asisten --"
+                    searchPlaceholder="Ketik nama asisten (mis. mar)..."
+                    ariaLabel="Pilih asisten shift"
+                  />
                   <button
                     type="button"
                     onClick={() =>

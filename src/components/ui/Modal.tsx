@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
 
 export type ModalVariant = 'default' | 'success' | 'error' | 'warning' | 'info';
@@ -18,6 +18,20 @@ export interface ModalProps {
   /** When false, disables outer modal body scrolling so an inner list container can scroll independently. */
   bodyScrollable?: boolean;
 }
+
+// macOS-style pop-up animation constants matching user reference
+const MODAL_SMALL: Keyframe = { opacity: 0, transform: 'scale(0.6)' };
+const MODAL_NORMAL: Keyframe = { opacity: 1, transform: 'scale(1)' };
+const MODAL_OPEN_TIMING: KeyframeAnimationOptions = {
+  duration: 320,
+  easing: 'cubic-bezier(0.2, 0.9, 0.3, 1.12)',
+  fill: 'forwards',
+};
+const MODAL_CLOSE_TIMING: KeyframeAnimationOptions = {
+  duration: 180,
+  easing: 'cubic-bezier(0.4, 0, 1, 1)',
+  fill: 'forwards',
+};
 
 const modalVariantMeta: Record<
   ModalVariant,
@@ -72,6 +86,72 @@ export function Modal({
   footer,
   bodyScrollable = true,
 }: ModalProps) {
+  const [rendered, setRendered] = useState(open);
+  const backdropRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const closingRef = useRef(false);
+  const runningAnimsRef = useRef<Animation[]>([]);
+
+  const cancelRunningAnims = useCallback(() => {
+    for (const anim of runningAnimsRef.current) {
+      try {
+        anim.cancel();
+      } catch {
+        // ignore finished animations
+      }
+    }
+    runningAnimsRef.current = [];
+  }, []);
+
+  // Coordinate mount + open/close animations
+  useEffect(() => {
+    if (open) {
+      closingRef.current = false;
+      setRendered(true);
+      return;
+    }
+
+    if (!rendered || closingRef.current) return;
+    const panel = panelRef.current;
+    const backdrop = backdropRef.current;
+    if (!panel || !backdrop || typeof panel.animate !== 'function') {
+      setRendered(false);
+      return;
+    }
+
+    closingRef.current = true;
+    cancelRunningAnims();
+    const panelAnim = panel.animate([MODAL_NORMAL, MODAL_SMALL], MODAL_CLOSE_TIMING);
+    const backdropAnim = backdrop.animate([{ opacity: 1 }, { opacity: 0 }], MODAL_CLOSE_TIMING);
+    runningAnimsRef.current = [panelAnim, backdropAnim];
+
+    panelAnim.finished
+      .catch(() => {})
+      .finally(() => {
+        if (closingRef.current) {
+          cancelRunningAnims();
+          closingRef.current = false;
+          setRendered(false);
+        }
+      });
+  }, [open, rendered, cancelRunningAnims]);
+
+  // Play macOS-style bouncy open animation once mounted
+  useEffect(() => {
+    if (!open || !rendered) return;
+    const panel = panelRef.current;
+    const backdrop = backdropRef.current;
+    if (!panel || !backdrop || typeof panel.animate !== 'function') return;
+
+    cancelRunningAnims();
+    const panelAnim = panel.animate([MODAL_SMALL, MODAL_NORMAL], MODAL_OPEN_TIMING);
+    const backdropAnim = backdrop.animate([{ opacity: 0 }, { opacity: 1 }], {
+      duration: 200,
+      fill: 'forwards',
+    });
+    runningAnimsRef.current = [panelAnim, backdropAnim];
+  }, [open, rendered, cancelRunningAnims]);
+
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -83,7 +163,11 @@ export function Modal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open, onClose]);
 
-  if (!open) return null;
+  useEffect(() => {
+    return () => cancelRunningAnims();
+  }, [cancelRunningAnims]);
+
+  if (!rendered) return null;
 
   const meta = modalVariantMeta[variant];
   const Icon = meta.Icon;
@@ -92,7 +176,8 @@ export function Modal({
 
   return (
     <div
-      className={`oa-modal-backdrop fixed inset-0 z-50 flex justify-center bg-slate-950/55 backdrop-blur-[2px] ${
+      ref={backdropRef}
+      className={`fixed inset-0 z-50 flex justify-center bg-slate-950/55 backdrop-blur-[2px] ${
         isDrawer ? 'items-end sm:items-center p-0 sm:p-4' : 'items-center p-4'
       }`}
       role="dialog"
@@ -101,7 +186,9 @@ export function Modal({
       onClick={onClose}
     >
       <div
-        className={`${isDrawer ? 'oa-drawer-panel' : 'oa-modal-panel'} w-full bg-[var(--color-surface)] border shadow-2xl flex flex-col max-h-[90vh] ${meta.border} ${
+        ref={panelRef}
+        style={{ transformOrigin: 'center center' }}
+        className={`w-full bg-[var(--color-surface)] border shadow-2xl flex flex-col max-h-[90vh] will-change-[transform,opacity] ${meta.border} ${
           isDrawer
             ? 'sm:max-w-lg rounded-t-2xl sm:rounded-[var(--radius-lg)] p-5 sm:p-6 border-b-0 sm:border-b'
             : 'max-w-lg rounded-[var(--radius-lg)] p-6'

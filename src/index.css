@@ -242,12 +242,25 @@
 
 .oa-press {
   transition-property: transform, color, background-color, border-color, opacity, box-shadow;
-  transition-duration: 140ms;
-  transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.2, 0.9, 0.3, 1.2);
 }
 
 .oa-press:active:not(:disabled) {
-  transform: scale(0.96);
+  transform: scale(0.92);
+}
+
+/* Global tactile press feedback for all interactive buttons (excluding 3D folder layers) */
+button:not(:disabled):not(.oa-folder-front):not(.oa-folder-paper-item),
+a[role="button"] {
+  transition-property: transform, color, background-color, border-color, opacity, box-shadow;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+button:not(:disabled):not(.oa-folder-front):not(.oa-folder-paper-item):active,
+a[role="button"]:active {
+  transform: scale(0.93);
 }
 
 /* ── Smooth Scroll for Content Areas ── */

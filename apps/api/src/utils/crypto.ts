@@ -46,6 +46,7 @@ export interface SessionPayload {
   username: string;
   role: SessionRole;
   deviceId?: string;
+  loginAtMs?: number;
   iat: number;
   exp: number;
 }
@@ -62,7 +63,8 @@ export function signSessionToken(
   user: { id: number; username: string },
   role: SessionRole = 'admin',
   deviceId?: string,
-  ttlSeconds?: number
+  ttlSeconds?: number,
+  loginAtMs?: number
 ): string {
   const now = Math.floor(Date.now() / 1000);
   const ttl = ttlSeconds && ttlSeconds > 0 ? ttlSeconds : env.security.tokenTtlSeconds;
@@ -72,6 +74,7 @@ export function signSessionToken(
     username: user.username,
     role,
     ...(deviceId ? { deviceId } : {}),
+    ...(typeof loginAtMs === 'number' && Number.isFinite(loginAtMs) ? { loginAtMs } : {}),
     iat: now,
     exp: now + ttl,
   };

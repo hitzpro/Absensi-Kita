@@ -293,16 +293,20 @@ v1Router.get('/bootstrap', async (req, res, next) => {
     } = { authenticated: false, token: null, user: null };
 
     if (restoredMember && deviceId) {
+      const preservedLoginAtMs = memberPayload?.loginAtMs ?? (memberPayload ? memberPayload.iat * 1000 : Date.now());
       const freshUserToken = signSessionToken(
         { id: restoredMember.memberId, username: restoredMember.username },
         'member',
-        deviceId
+        deviceId,
+        undefined,
+        preservedLoginAtMs
       );
       const refreshedCookie = signSessionToken(
         { id: restoredMember.memberId, username: restoredMember.username },
         'member',
         deviceId,
-        MEMBER_COOKIE_TTL_SECONDS
+        MEMBER_COOKIE_TTL_SECONDS,
+        preservedLoginAtMs
       );
       setMemberSessionCookie(req, res, refreshedCookie);
       userSession = {
@@ -2436,10 +2440,13 @@ v1Router.post('/user/login', authLimiter, async (req, res, next) => {
       return;
     }
 
+    const loginAtMs = Date.now();
     const token = signSessionToken(
       { id: user.memberId, username: user.username },
       'member',
-      deviceId || undefined
+      deviceId || undefined,
+      undefined,
+      loginAtMs
     );
 
     let biometricToken: string | null = null;
@@ -2448,7 +2455,8 @@ v1Router.post('/user/login', authLimiter, async (req, res, next) => {
         { id: user.memberId, username: user.username },
         'member',
         deviceId,
-        MEMBER_COOKIE_TTL_SECONDS
+        MEMBER_COOKIE_TTL_SECONDS,
+        loginAtMs
       );
       setMemberSessionCookie(req, res, persistentCookieToken);
       biometricToken = signBiometricToken(
@@ -2737,12 +2745,15 @@ v1Router.post('/user/requests', requireMemberAuth, async (req: AuthenticatedRequ
 v1Router.post('/user/qr-attend', requireMemberAuth, async (req: AuthenticatedRequest, res, next) => {
   try {
     res.setHeader('Cache-Control', 'no-store');
-    const body = req.body as { token?: unknown; deviceId?: unknown } | undefined;
+    const body = req.body as
+      | { token?: unknown; deviceId?: unknown; scanStartedAt?: unknown }
+      | undefined;
     const qrToken = typeof body?.token === 'string' ? body.token.trim() : '';
     const deviceId =
       typeof body?.deviceId === 'string' && body.deviceId.trim()
         ? body.deviceId.trim()
         : req.memberUser?.deviceId;
+    const rawScanStartedAt = Number(body?.scanStartedAt);
 
     await userPortalRepository.verifyMemberDeviceBinding(req.memberUser!.sub, deviceId);
 
@@ -2759,8 +2770,109 @@ v1Router.post('/user/qr-attend', requireMemberAuth, async (req: AuthenticatedReq
       return;
     }
 
+    const serverNowMs = Date.now();
     const result = await attendanceRepository.recordMemberQrAttendance(req.memberUser!.sub);
-    res.json({ ok: true, data: result, error: null });
+
+    // Slow-network backup condition:
+    // If attendance arrived past the late threshold (status === 'late'),
+    // check whether the user's server-signed loginAtMs (or validated scanStartedAt
+    // bounded by loginAtMs..serverNowMs) occurred on the same day BEFORE/AT the late deadline.
+    let lateAppealCreated = false;
+    if (result.action === 'check_in' && result.status === 'late') {
+      try {
+        const formatTzDateAndMin = (ms: number) => {
+          const d = new Date(ms);
+          const isoDate = new Intl.DateTimeFormat('en-CA', {
+            timeZone: env.tz,
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+          }).format(d);
+          const parts = new Intl.DateTimeFormat('en-GB', {
+            timeZone: env.tz,
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+          }).formatToParts(d);
+          const h = Number(parts.find((p) => p.type === 'hour')?.value ?? NaN) % 24;
+          const m = Number(parts.find((p) => p.type === 'minute')?.value ?? NaN);
+          return {
+            isoDate,
+            minutes: h * 60 + m,
+            hhmm: `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`,
+          };
+        };
+
+        const submitInfo = formatTzDateAndMin(serverNowMs);
+        const deadlineInfo = await attendanceRepository.getMemberShiftDeadlineInfo(
+          req.memberUser!.sub,
+          submitInfo.isoDate
+        );
+
+        if (deadlineInfo) {
+          const tokenLoginMs =
+            typeof req.memberUser?.loginAtMs === 'number' && Number.isFinite(req.memberUser.loginAtMs)
+              ? req.memberUser.loginAtMs
+              : req.memberUser!.iat * 1000;
+
+          // Validate client scanStartedAt strictly within [tokenLoginMs, serverNowMs] and max 15m lag
+          const hasValidScanStart =
+            Number.isFinite(rawScanStartedAt) &&
+            rawScanStartedAt >= tokenLoginMs &&
+            rawScanStartedAt <= serverNowMs &&
+            serverNowMs - rawScanStartedAt <= 15 * 60 * 1000;
+
+          const loginInfo = formatTzDateAndMin(tokenLoginMs);
+          const candidateScanInfo = hasValidScanStart ? formatTzDateAndMin(rawScanStartedAt) : null;
+
+          // Prefer scanStartedAt if valid & same-day & before deadline; otherwise check server-signed loginAtMs (same-day, <= deadline, and within 30 min of deadline)
+          const loginEligible =
+            loginInfo.isoDate === submitInfo.isoDate &&
+            loginInfo.minutes <= deadlineInfo.deadlineMin &&
+            submitInfo.minutes - deadlineInfo.deadlineMin <= 30;
+          const scanEligible = Boolean(
+            candidateScanInfo &&
+              candidateScanInfo.isoDate === submitInfo.isoDate &&
+              candidateScanInfo.minutes <= deadlineInfo.deadlineMin
+          );
+
+          if (scanEligible || loginEligible) {
+            const refInfo = scanEligible && candidateScanInfo ? candidateScanInfo : loginInfo;
+            const delayMinutes = Math.max(1, submitInfo.minutes - deadlineInfo.deadlineMin);
+            const reasonPrefix = scanEligible ? 'Mulai scan' : 'Login';
+            await aslabRepository.createLateConfirmationRequest({
+              attendanceId: result.attendanceId,
+              memberId: result.member.id,
+              memberName: result.member.name,
+              memberCode: result.member.code,
+              username: req.memberUser!.username,
+              date: submitInfo.isoDate,
+              shiftNumber: deadlineInfo.shiftNumber,
+              shiftLabel: deadlineInfo.shiftLabel,
+              deadlineLabel: deadlineInfo.deadlineLabel,
+              loginTimeLabel: refInfo.hhmm,
+              submitTimeLabel: submitInfo.hhmm,
+              delayMinutes,
+              reason: `${reasonPrefix} pukul ${refInfo.hhmm} (sebelum batas ${deadlineInfo.deadlineLabel}), namun submit tercatat pukul ${submitInfo.hhmm} (${delayMinutes} menit lewat batas, indikasi jaringan lambat).`,
+            });
+            lateAppealCreated = true;
+
+            void pushService
+              .sendPushToAdmins({
+                title: 'Konfirmasi Keterlambatan (Jaringan Lambat)',
+                body: `${result.member.name}: ${reasonPrefix} ${refInfo.hhmm} · Submit ${submitInfo.hhmm} (Batas ${deadlineInfo.deadlineLabel})`,
+                tag: `late-appeal-${result.attendanceId}`,
+                url: '/login-admin',
+              })
+              .catch(() => {});
+          }
+        }
+      } catch {
+        // Non-blocking fallback so attendance recording never fails
+      }
+    }
+
+    res.json({ ok: true, data: { ...result, lateAppealCreated }, error: null });
   } catch (err) {
     const code = (err as Error & { code?: string }).code;
     if (code === 'DEVICE_MISMATCH' || code === 'KIOSK_CLOSED' || code === 'MEMBER_INACTIVE') {
@@ -3893,6 +4005,58 @@ v1Router.post(
           ok: false,
           data: null,
           error: { code: 'NOT_FOUND', message: 'Asisten tidak ditemukan.' },
+        });
+        return;
+      }
+      next(err);
+    }
+  }
+);
+
+// Admin endpoint: Approve or reject slow-network late confirmation request
+v1Router.post(
+  '/aslab/late-confirmations/:id/resolve',
+  requireAdminAuth,
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const requestId = String(req.params.id || '').trim();
+      const body = req.body as { decision?: unknown } | undefined;
+      const decision = body?.decision === 'approve' ? 'approve' : body?.decision === 'reject' ? 'reject' : null;
+
+      if (!requestId || requestId.length > 80 || !decision) {
+        res.status(400).json({
+          ok: false,
+          data: null,
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Keputusan konfirmasi keterlambatan tidak valid (approve atau reject).',
+          },
+        });
+        return;
+      }
+
+      const updated = await aslabRepository.resolveLateConfirmationRequest({
+        requestId,
+        decision,
+      });
+
+      if (req.admin) {
+        await systemRepository.logAudit(
+          req.admin.sub,
+          decision === 'approve' ? 'ASLAB_LATE_APPEAL_APPROVED' : 'ASLAB_LATE_APPEAL_REJECTED',
+          `${updated.memberCode}:${updated.memberName}:${updated.date}`
+        );
+      }
+
+      res.json({ ok: true, data: { request: updated }, error: null });
+    } catch (err) {
+      const msg = (err as Error).message;
+      if (msg === 'LATE_REQUEST_NOT_FOUND') {
+        res.status(404).json({
+          ok: false,
+          data: null,
+          error: { code: 'NOT_FOUND', message: 'Permintaan konfirmasi keterlambatan tidak ditemukan.' },
         });
         return;
       }

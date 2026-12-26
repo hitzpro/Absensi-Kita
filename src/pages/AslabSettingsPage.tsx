@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -27,6 +28,7 @@ import {
 import { StoryIllustration } from '../components/ui/StoryIllustration';
 import { useToast } from '../components/ui/Toast';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
+import { useTableRowFlip } from '../hooks/useTableRowFlip';
 import type {
   AslabArchiveSummary,
   AslabDailyArchive,
@@ -230,6 +232,8 @@ export function AslabSettingsPage({
     const start = (archivePage - 1) * BACKUP_PAGE_SIZE;
     return filteredSortedArchives.slice(start, start + BACKUP_PAGE_SIZE);
   }, [archivePage, filteredSortedArchives]);
+
+  const archiveTbodyRef = useTableRowFlip(paginatedArchives.map((a) => a.date));
 
   const handleToggleArchiveSort = (key: ArchiveSortKey) => {
     setArchivePage(1);
@@ -689,38 +693,50 @@ export function AslabSettingsPage({
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <select
-                      aria-label="Filter bulan arsip"
-                      value={selectedMonth}
-                      onChange={(e) => {
-                        setSelectedMonth(e.target.value);
-                        setArchivePage(1);
-                      }}
-                      className="h-9 px-3 text-xs font-medium rounded-[var(--radius-sm)] border border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] text-[var(--color-text)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] cursor-pointer"
-                    >
-                      <option value="all">Semua Bulan</option>
-                      {MONTH_OPTIONS.map((m) => (
-                        <option key={m.value} value={m.value}>
-                          {m.label}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      aria-label="Filter tahun arsip"
-                      value={selectedYear}
-                      onChange={(e) => {
-                        setSelectedYear(e.target.value);
-                        setArchivePage(1);
-                      }}
-                      className="h-9 px-3 text-xs font-medium rounded-[var(--radius-sm)] border border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] text-[var(--color-text)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] cursor-pointer"
-                    >
-                      <option value="all">Semua Tahun</option>
-                      {availableYears.map((yr) => (
-                        <option key={yr} value={yr}>
-                          {yr}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="relative shrink-0">
+                      <select
+                        aria-label="Filter bulan arsip"
+                        value={selectedMonth}
+                        onChange={(e) => {
+                          setSelectedMonth(e.target.value);
+                          setArchivePage(1);
+                        }}
+                        className="oa-press h-9 pl-3 pr-8 text-xs font-medium rounded-[var(--radius-sm)] border border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] text-[var(--color-text)] appearance-none focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] cursor-pointer"
+                      >
+                        <option value="all">Semua Bulan</option>
+                        {MONTH_OPTIONS.map((m) => (
+                          <option key={m.value} value={m.value}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        className="w-3.5 h-3.5 text-[var(--color-text-muted)] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                        aria-hidden="true"
+                      />
+                    </div>
+                    <div className="relative shrink-0">
+                      <select
+                        aria-label="Filter tahun arsip"
+                        value={selectedYear}
+                        onChange={(e) => {
+                          setSelectedYear(e.target.value);
+                          setArchivePage(1);
+                        }}
+                        className="oa-press h-9 pl-3 pr-8 text-xs font-medium rounded-[var(--radius-sm)] border border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] text-[var(--color-text)] appearance-none focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] cursor-pointer"
+                      >
+                        <option value="all">Semua Tahun</option>
+                        {availableYears.map((yr) => (
+                          <option key={yr} value={yr}>
+                            {yr}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        className="w-3.5 h-3.5 text-[var(--color-text-muted)] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                        aria-hidden="true"
+                      />
+                    </div>
                     <input
                       ref={importFileRef}
                       type="file"
@@ -810,14 +826,14 @@ export function AslabSettingsPage({
                           </tr>
                         </thead>
                         <tbody
-                          key={`${archivePage}-${selectedMonth}-${selectedYear}-${archiveSortKey}-${archiveSortDir}`}
+                          ref={archiveTbodyRef}
                           className="divide-y divide-[var(--color-border)] bg-[var(--color-bg)]"
                         >
-                          {paginatedArchives.map((item, idx) => (
+                          {paginatedArchives.map((item) => (
                             <tr
                               key={item.date}
-                              style={{ animationDelay: `${Math.min(idx * 25, 200)}ms` }}
-                              className="oa-row-stagger hover:bg-[var(--color-surface-muted)] transition-colors"
+                              data-row-key={item.date}
+                              className="relative will-change-transform hover:bg-[var(--color-surface-muted)] transition-colors"
                             >
                               <td className="py-3 px-4 font-medium text-[var(--color-text)] whitespace-nowrap">
                                 {formatIndoDayDate(item.date, item.dayLabel)}

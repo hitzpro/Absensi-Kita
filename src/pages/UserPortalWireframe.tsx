@@ -115,6 +115,7 @@ interface QrAttendResult {
   timeLabel: string;
   dateLabel: string;
   status: 'on_time' | 'late';
+  lateAppealCreated?: boolean;
 }
 
 interface UserPortalSnapshot {
@@ -431,6 +432,7 @@ export function UserPortalWireframe({
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
   const submittingQrRef = useRef<boolean>(false);
+  const scanStartedAtRef = useRef<number>(0);
 
   const has = (key: string) => Boolean(config.features[key]);
   const profile = config.profileType;
@@ -550,6 +552,7 @@ export function UserPortalWireframe({
       return;
     }
     submittingQrRef.current = false;
+    scanStartedAtRef.current = Date.now();
     setQrPhase('scanning');
     setQrErrorMsg(null);
     setQrAttendResult(null);
@@ -589,6 +592,7 @@ export function UserPortalWireframe({
           body: {
             token: cleanToken,
             deviceId: getOrCreateDeviceId(),
+            scanStartedAt: scanStartedAtRef.current || Date.now(),
           },
         });
         const attendData = res.data;
@@ -614,11 +618,20 @@ export function UserPortalWireframe({
             },
           };
         });
-        pushToast({
-          type: 'success',
-          title: attendData.action === 'check_in' ? 'Absen masuk berhasil' : 'Absen pulang berhasil',
-          message: `${attendData.member?.name || 'Anggota'} · ${attendData.timeLabel || ''}`,
-        });
+        if (attendData.lateAppealCreated) {
+          pushToast({
+            type: 'warning',
+            title: 'Menunggu konfirmasi keterlambatan',
+            message:
+              'Login/scan terdeteksi sebelum batas waktu namun submit masuk terlambat (indikasi jaringan lambat). Permintaan telah dikirim ke Admin.',
+          });
+        } else {
+          pushToast({
+            type: 'success',
+            title: attendData.action === 'check_in' ? 'Absen masuk berhasil' : 'Absen pulang berhasil',
+            message: `${attendData.member?.name || 'Anggota'} · ${attendData.timeLabel || ''}`,
+          });
+        }
         void loadSnapshot(monthFilter, true).catch(() => {});
       } catch (err) {
         const msg =

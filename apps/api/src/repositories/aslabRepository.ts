@@ -107,11 +107,35 @@ export interface DeviceResetCheckResult {
   autoResetQuota: number;
 }
 
+export type LateConfirmationStatus = 'pending' | 'approved' | 'rejected';
+
+export interface LateConfirmationRequestItem {
+  id: string;
+  attendanceId: number;
+  memberId: number;
+  memberName: string;
+  memberCode: string;
+  username: string;
+  date: string;
+  shiftNumber: number;
+  shiftLabel: string;
+  deadlineLabel: string;
+  loginTimeLabel: string;
+  submitTimeLabel: string;
+  delayMinutes: number;
+  reason: string;
+  status: LateConfirmationStatus;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
 export const DEVICE_RESET_AUTO_QUOTA = 3;
 const PASSWORD_RESET_SETTINGS_KEY = 'aslab_password_reset_requests';
 const DEVICE_RESET_STATE_KEY = 'aslab_device_reset_state';
+const LATE_CONFIRMATION_SETTINGS_KEY = 'aslab_late_confirmation_requests';
 const MAX_STORED_RESET_REQUESTS = 50;
 const MAX_STORED_DEVICE_RESET_LOGS = 100;
+const MAX_STORED_LATE_CONFIRMATIONS = 80;
 
 function formatDateTimeLabelsInTz(now = new Date()): { dateLabel: string; timeLabel: string } {
   const dateLabel = now.toLocaleDateString('id-ID', {
@@ -231,6 +255,52 @@ async function writeDeviceResetState(state: DeviceResetState): Promise<void> {
     logs: state.logs.slice(0, MAX_STORED_DEVICE_RESET_LOGS),
   };
   await systemRepository.upsertSetting(DEVICE_RESET_STATE_KEY, JSON.stringify(safeState));
+}
+
+async function readLateConfirmations(): Promise<LateConfirmationRequestItem[]> {
+  const raw = await systemRepository.getSetting(LATE_CONFIRMATION_SETTINGS_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((item) => {
+        const status: LateConfirmationStatus =
+          item.status === 'approved'
+            ? 'approved'
+            : item.status === 'rejected'
+              ? 'rejected'
+              : 'pending';
+        return {
+          id: typeof item.id === 'string' && item.id ? item.id : randomUUID(),
+          attendanceId: Number(item.attendanceId) || 0,
+          memberId: Number(item.memberId) || 0,
+          memberName: typeof item.memberName === 'string' ? item.memberName.slice(0, 100) : '',
+          memberCode: typeof item.memberCode === 'string' ? item.memberCode.slice(0, 40) : '',
+          username: typeof item.username === 'string' ? item.username.slice(0, 80) : '',
+          date: typeof item.date === 'string' ? item.date.slice(0, 16) : '',
+          shiftNumber: Number(item.shiftNumber) || 1,
+          shiftLabel: typeof item.shiftLabel === 'string' ? item.shiftLabel.slice(0, 60) : '',
+          deadlineLabel: typeof item.deadlineLabel === 'string' ? item.deadlineLabel.slice(0, 16) : '',
+          loginTimeLabel: typeof item.loginTimeLabel === 'string' ? item.loginTimeLabel.slice(0, 16) : '',
+          submitTimeLabel: typeof item.submitTimeLabel === 'string' ? item.submitTimeLabel.slice(0, 16) : '',
+          delayMinutes: Math.max(0, Math.floor(Number(item.delayMinutes) || 0)),
+          reason: typeof item.reason === 'string' ? item.reason.slice(0, 240) : '',
+          status,
+          createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
+          resolvedAt: typeof item.resolvedAt === 'string' ? item.resolvedAt : null,
+        };
+      })
+      .filter((item) => item.attendanceId > 0 && Boolean(item.memberName));
+  } catch {
+    return [];
+  }
+}
+
+async function writeLateConfirmations(items: LateConfirmationRequestItem[]): Promise<void> {
+  const trimmed = items.slice(0, MAX_STORED_LATE_CONFIRMATIONS);
+  await systemRepository.upsertSetting(LATE_CONFIRMATION_SETTINGS_KEY, JSON.stringify(trimmed));
 }
 
 async function verifyMemberForDeviceReset(
@@ -987,14 +1057,18 @@ export const aslabRepository = {
   async listPasswordResetRequests(): Promise<{
     items: PasswordResetRequestItem[];
     pendingCount: number;
+    pendingResetCount: number;
+    pendingLateCount: number;
     deviceResetLogs: DeviceResetLogEntry[];
+    lateConfirmations: LateConfirmationRequestItem[];
     assistants: Array<{ id: number; name: string; code: string; username: string }>;
   }> {
     const db = getDb();
     const activeVal = db.dialect === 'postgres' ? true : 1;
-    const [items, deviceState, memberRows] = await Promise.all([
+    const [items, deviceState, lateItems, memberRows] = await Promise.all([
       readPasswordResetRequests(),
       readDeviceResetState(),
+      readLateConfirmations(),
       db.query<{ id: number; name: string; code: string; username: string | null }>(
         `SELECT m.id, m.name, m.code, ma.username
          FROM members m
@@ -1010,12 +1084,21 @@ export const aslabRepository = {
       return b.createdAt.localeCompare(a.createdAt);
     });
 
-    const pendingCount = sorted.filter((i) => i.status === 'pending').length;
+    const sortedLate = [...lateItems].sort((a, b) => {
+      if (a.status !== b.status) return a.status === 'pending' ? -1 : 1;
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+
+    const pendingResetCount = sorted.filter((i) => i.status === 'pending').length;
+    const pendingLateCount = sortedLate.filter((i) => i.status === 'pending').length;
 
     return {
       items: sorted,
-      pendingCount,
+      pendingCount: pendingResetCount + pendingLateCount,
+      pendingResetCount,
+      pendingLateCount,
       deviceResetLogs: deviceState.logs,
+      lateConfirmations: sortedLate,
       assistants: memberRows.map((m) => ({
         id: Number(m.id),
         name: m.name,
@@ -1361,5 +1444,95 @@ export const aslabRepository = {
         username,
       },
     };
+  },
+
+  async createLateConfirmationRequest(input: {
+    attendanceId: number;
+    memberId: number;
+    memberName: string;
+    memberCode: string;
+    username: string;
+    date: string;
+    shiftNumber: number;
+    shiftLabel: string;
+    deadlineLabel: string;
+    loginTimeLabel: string;
+    submitTimeLabel: string;
+    delayMinutes: number;
+    reason?: string;
+  }): Promise<LateConfirmationRequestItem> {
+    const existing = await readLateConfirmations();
+    // Avoid duplicates for the same attendance record
+    const dup = existing.find((item) => item.attendanceId === input.attendanceId);
+    if (dup) return dup;
+
+    const created: LateConfirmationRequestItem = {
+      id: randomUUID(),
+      attendanceId: input.attendanceId,
+      memberId: input.memberId,
+      memberName: input.memberName.trim().slice(0, 100),
+      memberCode: input.memberCode.trim().slice(0, 40),
+      username: input.username.trim().slice(0, 80),
+      date: input.date,
+      shiftNumber: input.shiftNumber,
+      shiftLabel: input.shiftLabel,
+      deadlineLabel: input.deadlineLabel,
+      loginTimeLabel: input.loginTimeLabel,
+      submitTimeLabel: input.submitTimeLabel,
+      delayMinutes: Math.max(1, Math.floor(input.delayMinutes)),
+      reason:
+        input.reason?.trim().slice(0, 240) ||
+        `Login/mulai scan pukul ${input.loginTimeLabel} (sebelum batas ${input.deadlineLabel}), namun tercatat masuk pukul ${input.submitTimeLabel} (indikasi jaringan lambat).`,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      resolvedAt: null,
+    };
+
+    await writeLateConfirmations([created, ...existing]);
+    return created;
+  },
+
+  async resolveLateConfirmationRequest(input: {
+    requestId: string;
+    decision: 'approve' | 'reject';
+  }): Promise<LateConfirmationRequestItem> {
+    const existing = await readLateConfirmations();
+    const idx = existing.findIndex((item) => item.id === input.requestId);
+    if (idx === -1) {
+      throw new Error('LATE_REQUEST_NOT_FOUND');
+    }
+
+    const target = existing[idx];
+    const db = getDb();
+
+    if (input.decision === 'approve') {
+      const rows = await db.query<{ id: number; note: string | null }>(
+        'SELECT id, note FROM attendances WHERE id = ? LIMIT 1',
+        [target.attendanceId]
+      );
+      if (rows[0]) {
+        const marker = 'Toleransi Jaringan Lambat (Disetujui Admin)';
+        const currentNote = rows[0].note || '';
+        const nextNote = currentNote.includes(marker)
+          ? currentNote
+          : currentNote
+            ? `${currentNote} · ${marker}`
+            : marker;
+        await db.execute(
+          "UPDATE attendances SET status = 'on_time', note = ? WHERE id = ?",
+          [nextNote, target.attendanceId]
+        );
+      }
+    }
+
+    const updated: LateConfirmationRequestItem = {
+      ...target,
+      status: input.decision === 'approve' ? 'approved' : 'rejected',
+      resolvedAt: new Date().toISOString(),
+    };
+    const nextList = [...existing];
+    nextList[idx] = updated;
+    await writeLateConfirmations(nextList);
+    return updated;
   },
 };

@@ -409,6 +409,7 @@ export const systemRepository = {
     await this.upsertSetting('aslab_import_locked', 'false');
     await this.upsertSetting('aslab_password_reset_requests', '[]');
     await this.upsertSetting('aslab_device_reset_logs', '[]');
+    await this.upsertSetting('aslab_late_confirmation_requests', '[]');
     serverCache.clear();
 
     return { backupCollectedAt: new Date().toISOString() };

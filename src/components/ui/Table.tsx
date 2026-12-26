@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
+import { useTableRowFlip } from '../../hooks/useTableRowFlip';
 import { useTheme } from '../../theme/ThemeContext';
 import type { TableStylePreset } from '../../theme/themeConfig';
 import { StoryIllustration } from './StoryIllustration';
@@ -20,7 +21,7 @@ export interface TableProps<T> {
   rowKey: (row: T) => string | number;
   emptyText?: string;
   stylePreset?: TableStylePreset;
-  /** Changing this key replays the sequential row stagger animation (e.g. active filter id). */
+  /** Optional hint key when filters change (rows still FLIP smoothly instead of hard remounting). */
   animateKey?: string | number;
 }
 
@@ -30,10 +31,11 @@ export function Table<T>({
   rowKey,
   emptyText = 'Belum ada data untuk ditampilkan.',
   stylePreset,
-  animateKey,
 }: TableProps<T>) {
   const { draftTheme } = useTheme();
   const activeStyle = stylePreset || draftTheme.tableStyle;
+  const orderedKeys = rows.map((r) => String(rowKey(r)));
+  const tbodyRef = useTableRowFlip(orderedKeys);
 
   const isCompact = activeStyle === 'compact';
   const isBordered = activeStyle === 'bordered';
@@ -74,7 +76,7 @@ export function Table<T>({
                     <button
                       type="button"
                       onClick={col.onSort}
-                      className={`inline-flex items-center gap-1.5 cursor-pointer select-none transition-colors hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] rounded-[var(--radius-sm)] ${
+                      className={`oa-press inline-flex items-center gap-1.5 cursor-pointer select-none transition-colors hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] rounded-[var(--radius-sm)] px-1 -mx-1 py-0.5 ${
                         col.align === 'right' ? 'flex-row-reverse ml-auto' : ''
                       } ${isSorted ? 'text-[var(--color-text)]' : ''}`}
                     >
@@ -95,7 +97,7 @@ export function Table<T>({
             })}
           </tr>
         </thead>
-        <tbody key={animateKey} className="divide-y divide-[var(--color-border)] bg-[var(--color-bg)]">
+        <tbody ref={tbodyRef} className="divide-y divide-[var(--color-border)] bg-[var(--color-bg)]">
           {rows.length === 0 ? (
             <tr className="oa-smart-pop">
               <td
@@ -109,26 +111,29 @@ export function Table<T>({
               </td>
             </tr>
           ) : (
-            rows.map((row, idx) => (
-              <tr
-                key={rowKey(row)}
-                style={{ animationDelay: `${Math.min(idx * 25, 250)}ms` }}
-                className={`oa-row-stagger transition-colors hover:bg-[var(--color-surface-muted)] ${
-                  isStriped && idx % 2 === 1 ? 'bg-[var(--color-surface)]' : ''
-                }`}
-              >
-                {columns.map((col) => (
-                  <td
-                    key={col.key}
-                    className={`${cellPadding} ${
-                      col.align === 'right' ? 'text-right tabular-nums font-mono' : 'text-left'
-                    } ${isBordered ? 'border-r last:border-r-0 border-[var(--color-border)]' : ''}`}
-                  >
-                    {col.render(row)}
-                  </td>
-                ))}
-              </tr>
-            ))
+            rows.map((row, idx) => {
+              const keyStr = String(rowKey(row));
+              return (
+                <tr
+                  key={keyStr}
+                  data-row-key={keyStr}
+                  className={`relative will-change-transform transition-colors hover:bg-[var(--color-surface-muted)] ${
+                    isStriped && idx % 2 === 1 ? 'bg-[var(--color-surface)]' : ''
+                  }`}
+                >
+                  {columns.map((col) => (
+                    <td
+                      key={col.key}
+                      className={`${cellPadding} ${
+                        col.align === 'right' ? 'text-right tabular-nums font-mono' : 'text-left'
+                      } ${isBordered ? 'border-r last:border-r-0 border-[var(--color-border)]' : ''}`}
+                    >
+                      {col.render(row)}
+                    </td>
+                  ))}
+                </tr>
+              );
+            })
           )}
         </tbody>
       </table>

@@ -157,10 +157,33 @@ interface DeviceResetLogEntry {
   timeLabel: string;
 }
 
+interface LateConfirmationRequestItem {
+  id: string;
+  attendanceId: number;
+  memberId: number;
+  memberName: string;
+  memberCode: string;
+  username: string;
+  date: string;
+  shiftNumber: number;
+  shiftLabel: string;
+  deadlineLabel: string;
+  loginTimeLabel: string;
+  submitTimeLabel: string;
+  delayMinutes: number;
+  reason: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
 interface PasswordResetListResponse {
   items: PasswordResetRequestItem[];
   pendingCount: number;
+  pendingResetCount?: number;
+  pendingLateCount?: number;
   deviceResetLogs?: DeviceResetLogEntry[];
+  lateConfirmations?: LateConfirmationRequestItem[];
   assistants: Array<{ id: number; name: string; code: string; username: string }>;
 }
 
@@ -570,9 +593,24 @@ function FolderStatCard({
 
 function StatsCarousel({ items }: { items: StatSlideItem[] }) {
   const [openLabel, setOpenLabel] = useState<string | null>(null);
+  const openItem = openLabel ? items.find((i) => i.label === openLabel) : null;
+  const openPaperCount = openItem ? Math.min((openItem.names ?? []).length, 9) : 0;
+  const openRowCount = openPaperCount > 0 ? Math.ceil(openPaperCount / 3) : 0;
+
+  // Smoothly expand top gap while a folder with papers is hovered so fanned cards never collide with the greeting title
+  const topGapClass =
+    openRowCount >= 3
+      ? 'pt-28'
+      : openRowCount === 2
+        ? 'pt-20'
+        : openRowCount === 1
+          ? 'pt-10'
+          : 'pt-2';
 
   return (
-    <div className="relative z-20 grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-5 pt-2">
+    <div
+      className={`relative z-20 grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-5 transition-[padding] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${topGapClass}`}
+    >
       {items.map((item) => {
         const active = openLabel === item.label;
         return (
@@ -639,7 +677,8 @@ export function DashboardWireframe({
     getCachedData<PasswordResetListResponse>('aslab_password_reset_requests')
   );
   const [notifModalOpen, setNotifModalOpen] = useState(false);
-  const [notifTab, setNotifTab] = useState<'requests' | 'device_logs'>('requests');
+  const [notifTab, setNotifTab] = useState<'requests' | 'device_logs' | 'late_confirmations'>('requests');
+  const [resolvingLateId, setResolvingLateId] = useState<string | null>(null);
   const [activeResetRequest, setActiveResetRequest] = useState<PasswordResetRequestItem | null>(null);
   const [selectedMemberId, setSelectedMemberId] = useState<string>('');
   const [newResetPassword, setNewResetPassword] = useState('');
@@ -942,11 +981,52 @@ export function DashboardWireframe({
     }
   };
 
-  const pendingResetCount = resetNotifData?.pendingCount ?? 0;
+  const handleResolveLateConfirmation = async (
+    item: LateConfirmationRequestItem,
+    decision: 'approve' | 'reject'
+  ) => {
+    setResolvingLateId(item.id);
+    try {
+      await apiRequest<{ request: LateConfirmationRequestItem }>(
+        `/aslab/late-confirmations/${encodeURIComponent(item.id)}/resolve`,
+        {
+          method: 'POST',
+          body: { decision },
+        }
+      );
+      invalidateCache('aslab_password_reset_requests');
+      invalidateCache('dashboard_snapshot');
+      await loadDashboard(true);
+      pushToast({
+        type: decision === 'approve' ? 'success' : 'info',
+        title:
+          decision === 'approve'
+            ? 'Keterlambatan dikonfirmasi tepat waktu'
+            : 'Permintaan keterlambatan ditolak',
+        message:
+          decision === 'approve'
+            ? `Status absensi ${item.memberName} diubah menjadi Tepat Waktu.`
+            : `Status absensi ${item.memberName} tetap tercatat Terlambat.`,
+      });
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Gagal memproses konfirmasi',
+        message: err instanceof ApiError ? err.message : 'Silakan coba lagi.',
+      });
+    } finally {
+      setResolvingLateId(null);
+    }
+  };
+
   const resetRequests = resetNotifData?.items ?? [];
   const pendingResetItems = resetRequests.filter((item) => item.status === 'pending');
   const resolvedResetItems = resetRequests.filter((item) => item.status === 'resolved');
   const deviceResetLogs = resetNotifData?.deviceResetLogs ?? [];
+  const lateConfirmations = resetNotifData?.lateConfirmations ?? [];
+  const pendingLateItems = lateConfirmations.filter((item) => item.status === 'pending');
+  const resolvedLateItems = lateConfirmations.filter((item) => item.status !== 'pending');
+  const pendingResetCount = pendingResetItems.length + pendingLateItems.length;
   const registeredAssistants = resetNotifData?.assistants ?? [];
 
   const parseTimeSortValue = (value: string): number => {
@@ -1170,12 +1250,12 @@ export function DashboardWireframe({
       </>
       )}
 
-      {/* Modal Daftar Notifikasi Permintaan Reset Password / Device & Log */}
+      {/* Modal Daftar Notifikasi Permintaan Reset Password / Device / Konfirmasi Keterlambatan */}
       <Modal
         open={notifModalOpen}
         onClose={() => setNotifModalOpen(false)}
-        title="Notifikasi & Reset"
-        description="Kelola permintaan reset password, persetujuan reset device, dan riwayat reset perangkat."
+        title="Notifikasi & Permintaan"
+        description="Kelola reset password, log reset device, dan konfirmasi keterlambatan jaringan lambat."
       >
         <div className="space-y-4 text-left">
           {pushPerm !== 'unsupported' && (
@@ -1211,22 +1291,29 @@ export function DashboardWireframe({
             </div>
           )}
 
-          <SegmentedSwitch<'requests' | 'device_logs'>
+          <SegmentedSwitch<'requests' | 'device_logs' | 'late_confirmations'>
             ariaLabel="Tab notifikasi"
             value={notifTab}
             onChange={setNotifTab}
-            className="w-full [&>button]:flex-1 [&>button]:justify-center"
+            className="w-full [&>button]:flex-1 [&>button]:justify-center [&>button]:text-[11px] sm:[&>button]:text-xs [&>button]:px-2"
             options={[
               {
                 id: 'requests',
                 label:
                   pendingResetItems.length > 0
-                    ? `Permintaan (${pendingResetItems.length})`
-                    : 'Permintaan',
+                    ? `Reset PW (${pendingResetItems.length})`
+                    : 'Reset PW',
               },
               {
                 id: 'device_logs',
-                label: `Log Reset Device (${deviceResetLogs.length})`,
+                label: `Log Device (${deviceResetLogs.length})`,
+              },
+              {
+                id: 'late_confirmations',
+                label:
+                  pendingLateItems.length > 0
+                    ? `Konfirmasi Telat (${pendingLateItems.length})`
+                    : 'Konfirmasi Telat',
               },
             ]}
           />
@@ -1337,48 +1424,165 @@ export function DashboardWireframe({
                   )}
                 </div>
               )
-            ) : deviceResetLogs.length === 0 ? (
+            ) : notifTab === 'device_logs' ? (
+              deviceResetLogs.length === 0 ? (
+                <div className="py-8 flex flex-col items-center text-center gap-2.5">
+                  <StoryIllustration variant="empty" className="w-32" />
+                  <div className="space-y-1">
+                    <p className="text-sm font-medium text-[var(--color-text)]">
+                      Belum ada log reset device
+                    </p>
+                    <p className="text-xs text-[var(--color-text-muted)]">
+                      Setiap reset perangkat (otomatis maupun disetujui admin) akan tercatat di sini.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {deviceResetLogs.map((log) => (
+                    <div
+                      key={log.id}
+                      className="p-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] flex items-start justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="text-xs font-semibold text-[var(--color-text)] truncate">
+                          {log.memberName}
+                          {log.username ? (
+                            <span className="font-mono font-normal text-[var(--color-text-muted)]">
+                              {' '}
+                              (@{log.username})
+                            </span>
+                          ) : null}
+                        </p>
+                        <p className="text-[11px] text-[var(--color-text-muted)] break-words">
+                          Perangkat: {log.previousDeviceLabel}
+                        </p>
+                        <p className="text-[11px] font-mono text-[var(--color-text-subtle)]">
+                          {log.dateLabel} · {log.timeLabel}
+                        </p>
+                      </div>
+                      <Badge
+                        variant={log.resetType === 'auto' ? 'neutral' : 'success'}
+                        label={log.resetType === 'auto' ? 'Otomatis' : 'Admin'}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )
+            ) : lateConfirmations.length === 0 ? (
               <div className="py-8 flex flex-col items-center text-center gap-2.5">
                 <StoryIllustration variant="empty" className="w-32" />
                 <div className="space-y-1">
                   <p className="text-sm font-medium text-[var(--color-text)]">
-                    Belum ada log reset device
+                    Belum ada konfirmasi keterlambatan
                   </p>
                   <p className="text-xs text-[var(--color-text-muted)]">
-                    Setiap reset perangkat (otomatis maupun disetujui admin) akan tercatat di sini.
+                    Jika asisten login/mulai scan sebelum batas telat namun submit terlambat akibat jaringan lambat, permintaan konfirmasi akan muncul di sini.
                   </p>
                 </div>
               </div>
             ) : (
-              <div className="space-y-2.5">
-                {deviceResetLogs.map((log) => (
-                  <div
-                    key={log.id}
-                    className="p-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] flex items-start justify-between gap-3"
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <p className="text-xs font-semibold text-[var(--color-text)] truncate">
-                        {log.memberName}
-                        {log.username ? (
-                          <span className="font-mono font-normal text-[var(--color-text-muted)]">
-                            {' '}
-                            (@{log.username})
-                          </span>
-                        ) : null}
-                      </p>
-                      <p className="text-[11px] text-[var(--color-text-muted)] break-words">
-                        Perangkat: {log.previousDeviceLabel}
-                      </p>
-                      <p className="text-[11px] font-mono text-[var(--color-text-subtle)]">
-                        {log.dateLabel} · {log.timeLabel}
-                      </p>
-                    </div>
-                    <Badge
-                      variant={log.resetType === 'auto' ? 'neutral' : 'success'}
-                      label={log.resetType === 'auto' ? 'Otomatis' : 'Admin'}
-                    />
+              <div className="space-y-4">
+                {pendingLateItems.length > 0 && (
+                  <div className="space-y-2.5">
+                    <p className="text-xs font-semibold text-[var(--color-text-muted)]">
+                      Menunggu Konfirmasi ({pendingLateItems.length})
+                    </p>
+                    {pendingLateItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className="p-3.5 rounded-[var(--radius-md)] border border-[var(--color-warning-border)] bg-[var(--color-bg)] space-y-2.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 space-y-0.5">
+                            <p className="text-sm font-semibold text-[var(--color-text)] truncate">
+                              {item.memberName}
+                              {item.username ? (
+                                <span className="font-mono font-normal text-xs text-[var(--color-text-muted)]">
+                                  {' '}
+                                  (@{item.username})
+                                </span>
+                              ) : null}
+                            </p>
+                            <p className="text-[11px] font-mono text-[var(--color-text-muted)]">
+                              {item.shiftLabel} · Batas {item.deadlineLabel}
+                            </p>
+                          </div>
+                          <Badge variant="warning" label={`+${item.delayMinutes} mnt`} />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 text-[11px] rounded-[var(--radius-sm)] bg-[var(--color-surface)] border border-[var(--color-border)] px-2.5 py-2 font-mono">
+                          <div>
+                            <span className="block text-[10px] font-sans text-[var(--color-text-subtle)]">
+                              Login / Mulai Scan
+                            </span>
+                            <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                              {item.loginTimeLabel}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="block text-[10px] font-sans text-[var(--color-text-subtle)]">
+                              Submit Tercatat
+                            </span>
+                            <span className="font-semibold text-amber-600 dark:text-amber-400">
+                              {item.submitTimeLabel}
+                            </span>
+                          </div>
+                        </div>
+
+                        <p className="text-[11px] text-[var(--color-text-muted)] leading-relaxed">
+                          {item.reason}
+                        </p>
+
+                        <div className="flex items-center justify-end gap-2 pt-1">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={resolvingLateId === item.id}
+                            onClick={() => void handleResolveLateConfirmation(item, 'reject')}
+                          >
+                            Tolak
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            loading={resolvingLateId === item.id}
+                            onClick={() => void handleResolveLateConfirmation(item, 'approve')}
+                          >
+                            Konfirmasi Tepat Waktu
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                )}
+
+                {resolvedLateItems.length > 0 && (
+                  <div className="space-y-2 pt-2 border-t border-[var(--color-border)]">
+                    <p className="text-xs font-semibold text-[var(--color-text-subtle)]">
+                      Riwayat Keputusan ({resolvedLateItems.length})
+                    </p>
+                    {resolvedLateItems.slice(0, 10).map((item) => (
+                      <div
+                        key={item.id}
+                        className="p-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] flex items-center justify-between gap-3 opacity-85"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="text-xs font-semibold text-[var(--color-text)] truncate">
+                            {item.memberName} · {item.shiftLabel}
+                          </p>
+                          <p className="text-[11px] font-mono text-[var(--color-text-muted)]">
+                            Scan {item.loginTimeLabel} → Submit {item.submitTimeLabel}
+                          </p>
+                        </div>
+                        <Badge
+                          variant={item.status === 'approved' ? 'success' : 'danger'}
+                          label={item.status === 'approved' ? 'Tepat Waktu' : 'Ditolak'}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1482,20 +1686,26 @@ export function DashboardWireframe({
               >
                 Pilih Akun Asisten
               </label>
-              <select
-                id="reset-select-assistant"
-                value={selectedMemberId}
-                onChange={(e) => setSelectedMemberId(e.target.value)}
-                required
-                className="w-full h-10 px-3 text-sm bg-[var(--color-bg)] text-[var(--color-text)] border-[1.5px] border-[var(--color-border-strong)] rounded-[var(--radius-md)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
-              >
-                <option value="">-- Pilih asisten terdaftar --</option>
-                {registeredAssistants.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name} {a.username ? `(@${a.username})` : `(#${a.code})`}
-                  </option>
-                ))}
-              </select>
+              <div className="relative">
+                <select
+                  id="reset-select-assistant"
+                  value={selectedMemberId}
+                  onChange={(e) => setSelectedMemberId(e.target.value)}
+                  required
+                  className="oa-press w-full h-10 pl-3 pr-9 text-sm bg-[var(--color-bg)] text-[var(--color-text)] border-[1.5px] border-[var(--color-border-strong)] rounded-[var(--radius-md)] appearance-none focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] cursor-pointer"
+                >
+                  <option value="">-- Pilih asisten terdaftar --</option>
+                  {registeredAssistants.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name} {a.username ? `(@${a.username})` : `(#${a.code})`}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  className="w-4 h-4 text-[var(--color-text-muted)] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+              </div>
             </div>
 
             {activeResetRequest?.type === 'device' ? (

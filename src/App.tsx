@@ -457,12 +457,14 @@ function AppShell() {
     };
   }, [adminUser]);
 
-  // Background push & pop-up notification monitor for incoming assistant password/device reset requests
+  // Background push & pop-up notification monitor for incoming assistant password/device resets & late confirmations
   const seenPendingResetIdsRef = useRef<Set<string> | null>(null);
+  const seenPendingLateIdsRef = useRef<Set<string> | null>(null);
   const seenAutoResetLogIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (!adminUser) {
       seenPendingResetIdsRef.current = null;
+      seenPendingLateIdsRef.current = null;
       seenAutoResetLogIdRef.current = null;
       return;
     }
@@ -489,16 +491,28 @@ function AppShell() {
             dateLabel: string;
             timeLabel: string;
           }>;
+          lateConfirmations?: Array<{
+            id: string;
+            memberName: string;
+            shiftLabel: string;
+            loginTimeLabel: string;
+            submitTimeLabel: string;
+            deadlineLabel: string;
+            status: 'pending' | 'approved' | 'rejected';
+          }>;
         }>('/aslab/password-reset-requests');
         if (!active) return;
 
         const pendingItems = (res.data.items || []).filter((item) => item.status === 'pending');
         const nextIds = new Set(pendingItems.map((i) => i.id));
+        const pendingLate = (res.data.lateConfirmations || []).filter((item) => item.status === 'pending');
+        const nextLateIds = new Set(pendingLate.map((i) => i.id));
         const logs = res.data.deviceResetLogs || [];
         const latestLog = logs[0] || null;
 
         if (seenPendingResetIdsRef.current === null) {
           seenPendingResetIdsRef.current = nextIds;
+          seenPendingLateIdsRef.current = nextLateIds;
           seenAutoResetLogIdRef.current = latestLog ? latestLog.id : '';
           return;
         }
@@ -510,6 +524,16 @@ function AppShell() {
           const msg = `${reqItem.matchedMemberName || reqItem.name} (${reqItem.phone})`;
           pushToast({ type: 'warning', title, message: msg });
           showLocalDesktopNotification(title, msg, `reset-req-${reqItem.id}`, () => {
+            setActivePage('dashboard');
+          });
+        }
+
+        const newLateAppeals = pendingLate.filter((item) => !seenPendingLateIdsRef.current?.has(item.id));
+        for (const lateItem of newLateAppeals) {
+          const title = 'Konfirmasi Keterlambatan (Jaringan Lambat)';
+          const msg = `${lateItem.memberName}: Scan ${lateItem.loginTimeLabel} → Submit ${lateItem.submitTimeLabel} (Batas ${lateItem.deadlineLabel})`;
+          pushToast({ type: 'warning', title, message: msg });
+          showLocalDesktopNotification(title, msg, `late-appeal-${lateItem.id}`, () => {
             setActivePage('dashboard');
           });
         }
@@ -527,12 +551,17 @@ function AppShell() {
           });
         }
 
-        if (newRequests.length > 0 || (latestLog && latestLog.id !== seenAutoResetLogIdRef.current)) {
+        if (
+          newRequests.length > 0 ||
+          newLateAppeals.length > 0 ||
+          (latestLog && latestLog.id !== seenAutoResetLogIdRef.current)
+        ) {
           invalidateCache('aslab_password_reset_requests');
           setDashboardRefreshTick((t) => t + 1);
         }
 
         seenPendingResetIdsRef.current = nextIds;
+        seenPendingLateIdsRef.current = nextLateIds;
         seenAutoResetLogIdRef.current = latestLog ? latestLog.id : seenAutoResetLogIdRef.current;
       } catch {
         // ignore silent polling errors

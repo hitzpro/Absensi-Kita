@@ -303,7 +303,10 @@ function resolveScheduleAwareStatus(
   lookup: ScheduleLateLookup
 ): 'on_time' | 'late' {
   const noteText = row.note || '';
-  if (noteText.includes('Toleransi AT Terlambat')) {
+  if (
+    noteText.includes('Toleransi AT Terlambat') ||
+    noteText.includes('Toleransi Jaringan Lambat (Disetujui Admin)')
+  ) {
     return 'on_time';
   }
   if (noteText.includes(AT_HOLDER_NOTE_PREFIX)) {
@@ -1127,6 +1130,44 @@ export const attendanceRepository = {
       'qr',
       'Scan QR Dinamis (Perangkat Terverifikasi)'
     );
+  },
+
+  async getMemberShiftDeadlineInfo(
+    memberId: number,
+    isoDate?: string
+  ): Promise<{
+    isoDate: string;
+    shiftNumber: number;
+    startMin: number;
+    deadlineMin: number;
+    lateLimitMinutes: number;
+    shiftLabel: string;
+    deadlineLabel: string;
+  } | null> {
+    const targetDate = isoDate || getNowInAppTz().isoDate;
+    const dayKey = getWeekdayKeyFromIsoDate(targetDate);
+    if (!dayKey) return null;
+
+    const lookup = await loadScheduleLateLookup();
+    const firstShift = lookup.firstShiftByMemberDay.get(`${Number(memberId)}:${dayKey}`);
+    if (!firstShift) return null;
+
+    const shiftDef = SHIFT_DEFAULT_TIMES[firstShift];
+    if (!shiftDef) return null;
+
+    const deadlineMin = shiftDef.startMin + lookup.lateLimitMinutes;
+    const fmt = (mins: number) =>
+      `${String(Math.floor(mins / 60) % 24).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+
+    return {
+      isoDate: targetDate,
+      shiftNumber: firstShift,
+      startMin: shiftDef.startMin,
+      deadlineMin,
+      lateLimitMinutes: lookup.lateLimitMinutes,
+      shiftLabel: `Shift ${firstShift} (${fmt(shiftDef.startMin)})`,
+      deadlineLabel: fmt(deadlineMin),
+    };
   },
 
   async findLinkedMemberForAdmin(
