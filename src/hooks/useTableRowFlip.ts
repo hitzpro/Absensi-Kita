@@ -64,6 +64,16 @@ export function useAnimatedTableRows<T>(rows: T[], getKey: (row: T) => string | 
       return;
     }
 
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReduced) {
+      setDisplayedRows(nextRows);
+      hasMeasuredRef.current = true;
+      return;
+    }
+
     // 1. FIRST: measure live top positions relative to tbody (captures mid-flight animated positions!)
     const atas = tbody.getBoundingClientRect().top;
     const lama = new Map<string, number>();
@@ -75,7 +85,7 @@ export function useAnimatedTableRows<T>(rows: T[], getKey: (row: T) => string | 
       lama.set(key, tr.getBoundingClientRect().top - atas);
     }
 
-    // Cancel running animations & clear moving highlight before starting exit or reorder
+    // Cancel running animations & clear moving z-index before starting exit or reorder
     for (const tr of domRows) {
       if (typeof tr.getAnimations === 'function') {
         for (const a of tr.getAnimations()) {
@@ -108,7 +118,7 @@ export function useAnimatedTableRows<T>(rows: T[], getKey: (row: T) => string | 
         keluarTrs.map(
           (tr) =>
             tr.animate(
-              [{ opacity: 1, transform: 'translateX(0)' }, { opacity: 0, transform: 'translateX(40px)' }],
+              [{ opacity: 1 }, { opacity: 0, transform: 'translateX(40px)' }],
               {
                 duration: FLIP_DURASI_MS / 2,
                 fill: 'forwards',
@@ -179,17 +189,16 @@ export function useAnimatedTableRows<T>(rows: T[], getKey: (row: T) => string | 
       const geser = (pending.lama.get(key) ?? baru) - baru;
       if (Math.abs(geser) < 1) continue;
 
-      // Exact lift (scale 1.08) -> glide -> settle (scale 1) over 750ms
-      const lompat = `translateY(${geser}px)`;
+      // Pure vertical glide only — no scale, no active color change
       const tunda = urutan++ * FLIP_JEDA_MS;
       const anim = tr.animate(
-        [
-          { transform: `${lompat} scale(1)`, offset: 0 },
-          { transform: `${lompat} scale(1.08)`, offset: 0.25, easing: 'cubic-bezier(.6,0,.2,1)' },
-          { transform: 'translateY(0) scale(1.08)', offset: 0.8 },
-          { transform: 'translateY(0) scale(1)', offset: 1 },
-        ],
-        { duration: FLIP_DURASI_MS * 2, delay: tunda, fill: 'backwards' }
+        [{ transform: `translateY(${geser}px)` }, { transform: 'none' }],
+        {
+          duration: FLIP_DURASI_MS * 2,
+          delay: tunda,
+          easing: 'cubic-bezier(.6,0,.2,1)',
+          fill: 'backwards',
+        }
       );
       const sorot = window.setTimeout(() => tr.classList.add('moving'), tunda);
       anim.finished

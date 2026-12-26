@@ -283,19 +283,19 @@
   animation: oa-tour-text-rise 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* ── Table FLIP Moving Row Highlight (exact reference match) ── */
+/* ── Table FLIP Moving Row Layering (pure swap, solid cell bg so text never bleeds through) ── */
+@layer base {
+  tbody tr[data-row-key] > td {
+    background-color: var(--color-bg);
+  }
+}
+
 tbody tr[data-row-key] {
   position: relative;
 }
 
 tr.moving {
   z-index: 2;
-}
-
-tr.moving > td {
-  background-color: var(--color-surface-muted) !important;
-  border-top: 2px solid var(--color-accent) !important;
-  border-bottom: 2px solid var(--color-accent) !important;
 }
 
 /* ── Tutorial Looping Cursor Demo Keyframes ── */

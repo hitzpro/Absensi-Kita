@@ -44,7 +44,7 @@ export function Table<T>({
 
   return (
     <div
-      className={`overflow-x-auto md:overflow-visible rounded-[var(--radius-md)] ${
+      className={`overflow-x-auto rounded-[var(--radius-md)] ${
         isBordered
           ? 'border border-[var(--color-border-strong)] [border-width:var(--border-width)]'
           : 'border border-[var(--color-border)]'
@@ -112,18 +112,20 @@ export function Table<T>({
           ) : (
             displayedRows.map((row, idx) => {
               const keyStr = String(rowKey(row));
+              const cellBg =
+                isStriped && idx % 2 === 1
+                  ? 'bg-[var(--color-surface)] group-hover:bg-[var(--color-surface-muted)]'
+                  : 'bg-[var(--color-bg)] group-hover:bg-[var(--color-surface-muted)]';
               return (
                 <tr
                   key={keyStr}
                   data-row-key={keyStr}
-                  className={`relative will-change-transform transition-colors hover:bg-[var(--color-surface-muted)] ${
-                    isStriped && idx % 2 === 1 ? 'bg-[var(--color-surface)]' : ''
-                  }`}
+                  className="group relative will-change-transform"
                 >
                   {columns.map((col) => (
                     <td
                       key={col.key}
-                      className={`${cellPadding} ${
+                      className={`${cellPadding} transition-colors ${cellBg} ${
                         col.align === 'right' ? 'text-right tabular-nums font-mono' : 'text-left'
                       } ${isBordered ? 'border-r last:border-r-0 border-[var(--color-border)]' : ''}`}
                     >

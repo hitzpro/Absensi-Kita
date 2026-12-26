@@ -789,7 +789,7 @@ export function AslabSettingsPage({
                   </div>
                 ) : (
                   <div className="space-y-4">
-                    <div className="overflow-x-auto md:overflow-visible rounded-[var(--radius-md)] border border-[var(--color-border)]">
+                    <div className="overflow-x-auto rounded-[var(--radius-md)] border border-[var(--color-border)]">
                       <table className="w-full text-left text-sm border-collapse">
                         <thead className="bg-[var(--color-surface)] border-b border-[var(--color-border)] text-xs text-[var(--color-text-muted)]">
                           <tr>
@@ -836,18 +836,18 @@ export function AslabSettingsPage({
                             <tr
                               key={item.date}
                               data-row-key={item.date}
-                              className="relative will-change-transform hover:bg-[var(--color-surface-muted)] transition-colors"
+                              className="group relative will-change-transform"
                             >
-                              <td className="py-3 px-4 font-medium text-[var(--color-text)] whitespace-nowrap">
+                              <td className="py-3 px-4 bg-[var(--color-bg)] group-hover:bg-[var(--color-surface-muted)] transition-colors font-medium text-[var(--color-text)] whitespace-nowrap">
                                 {formatIndoDayDate(item.date, item.dayLabel)}
                               </td>
-                              <td className="py-3 px-4 text-xs text-[var(--color-text-muted)] whitespace-nowrap tabular-nums">
+                              <td className="py-3 px-4 bg-[var(--color-bg)] group-hover:bg-[var(--color-surface-muted)] transition-colors text-xs text-[var(--color-text-muted)] whitespace-nowrap tabular-nums">
                                 {item.shiftCount} shift
                               </td>
-                              <td className="py-3 px-4 text-xs text-[var(--color-text-muted)] whitespace-nowrap tabular-nums">
+                              <td className="py-3 px-4 bg-[var(--color-bg)] group-hover:bg-[var(--color-surface-muted)] transition-colors text-xs text-[var(--color-text-muted)] whitespace-nowrap tabular-nums">
                                 {item.assignedCount} penugasan
                               </td>
-                              <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <td className="py-3 px-4 bg-[var(--color-bg)] group-hover:bg-[var(--color-surface-muted)] transition-colors text-right whitespace-nowrap">
                                 <div className="inline-flex items-center justify-end gap-1.5">
                                   <Button
                                     variant="outline"
