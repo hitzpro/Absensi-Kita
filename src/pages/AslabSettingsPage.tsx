@@ -23,6 +23,7 @@ import { SegmentedSwitch } from '../components/ui/SegmentedSwitch';
 import {
   NoInternetState,
   SettingsSkeleton,
+  useMinShimmer,
   useOfflineTimeout,
 } from '../components/ui/Skeleton';
 import { StoryIllustration } from '../components/ui/StoryIllustration';
@@ -174,6 +175,7 @@ export function AslabSettingsPage({
   const [loadingArchives, setLoadingArchives] = useState(
     () => extractArchivesArray(getCachedData<unknown>(CACHE_KEY_ARCHIVES)).length === 0 && !getCachedData<unknown>(CACHE_KEY_ARCHIVES)
   );
+  const showSettingsSkeleton = useMinShimmer(loadingArchives && archives.length === 0, 1200);
   const [archivePage, setArchivePage] = useState(1);
   const [selectedMonth, setSelectedMonth] = useState<string>('all');
   const [selectedYear, setSelectedYear] = useState<string>('all');
@@ -534,7 +536,7 @@ export function AslabSettingsPage({
         <h1 className="text-2xl font-bold tracking-tight">Pengaturan</h1>
       </div>
 
-      {offlineTimedOut ? (
+      {(!isOnline || offlineTimedOut) && archives.length === 0 && !adminLock ? (
         <NoInternetState
           onReload={() => {
             if (navigator.onLine) {
@@ -544,7 +546,7 @@ export function AslabSettingsPage({
             }
           }}
         />
-      ) : (loadingArchives && archives.length === 0) || !isOnline ? (
+      ) : showSettingsSkeleton && archives.length === 0 && !adminLock ? (
         <SettingsSkeleton isSplitPane={isSplitPane} />
       ) : (
         <div className="space-y-5">

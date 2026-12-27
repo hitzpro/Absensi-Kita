@@ -11,12 +11,18 @@ import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
 
 export type ToastType = 'success' | 'error' | 'warning' | 'info';
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export interface ToastItem {
   id: string;
   key: string;
   type: ToastType;
   title: string;
   message?: string;
+  action?: ToastAction;
   durationMs: number;
   createdAt: number;
 }
@@ -203,6 +209,25 @@ function ToastCard({
             <p className="mt-0.5 text-xs text-[var(--color-text-muted)] leading-relaxed">
               {toast.message}
             </p>
+          )}
+          {toast.action && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                toast.action?.onClick();
+                onDismiss(toast.id);
+              }}
+              className={`oa-press mt-2 inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                toast.type === 'warning'
+                  ? 'border-[var(--color-warning-border)] bg-[var(--color-warning-bg)] text-[var(--color-warning-text)] hover:opacity-90'
+                  : toast.type === 'error'
+                  ? 'border-[var(--color-danger-border)] bg-[var(--color-danger-bg)] text-[var(--color-danger-text)] hover:opacity-90'
+                  : 'border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)]'
+              }`}
+            >
+              {toast.action.label}
+            </button>
           )}
           {hasCountdown && (
             <p className="mt-1.5 text-[10px] font-mono text-[var(--color-text-subtle)]">

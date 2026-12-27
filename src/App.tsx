@@ -27,6 +27,7 @@ import {
   ADMIN_TOUR_STORAGE_KEY,
   AdminTourOverlay,
   type AdminTourPage,
+  type DocSectionId,
 } from './components/AdminTourOverlay';
 import { AtLateOverviewPanel } from './components/AtLateOverviewPanel';
 import { SplashScreen } from './components/SplashScreen';
@@ -35,8 +36,10 @@ import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { Input } from './components/ui/Input';
 import { LiveClock } from './components/ui/LiveClock';
 import { Modal } from './components/ui/Modal';
+import { OfflineChoiceOverlay, OfflineModeBanner } from './components/ui/OfflineModeShell';
 import { ToastProvider, useToast } from './components/ui/Toast';
 import { useColorMode } from './hooks/useColorMode';
+import { useOnlineStatus } from './hooks/usePWAInstall';
 import { readLocalAslabMode, writeLocalAslabMode } from './config/aslabConfig';
 import {
   DEFAULT_SCHEDULE_SOP_CONFIG,
@@ -311,6 +314,74 @@ function AppShell() {
     }
   });
   const [tourOpen, setTourOpen] = useState(false);
+  const [tourDeepLink, setTourDeepLink] = useState<{
+    section?: DocSectionId;
+    slide?: number;
+  }>({});
+
+  // Offline mode state (gate + persistent header banner + auto-reconnect toast)
+  const isOnline = useOnlineStatus();
+  const [offlineModeAccepted, setOfflineModeAccepted] = useState(false);
+  const [offlineRetrying, setOfflineRetrying] = useState(false);
+  const wasOfflineRef = useRef(!isOnline);
+
+  useEffect(() => {
+    if (!isOnline) {
+      wasOfflineRef.current = true;
+      return;
+    }
+    if (wasOfflineRef.current) {
+      wasOfflineRef.current = false;
+      setOfflineModeAccepted(false);
+      setOfflineRetrying(false);
+      setDashboardRefreshTick((t) => t + 1);
+      pushToast({
+        type: 'success',
+        title: 'Kembali online!',
+        message: 'Koneksi internet pulih. Data aplikasi sedang disegarkan kembali.',
+      });
+    }
+  }, [isOnline, pushToast]);
+
+  const handleRetryOnline = useCallback(() => {
+    if (offlineRetrying) return;
+    setOfflineRetrying(true);
+    window.setTimeout(() => {
+      if (typeof navigator !== 'undefined' && navigator.onLine) {
+        setOfflineModeAccepted(false);
+        setOfflineRetrying(false);
+        setDashboardRefreshTick((t) => t + 1);
+        pushToast({
+          type: 'success',
+          title: 'Kembali online!',
+          message: 'Koneksi internet pulih. Data aplikasi sedang disegarkan kembali.',
+        });
+      } else {
+        setOfflineRetrying(false);
+        pushToast({
+          type: 'warning',
+          title: 'Masih offline',
+          message: 'Belum ada koneksi internet. Periksa jaringan Anda lalu coba lagi.',
+        });
+      }
+    }, 650);
+  }, [offlineRetrying, pushToast]);
+
+  // Allow any toast action (e.g. Excel warning toast) to jump straight into a tutorial section/slide
+  useEffect(() => {
+    const onOpenGuide = (ev: Event) => {
+      const custom = ev as CustomEvent<{ section?: DocSectionId; slide?: number }>;
+      setKioskSplitMode(false);
+      setMobileSidebarOpen(false);
+      setTourDeepLink({
+        section: custom.detail?.section,
+        slide: custom.detail?.slide,
+      });
+      setTourOpen(true);
+    };
+    window.addEventListener('oa:open-tour-guide', onOpenGuide as EventListener);
+    return () => window.removeEventListener('oa:open-tour-guide', onOpenGuide as EventListener);
+  }, []);
 
   // Forced credential change modal state for default initial admin
   const [credNewUsername, setCredNewUsername] = useState('');
@@ -386,6 +457,7 @@ function AppShell() {
   const handleRestartTour = useCallback(() => {
     setKioskSplitMode(false);
     setMobileSidebarOpen(false);
+    setTourDeepLink({});
     setActivePage('dashboard');
     setTourOpen(true);
   }, []);
@@ -1351,6 +1423,13 @@ function AppShell() {
               )}
             </header>
 
+        {/* Animated Offline Mode Banner directly below header across every menu */}
+        <OfflineModeBanner
+          visible={!isOnline && offlineModeAccepted}
+          retrying={offlineRetrying}
+          onRetryOnline={handleRetryOnline}
+        />
+
         {/* Teasing banner shown directly below top navbar ONLY when Admin (AT) arrived late (auto-hides after 5s) */}
         {showAtBanner && (
           <div
@@ -1571,10 +1650,13 @@ function AppShell() {
 
       <AdminTourOverlay
         open={tourOpen}
-        skipIntro={tourCompleted}
+        skipIntro={tourCompleted || Boolean(tourDeepLink.section)}
+        initialSection={tourDeepLink.section}
+        initialSlide={tourDeepLink.slide ?? 0}
         activePage={safeActivePage}
         onNavigate={handleTourNavigate}
         onFinish={() => {
+          setTourDeepLink({});
           markTourFinished();
           setActivePage('dashboard');
           pushToast({
@@ -1584,6 +1666,7 @@ function AppShell() {
           });
         }}
         onSkip={() => {
+          setTourDeepLink({});
           markTourFinished();
           pushToast({
             type: 'info',
@@ -1592,6 +1675,21 @@ function AppShell() {
           });
         }}
       />
+
+      {!isOnline && !offlineModeAccepted && (
+        <OfflineChoiceOverlay
+          checking={offlineRetrying}
+          onRetry={handleRetryOnline}
+          onEnterOfflineMode={() => {
+            setOfflineModeAccepted(true);
+            pushToast({
+              type: 'info',
+              title: 'Mode Offline aktif',
+              message: 'Menampilkan UI dan data cache yang tersedia di perangkat Anda.',
+            });
+          }}
+        />
+      )}
     </div>
   );
 }

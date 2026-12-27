@@ -22,13 +22,17 @@ export interface AdminTourOverlayProps {
   open: boolean;
   /** When true (tutorial has already been shown before), skip the intro splash and slide straight into the docs sidebar & content. */
   skipIntro?: boolean;
+  /** Optional deep-link section to jump directly into when opened. */
+  initialSection?: DocSectionId;
+  /** Optional deep-link carousel slide index for Assign sections. */
+  initialSlide?: number;
   activePage: string;
   onNavigate: (page: AdminTourPage) => void;
   onFinish: () => void;
   onSkip: () => void;
 }
 
-type DocSectionId =
+export type DocSectionId =
   | 'video'
   | 'dashboard'
   | 'kiosk'
@@ -611,14 +615,18 @@ function SettingsDocView({
 export function AdminTourOverlay({
   open,
   skipIntro = false,
+  initialSection,
+  initialSlide = 0,
   onFinish,
   onSkip,
 }: AdminTourOverlayProps) {
-  const [phase, setPhase] = useState<'intro' | 'docs'>(() => (skipIntro ? 'docs' : 'intro'));
-  const [activeSection, setActiveSection] = useState<DocSectionId>('video');
+  const [phase, setPhase] = useState<'intro' | 'docs'>(() =>
+    skipIntro || initialSection ? 'docs' : 'intro'
+  );
+  const [activeSection, setActiveSection] = useState<DocSectionId>(initialSection ?? 'video');
   const [expandedGroup, setExpandedGroup] = useState<Record<ParentGroupId, boolean>>({
-    assign: false,
-    settings: false,
+    assign: Boolean(initialSection?.startsWith('assign-')),
+    settings: Boolean(initialSection?.startsWith('settings-')),
   });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
@@ -666,12 +674,16 @@ export function AdminTourOverlay({
       closeTimerRef.current = null;
     }
     setClosing(false);
-    setPhase(skipIntroRef.current ? 'docs' : 'intro');
-    setActiveSection('video');
-    setExpandedGroup({ assign: false, settings: false });
+    const targetSection: DocSectionId = initialSection ?? 'video';
+    setPhase(skipIntroRef.current || initialSection ? 'docs' : 'intro');
+    setActiveSection(targetSection);
+    setExpandedGroup({
+      assign: targetSection.startsWith('assign-'),
+      settings: targetSection.startsWith('settings-'),
+    });
     setMobileNavOpen(false);
     setAutoplayBlocked(false);
-  }, [open]);
+  }, [open, initialSection]);
 
   // Strict video autoplay / pause / resume timestamp manager
   useEffect(() => {
@@ -988,7 +1000,11 @@ export function AdminTourOverlay({
                   activeSection === 'assign-auto' ||
                   activeSection === 'assign-move' ||
                   activeSection === 'assign-role' ? (
-                  <AssignTourCarousels key={activeSection} section={activeSection} />
+                  <AssignTourCarousels
+                    key={`${activeSection}-${initialSlide}`}
+                    section={activeSection}
+                    initialSlide={activeSection === initialSection ? initialSlide : 0}
+                  />
                 ) : (
                   <SettingsDocView section={activeSection} />
                 )}

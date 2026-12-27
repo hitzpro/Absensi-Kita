@@ -167,12 +167,21 @@ function SlideCarousel({
   eyebrow,
   heading,
   slides,
+  initialSlide = 0,
 }: {
   eyebrow: string;
   heading: string;
   slides: SlideDef[];
+  initialSlide?: number;
 }) {
-  const [slide, setSlide] = useState(0);
+  const clampSlide = (idx: number) => Math.max(0, Math.min(slides.length - 1, idx));
+  const [slide, setSlide] = useState(() => clampSlide(initialSlide));
+
+  useEffect(() => {
+    setSlide(clampSlide(initialSlide));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialSlide]);
+
   const current = slides[slide] ?? slides[0];
 
   return (
@@ -778,7 +787,7 @@ function ExcelDropzoneDemo() {
   );
 }
 
-function AutoExcelCarousel() {
+function AutoExcelCarousel({ initialSlide = 0 }: { initialSlide?: number }) {
   const [copied, setCopied] = useState(false);
 
   const handleCopyPrompt = async () => {
@@ -873,6 +882,7 @@ function AutoExcelCarousel() {
       eyebrow="Assign · 2 / 4"
       heading="Cara Tambah Jadwal Otomatis (Import Excel)"
       slides={slides}
+      initialSlide={initialSlide}
     />
   );
 }
@@ -1497,9 +1507,15 @@ function AssignRoleCarousel() {
   );
 }
 
-export function AssignTourCarousels({ section }: { section: AssignTourSectionId }) {
+export function AssignTourCarousels({
+  section,
+  initialSlide = 0,
+}: {
+  section: AssignTourSectionId;
+  initialSlide?: number;
+}) {
   if (section === 'assign-manual') return <ManualScheduleCarousel />;
-  if (section === 'assign-auto') return <AutoExcelCarousel />;
+  if (section === 'assign-auto') return <AutoExcelCarousel initialSlide={initialSlide} />;
   if (section === 'assign-move') return <MoveShiftCarousel />;
   return <AssignRoleCarousel />;
 }

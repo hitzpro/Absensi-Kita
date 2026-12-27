@@ -17,18 +17,21 @@ import {
   ChevronUp,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   GripVertical,
   Info,
   KeyRound,
   MoreVertical,
   PencilLine,
   Plus,
+  RefreshCw,
   Save,
   Trash2,
   Upload,
   Users,
 } from 'lucide-react';
 import { AssistantsListTab } from './AssistantsListTab';
+import { ExcelUploadProcessingOverlay } from './ExcelUploadProcessingOverlay';
 import { AssistantSearchDropdown } from './ui/AssistantSearchDropdown';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -39,6 +42,13 @@ import { SegmentedSwitch } from './ui/SegmentedSwitch';
 import { StoryIllustration } from './ui/StoryIllustration';
 import { useToast } from './ui/Toast';
 import { apiDownload, apiRequest, ApiError } from '../services/api';
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 export type ScheduleDayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat';
 export type ScheduleRole = 'PJ' | 'PJL' | 'PENILAI';
@@ -258,16 +268,41 @@ export function ScheduleImportCard({
     return () => window.removeEventListener('keydown', onKey);
   }, [selectedSlots.length]);
 
-  // Excel import modal state
+  // Excel import modal & smart upload UX state
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [uploadedFileName, setUploadedFileName] = useState('');
   const [uploadedBase64, setUploadedBase64] = useState('');
+  const [uploadedFileMeta, setUploadedFileMeta] = useState<{
+    name: string;
+    format: 'XLSX' | 'CSV';
+    sizeBytes: number;
+  } | null>(null);
+  const [uploadPhase, setUploadPhase] = useState<'idle' | 'uploading' | 'error' | 'ready'>('idle');
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [pausedProgress, setPausedProgress] = useState(0);
+  const [uploadErrorMsg, setUploadErrorMsg] = useState<string | null>(null);
+  const pendingFileRef = useRef<File | null>(null);
+  const uploadProgressTimerRef = useRef<number | null>(null);
+  const [processingOpen, setProcessingOpen] = useState(false);
+  const [processingProgress, setProcessingProgress] = useState(0);
+  const processingTimerRef = useRef<number | null>(null);
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [importing, setImporting] = useState(false);
   const [downloadingTemplate, setDownloadingTemplate] = useState(false);
   const [importPassword, setImportPassword] = useState('asisten');
   const [resetExistingPasswords, setResetExistingPasswords] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (uploadProgressTimerRef.current !== null) {
+        window.clearInterval(uploadProgressTimerRef.current);
+      }
+      if (processingTimerRef.current !== null) {
+        window.clearInterval(processingTimerRef.current);
+      }
+    };
+  }, []);
 
   // Manual schedule modal state (variant="info", fixed 5 shifts / 4 on Friday, single-expand accordion)
   const [manualModalOpen, setManualModalOpen] = useState(false);
@@ -1142,19 +1177,131 @@ export function ScheduleImportCard({
     }
   };
 
-  const runPreview = async (fileName: string, contentBase64: string, sheetIndex?: number) => {
+  const stopUploadProgressTimer = () => {
+    if (uploadProgressTimerRef.current !== null) {
+      window.clearInterval(uploadProgressTimerRef.current);
+      uploadProgressTimerRef.current = null;
+    }
+  };
+
+  /**
+   * Two-phase decelerating progress bar:
+   * - Phase 1 (first 1000ms): fast climb up to 70%
+   * - Phase 2 (next 2000ms): smooth deceleration from 70% toward 96%
+   */
+  const startUploadProgressAnimation = (startFrom = 0) => {
+    stopUploadProgressTimer();
+    const clampedStart = Math.max(0, Math.min(95, startFrom));
+    setUploadProgress(clampedStart);
+    const startTs = performance.now();
+
+    uploadProgressTimerRef.current = window.setInterval(() => {
+      const elapsed = performance.now() - startTs;
+      let next = clampedStart;
+      if (clampedStart < 70) {
+        const fastDuration = Math.max(250, ((70 - clampedStart) / 70) * 1000);
+        if (elapsed <= fastDuration) {
+          const t = elapsed / fastDuration;
+          // Slight ease-out into 70%
+          next = clampedStart + (70 - clampedStart) * (1 - Math.pow(1 - t, 1.6));
+        } else {
+          const slowElapsed = elapsed - fastDuration;
+          const t2 = Math.min(1, slowElapsed / 2000);
+          next = 70 + 26 * (1 - Math.pow(1 - t2, 2.2));
+        }
+      } else {
+        const t2 = Math.min(1, elapsed / 1800);
+        next = clampedStart + (96 - clampedStart) * (1 - Math.pow(1 - t2, 2.2));
+      }
+      setUploadProgress(Math.min(96, next));
+    }, 50);
+  };
+
+  const runPreview = async (
+    fileName: string,
+    contentBase64: string,
+    sheetIndex?: number,
+    options?: { resumeFrom?: number; sizeBytes?: number }
+  ) => {
     setPreviewLoading(true);
+    setUploadPhase('uploading');
+    setUploadErrorMsg(null);
+    const isResuming = (options?.resumeFrom ?? 0) > 0;
+    let latestProgress = options?.resumeFrom ?? 0;
+    const trackStart = performance.now();
+    startUploadProgressAnimation(latestProgress);
+
     try {
       const res = await apiRequest<PreviewResponse>('/aslab/schedules/preview', {
         method: 'POST',
         body: { fileName, contentBase64, sheetIndex },
       });
+
+      // Keep fast-then-slow curve feeling authentic without dragging overly long
+      const elapsed = performance.now() - trackStart;
+      const minVisualMs = isResuming ? 550 : 1200;
+      if (elapsed < minVisualMs) {
+        await new Promise((r) => window.setTimeout(r, minVisualMs - elapsed));
+      }
+
+      stopUploadProgressTimer();
+      setUploadProgress(100);
+      setPausedProgress(0);
       setPreview(res.data);
+
+      // Smart validation toasts
+      if (res.data.slots.length === 0) {
+        setUploadPhase('error');
+        setUploadErrorMsg('File tidak berisi data jadwal OFFLINE yang valid.');
+        pushToast({
+          type: 'error',
+          title: 'File jadwal kosong',
+          message:
+            'Tidak ditemukan data jadwal OFFLINE pada file ini. Pastikan Anda mengisi Sheet 2 sesuai template.',
+        });
+        return;
+      }
+
+      setUploadPhase('ready');
+
+      if (res.data.warnings && res.data.warnings.length > 0) {
+        pushToast({
+          type: 'warning',
+          title: 'Format file tidak mengikuti template',
+          message:
+            'File tetap bisa digunakan, namun disarankan memakai template resmi agar jadwal terbaca akurat.',
+          action: {
+            label: 'Lihat Panduan AI',
+            onClick: () => {
+              window.dispatchEvent(
+                new CustomEvent('oa:open-tour-guide', {
+                  detail: { section: 'assign-auto', slide: 1 },
+                })
+              );
+            },
+          },
+        });
+      }
     } catch (err) {
+      stopUploadProgressTimer();
+      // Preserve progress percentage & file in memory so Retry resumes smoothly
+      setUploadProgress((cur) => {
+        latestProgress = Math.max(12, Math.min(92, Math.round(cur)));
+        setPausedProgress(latestProgress);
+        return latestProgress;
+      });
+      setUploadPhase('error');
+      const isOfflineNow = typeof navigator !== 'undefined' && !navigator.onLine;
+      const errMessage = isOfflineNow
+        ? 'Koneksi internet terputus saat mengunggah file. Klik Coba Lagi untuk melanjutkan.'
+        : err instanceof ApiError
+        ? err.message
+        : 'Gagal menghubungi server saat membaca file.';
+      setUploadErrorMsg(errMessage);
       pushToast({
         type: 'error',
-        title: 'Gagal membaca file jadwal',
-        message: err instanceof ApiError ? err.message : undefined,
+        title: isOfflineNow ? 'Upload terhenti karena offline' : 'Gagal membaca file jadwal',
+        message: errMessage,
       });
     } finally {
       setPreviewLoading(false);
@@ -1171,15 +1318,68 @@ export function ScheduleImportCard({
       });
       return;
     }
+
+    if (file.size === 0) {
+      pushToast({
+        type: 'error',
+        title: 'File kosong',
+        message: 'Ukuran file yang dipilih adalah 0 byte. Silakan pilih file jadwal yang sudah terisi.',
+      });
+      return;
+    }
+
+    pendingFileRef.current = file;
+    const format: 'XLSX' | 'CSV' = lower.endsWith('.csv') ? 'CSV' : 'XLSX';
+    setUploadedFileMeta({ name: file.name, format, sizeBytes: file.size });
+    setUploadedFileName(file.name);
+    setPausedProgress(0);
+    setUploadErrorMsg(null);
+
     try {
       const base64 = await readFileAsBase64(file);
-      setUploadedFileName(file.name);
       setUploadedBase64(base64);
-      setImportModalOpen(true);
-      await runPreview(file.name, base64);
+      await runPreview(file.name, base64, undefined, { resumeFrom: 0, sizeBytes: file.size });
     } catch {
+      setUploadPhase('error');
+      setUploadErrorMsg('Gagal membaca isi file dari perangkat Anda.');
       pushToast({ type: 'error', title: 'Gagal membaca file' });
     }
+  };
+
+  const handleRetryUpload = async () => {
+    if (uploadedFileName && uploadedBase64) {
+      await runPreview(uploadedFileName, uploadedBase64, undefined, {
+        resumeFrom: pausedProgress,
+        sizeBytes: uploadedFileMeta?.sizeBytes,
+      });
+      return;
+    }
+    if (pendingFileRef.current) {
+      const file = pendingFileRef.current;
+      try {
+        const base64 = await readFileAsBase64(file);
+        setUploadedBase64(base64);
+        await runPreview(file.name, base64, undefined, {
+          resumeFrom: pausedProgress,
+          sizeBytes: file.size,
+        });
+      } catch {
+        pushToast({ type: 'error', title: 'Gagal membaca ulang file' });
+      }
+    }
+  };
+
+  const handleResetUpload = () => {
+    stopUploadProgressTimer();
+    pendingFileRef.current = null;
+    setUploadedFileMeta(null);
+    setUploadedFileName('');
+    setUploadedBase64('');
+    setPreview(null);
+    setUploadPhase('idle');
+    setUploadProgress(0);
+    setPausedProgress(0);
+    setUploadErrorMsg(null);
   };
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -1210,7 +1410,7 @@ export function ScheduleImportCard({
 
   const handleSheetSwitch = async (nextIndex: number) => {
     if (!uploadedFileName || !uploadedBase64) return;
-    await runPreview(uploadedFileName, uploadedBase64, nextIndex);
+    await runPreview(uploadedFileName, uploadedBase64, nextIndex, { resumeFrom: 0 });
   };
 
   const handleCommitImport = async () => {
@@ -1226,7 +1426,27 @@ export function ScheduleImportCard({
       pushToast({ type: 'error', title: 'Password bawaan minimal 4 karakter' });
       return;
     }
+
     setImporting(true);
+    setImportModalOpen(false);
+    setProcessingOpen(true);
+    setProcessingProgress(8);
+
+    if (processingTimerRef.current !== null) {
+      window.clearInterval(processingTimerRef.current);
+    }
+    const startTs = performance.now();
+    processingTimerRef.current = window.setInterval(() => {
+      const elapsed = performance.now() - startTs;
+      setProcessingProgress((prev) => {
+        if (elapsed < 900) {
+          return Math.min(68, Math.max(prev, 8 + (elapsed / 900) * 60));
+        }
+        const t2 = Math.min(1, (elapsed - 900) / 2200);
+        return Math.min(94, 68 + 26 * (1 - Math.pow(1 - t2, 2)));
+      });
+    }, 60);
+
     try {
       const res = await apiRequest<{
         createdUsers: Array<{ id: number; name: string; username: string }>;
@@ -1243,10 +1463,23 @@ export function ScheduleImportCard({
           replaceExisting: true,
         },
       });
+
+      const elapsed = performance.now() - startTs;
+      if (elapsed < 1200) {
+        await new Promise((r) => window.setTimeout(r, 1200 - elapsed));
+      }
+
+      if (processingTimerRef.current !== null) {
+        window.clearInterval(processingTimerRef.current);
+        processingTimerRef.current = null;
+      }
+      setProcessingProgress(100);
+      await new Promise((r) => window.setTimeout(r, 260));
+
       setState(res.data.scheduleState);
       onSchedulesLoaded?.(res.data.scheduleState);
-      setImportModalOpen(false);
-      setPreview(null);
+      setProcessingOpen(false);
+      handleResetUpload();
       setActiveTab('manual');
       const skippedCount = res.data.skippedAdmins?.length || 0;
       pushToast({
@@ -1258,10 +1491,18 @@ export function ScheduleImportCard({
       });
       onImported?.();
     } catch (err) {
+      if (processingTimerRef.current !== null) {
+        window.clearInterval(processingTimerRef.current);
+        processingTimerRef.current = null;
+      }
+      setProcessingOpen(false);
       pushToast({
         type: 'error',
         title: 'Gagal mengimpor jadwal',
-        message: err instanceof ApiError ? err.message : undefined,
+        message:
+          err instanceof ApiError
+            ? err.message
+            : 'Terjadi kesalahan jaringan saat menyimpan jadwal ke sistem. Silakan coba lagi.',
       });
     } finally {
       setImporting(false);
@@ -1715,41 +1956,162 @@ export function ScheduleImportCard({
                     className="hidden"
                   />
 
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => fileRef.current?.click()}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        fileRef.current?.click();
-                      }
-                    }}
-                    onDragOver={handleDragOver}
-                    onDragLeave={handleDragLeave}
-                    onDrop={(e) => void handleDrop(e)}
-                    className={`rounded-[var(--radius-lg)] border-2 border-dashed p-8 text-center transition-colors cursor-pointer ${
-                      isDragging
-                        ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/5'
-                        : 'border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] hover:border-[var(--color-accent)]/60 hover:bg-[var(--color-surface-muted)]/60'
-                    }`}
-                  >
-                    <div className="w-11 h-11 mx-auto mb-3 rounded-full bg-[var(--color-surface)] border border-[var(--color-border)] flex items-center justify-center text-[var(--color-accent)]">
-                      <Upload className="w-5 h-5" aria-hidden="true" />
+                  {uploadPhase === 'ready' && uploadedFileMeta && preview ? (
+                    <div className="oa-smart-pop rounded-[var(--radius-lg)] border border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] p-5 space-y-4">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <div className="w-14 h-14 shrink-0 rounded-[var(--radius-md)] border border-[var(--color-success-border)] bg-[var(--color-success-bg)] flex items-center justify-center text-[var(--color-success)]">
+                            <FileSpreadsheet className="w-7 h-7" aria-hidden="true" />
+                          </div>
+                          <div className="min-w-0 space-y-1">
+                            <p className="text-sm font-bold text-[var(--color-text)] truncate">
+                              {uploadedFileMeta.name}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--color-text-muted)]">
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-[var(--radius-xs)] border border-[var(--color-border)] bg-[var(--color-surface)] font-mono font-bold text-[10px] text-[var(--color-text)]">
+                                {uploadedFileMeta.format}
+                              </span>
+                              <span className="font-mono tabular-nums">
+                                {formatBytes(uploadedFileMeta.sizeBytes)}
+                              </span>
+                              <span>·</span>
+                              <span className="text-[var(--color-success)] font-medium">
+                                {preview.slots.length} slot siap disimpan
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setImportModalOpen(true)}
+                          >
+                            Pratinjau
+                          </Button>
+                          <Button variant="ghost" size="sm" onClick={handleResetUpload}>
+                            Ganti File
+                          </Button>
+                          <Button
+                            size="sm"
+                            loading={importing}
+                            onClick={() => void handleCommitImport()}
+                          >
+                            Submit
+                          </Button>
+                        </div>
+                      </div>
+
+                      {preview.warnings && preview.warnings.length > 0 && (
+                        <div className="rounded-[var(--radius-md)] border border-[var(--color-warning-border)] bg-[var(--color-warning-bg)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--color-warning-text)]">
+                          <span>
+                            Format file agak berbeda dari template resmi, tetapi data tetap bisa
+                            disimpan.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              window.dispatchEvent(
+                                new CustomEvent('oa:open-tour-guide', {
+                                  detail: { section: 'assign-auto', slide: 1 },
+                                })
+                              )
+                            }
+                            className="underline font-semibold cursor-pointer shrink-0"
+                          >
+                            Lihat Panduan AI
+                          </button>
+                        </div>
+                      )}
                     </div>
-                    <p className="text-sm font-semibold text-[var(--color-text)]">
-                      {isDragging
-                        ? 'Lepaskan file di sini'
-                        : 'Tarik & letakkan file Excel / CSV di sini'}
-                    </p>
-                    <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-                      atau{' '}
-                      <span className="underline font-medium text-[var(--color-text)]">
-                        klik untuk memilih file
-                      </span>{' '}
-                      (.xlsx / .csv)
-                    </p>
-                  </div>
+                  ) : uploadPhase === 'uploading' || uploadPhase === 'error' ? (
+                    <div className="oa-smart-pop rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-bg)] p-6 space-y-4">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={`w-11 h-11 shrink-0 rounded-[var(--radius-md)] border flex items-center justify-center ${
+                            uploadPhase === 'error'
+                              ? 'border-[var(--color-danger-border)] bg-[var(--color-danger-bg)] text-[var(--color-danger)]'
+                              : 'border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-accent)]'
+                          }`}
+                        >
+                          <FileSpreadsheet className="w-5 h-5" aria-hidden="true" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold text-[var(--color-text)] truncate">
+                            {uploadedFileMeta?.name || 'Memproses file...'}
+                          </p>
+                          <p className="text-xs text-[var(--color-text-muted)]">
+                            {uploadPhase === 'error'
+                              ? uploadErrorMsg || 'Upload terhenti. Silakan coba lagi.'
+                              : 'Mengunggah & memvalidasi file jadwal...'}
+                          </p>
+                        </div>
+                        <span className="font-mono text-xs font-bold tabular-nums text-[var(--color-text)] shrink-0">
+                          {Math.round(uploadProgress)}%
+                        </span>
+                      </div>
+
+                      <div className="w-full h-2.5 rounded-full bg-[var(--color-surface-muted)] overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-[width] duration-100 ease-out ${
+                            uploadPhase === 'error'
+                              ? 'bg-[var(--color-danger)]'
+                              : 'bg-[var(--color-accent)]'
+                          }`}
+                          style={{ width: `${Math.max(0, Math.min(100, uploadProgress))}%` }}
+                        />
+                      </div>
+
+                      {uploadPhase === 'error' && (
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                          <Button variant="ghost" size="sm" onClick={handleResetUpload}>
+                            Pilih File Lain
+                          </Button>
+                          <Button size="sm" onClick={() => void handleRetryUpload()}>
+                            <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            Coba Lagi
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => fileRef.current?.click()}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          fileRef.current?.click();
+                        }
+                      }}
+                      onDragOver={handleDragOver}
+                      onDragLeave={handleDragLeave}
+                      onDrop={(e) => void handleDrop(e)}
+                      className={`rounded-[var(--radius-lg)] border-2 border-dashed p-8 text-center transition-colors cursor-pointer ${
+                        isDragging
+                          ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/5'
+                          : 'border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] hover:border-[var(--color-accent)]/60 hover:bg-[var(--color-surface-muted)]/60'
+                      }`}
+                    >
+                      <div className="w-11 h-11 mx-auto mb-3 rounded-full bg-[var(--color-surface)] border border-[var(--color-border)] flex items-center justify-center text-[var(--color-accent)]">
+                        <Upload className="w-5 h-5" aria-hidden="true" />
+                      </div>
+                      <p className="text-sm font-semibold text-[var(--color-text)]">
+                        {isDragging
+                          ? 'Lepaskan file di sini'
+                          : 'Tarik & letakkan file Excel / CSV di sini'}
+                      </p>
+                      <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+                        atau{' '}
+                        <span className="underline font-medium text-[var(--color-text)]">
+                          klik untuk memilih file
+                        </span>{' '}
+                        (.xlsx / .csv)
+                      </p>
+                    </div>
+                  )}
                 </>
               )}
             </div>
@@ -2537,6 +2899,12 @@ export function ScheduleImportCard({
           </div>,
           document.body
         )}
+
+      <ExcelUploadProcessingOverlay
+        open={processingOpen}
+        progress={processingProgress}
+        fileName={uploadedFileMeta?.name}
+      />
     </div>
   );
 }

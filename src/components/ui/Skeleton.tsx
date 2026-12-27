@@ -1,10 +1,44 @@
-import { useEffect, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { RefreshCw, WifiOff } from 'lucide-react';
 import { Button } from './Button';
 import { StoryIllustration } from './StoryIllustration';
 
 export function SkeletonBlock({ className = '' }: { className?: string }) {
   return <div aria-hidden="true" className={`oa-skeleton rounded-[var(--radius-sm)] ${className}`} />;
+}
+
+/**
+ * Ensures any skeleton stays visible for at least 1 full shimmer cycle (default 1200ms)
+ * so slow or flaky connections never flash skeletons abruptly.
+ */
+export function useMinShimmer(loading: boolean, minMs = 1200): boolean {
+  const [visible, setVisible] = useState(loading);
+  const startedAtRef = useRef<number | null>(loading ? Date.now() : null);
+
+  useEffect(() => {
+    if (loading) {
+      if (startedAtRef.current === null) {
+        startedAtRef.current = Date.now();
+      }
+      setVisible(true);
+      return;
+    }
+
+    if (startedAtRef.current === null) {
+      setVisible(false);
+      return;
+    }
+
+    const elapsed = Date.now() - startedAtRef.current;
+    const remaining = Math.max(0, minMs - elapsed);
+    const id = window.setTimeout(() => {
+      startedAtRef.current = null;
+      setVisible(false);
+    }, remaining);
+    return () => window.clearTimeout(id);
+  }, [loading, minMs]);
+
+  return loading || visible;
 }
 
 /**
@@ -30,33 +64,45 @@ export function useOfflineTimeout(isOnline: boolean, timeoutMs = 5000): boolean 
 
 export function NoInternetState({
   onReload,
-  message = 'Tidak dapat terhubung ke internet setelah 5 detik. Periksa koneksi Anda lalu coba muat ulang.',
+  onEnterOfflineMode,
+  title = 'Tidak Ada Koneksi Internet',
+  message = 'Tidak ada koneksi internet dan belum ada data cache untuk bagian ini. Periksa jaringan Anda lalu coba muat ulang.',
 }: {
   onReload?: () => void;
+  onEnterOfflineMode?: () => void;
+  title?: string;
   message?: string;
 }) {
   return (
     <div className="oa-smart-pop rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-bg)] py-12 px-6 flex flex-col items-center justify-center text-center gap-4">
-      <StoryIllustration variant="error" className="w-48" />
+      <StoryIllustration variant="offline" className="w-52" />
       <div className="space-y-1.5 max-w-md">
-        <h2 className="text-lg font-bold text-[var(--color-text)]">Tidak Ada Koneksi Internet</h2>
+        <h2 className="text-lg font-bold text-[var(--color-text)]">{title}</h2>
         <p className="text-xs sm:text-sm text-[var(--color-text-muted)] leading-relaxed">
           {message}
         </p>
       </div>
-      <Button
-        size="sm"
-        onClick={() => {
-          if (onReload) {
-            onReload();
-          } else {
-            window.location.reload();
-          }
-        }}
-      >
-        <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-        Muat Ulang
-      </Button>
+      <div className="flex flex-wrap items-center justify-center gap-2.5">
+        {onEnterOfflineMode && (
+          <Button size="sm" variant="outline" onClick={onEnterOfflineMode}>
+            <WifiOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            Mode Offline
+          </Button>
+        )}
+        <Button
+          size="sm"
+          onClick={() => {
+            if (onReload) {
+              onReload();
+            } else {
+              window.location.reload();
+            }
+          }}
+        >
+          <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          Coba Lagi
+        </Button>
+      </div>
     </div>
   );
 }

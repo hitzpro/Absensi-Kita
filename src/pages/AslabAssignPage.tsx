@@ -25,6 +25,7 @@ import { SegmentedSwitch } from '../components/ui/SegmentedSwitch';
 import {
   AssignSkeleton,
   NoInternetState,
+  useMinShimmer,
   useOfflineTimeout,
 } from '../components/ui/Skeleton';
 import { StoryIllustration } from '../components/ui/StoryIllustration';
@@ -166,6 +167,7 @@ export function AslabAssignPage({
     getCachedData<AslabDayStateResponse>(initialCacheKey)
   );
   const [loading, setLoading] = useState(() => !getCachedData(initialCacheKey));
+  const showSkeleton = useMinShimmer(loading, 1200);
   const [scheduleState, setScheduleState] = useState<ScheduleState | null>(null);
 
   const [selectedShiftNum, setSelectedShiftNum] = useState<number | null>(null);
@@ -1108,7 +1110,7 @@ export function AslabAssignPage({
       {/* TAB 1: ASSIGN (ACTIVE INLINE TABLE) */}
       {activeTab === 'main' && (
         <div key="tab-main" className="oa-tab-panel space-y-5">
-          {offlineTimedOut ? (
+          {(!isOnline || offlineTimedOut) && !dayState ? (
             <NoInternetState
               onReload={() => {
                 if (navigator.onLine) {
@@ -1119,7 +1121,7 @@ export function AslabAssignPage({
                 }
               }}
             />
-          ) : loading || !isOnline ? (
+          ) : showSkeleton && !dayState ? (
             <AssignSkeleton />
           ) : (
             <>

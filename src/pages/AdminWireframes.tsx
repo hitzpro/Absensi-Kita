@@ -57,6 +57,7 @@ import { PinPad } from '../components/ui/PinPad';
 import {
   DashboardSkeleton,
   NoInternetState,
+  useMinShimmer,
   useOfflineTimeout,
 } from '../components/ui/Skeleton';
 import { SegmentedSwitch } from '../components/ui/SegmentedSwitch';
@@ -659,6 +660,7 @@ export function DashboardWireframe({
     getCachedData<DashboardSnapshot>('dashboard_snapshot')
   );
   const [loading, setLoading] = useState(() => !getCachedData<DashboardSnapshot>('dashboard_snapshot'));
+  const showSkeleton = useMinShimmer(loading, 1200);
 
   const [resetNotifData, setResetNotifData] = useState<PasswordResetListResponse | null>(() =>
     getCachedData<PasswordResetListResponse>('aslab_password_reset_requests')
@@ -1107,7 +1109,7 @@ export function DashboardWireframe({
         </div>
       </div>
 
-      {offlineTimedOut ? (
+      {!isOnline && !snapshot ? (
         <NoInternetState
           onReload={() => {
             if (navigator.onLine) {
@@ -1117,7 +1119,17 @@ export function DashboardWireframe({
             }
           }}
         />
-      ) : loading || !isOnline ? (
+      ) : offlineTimedOut && !snapshot ? (
+        <NoInternetState
+          onReload={() => {
+            if (navigator.onLine) {
+              void loadDashboard(false);
+            } else {
+              window.location.reload();
+            }
+          }}
+        />
+      ) : showSkeleton && !snapshot ? (
         <DashboardSkeleton />
       ) : (
       <>

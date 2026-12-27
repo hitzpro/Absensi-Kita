@@ -184,10 +184,47 @@
 
 @keyframes oa-shimmer {
   0% {
-    background-position: -200% 0;
+    transform: translateX(-100%);
   }
   100% {
-    background-position: 200% 0;
+    transform: translateX(100%);
+  }
+}
+
+@keyframes oa-offline-banner-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -100%, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes oa-offline-banner-out {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -100%, 0);
+  }
+}
+
+@keyframes oa-check-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.14);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
   }
 }
 
@@ -402,15 +439,45 @@ tr.moving {
   48% { transform: scale(1.6); opacity: 0; }
 }
 
+.oa-offline-banner-in {
+  animation: oa-offline-banner-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.oa-offline-banner-out {
+  animation: oa-offline-banner-out 240ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.oa-check-pop {
+  animation: oa-check-pop 220ms cubic-bezier(0.22, 1.2, 0.36, 1) both;
+}
+
 .oa-skeleton {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--color-surface-muted);
+}
+
+.oa-skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
   background: linear-gradient(
     90deg,
-    var(--color-surface-muted) 25%,
-    var(--color-border) 50%,
-    var(--color-surface-muted) 75%
+    transparent 0%,
+    rgba(255, 255, 255, 0.42) 50%,
+    transparent 100%
   );
-  background-size: 200% 100%;
-  animation: oa-shimmer 1.4s ease-in-out infinite;
+  animation: oa-shimmer 1.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+:where(.dark) .oa-skeleton::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.14) 50%,
+    transparent 100%
+  );
 }
 
 /* Crisp, instant tactile press feedback (GPU transform only — zero sluggishness) */
@@ -589,7 +656,7 @@ main,
   .oa-tab-panel,
   .oa-banner-in,
   .oa-toast-in,
-  .oa-skeleton,
+  .oa-skeleton::after,
   .oa-demo-anim {
     animation: none !important;
   }

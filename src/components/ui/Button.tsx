@@ -1,4 +1,5 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import { Check } from 'lucide-react';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'outline' | 'danger' | 'ghost';
 export type ButtonSize = 'sm' | 'md' | 'lg';
@@ -7,6 +8,8 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
   loading?: boolean;
+  /** Optional custom text shown briefly during optimistic submit state. Defaults to "Berhasil". */
+  loadingLabel?: string;
   children: ReactNode;
 }
 
@@ -33,26 +36,35 @@ export function Button({
   variant = 'primary',
   size = 'md',
   loading = false,
+  loadingLabel = 'Berhasil',
   disabled,
   className = '',
   children,
   type = 'button',
   ...rest
 }: ButtonProps) {
+  const optimisticClass = loading
+    ? variant === 'danger'
+      ? '!opacity-95'
+      : '!bg-[var(--color-success)] !border-[var(--color-success)] !text-white !opacity-95'
+    : '';
+
   return (
     <button
       type={type}
       disabled={disabled || loading}
-      className={`oa-press inline-flex flex-row items-center justify-center gap-2 font-medium rounded-[var(--radius-md)] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed ${variantClasses[variant]} ${sizeClasses[size]} ${className}`}
+      aria-busy={loading || undefined}
+      className={`oa-press inline-flex flex-row items-center justify-center gap-2 font-medium rounded-[var(--radius-md)] whitespace-nowrap shrink-0 cursor-pointer transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed ${variantClasses[variant]} ${sizeClasses[size]} ${optimisticClass} ${className}`}
       {...rest}
     >
-      {loading && (
-        <span
-          className="inline-block w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin shrink-0"
-          aria-hidden="true"
-        />
+      {loading ? (
+        <span className="oa-check-pop inline-flex items-center gap-1.5">
+          <Check className="w-3.5 h-3.5 shrink-0 stroke-[2.75]" aria-hidden="true" />
+          <span>{loadingLabel}</span>
+        </span>
+      ) : (
+        children
       )}
-      {children}
     </button>
   );
 }
