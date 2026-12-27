@@ -864,6 +864,12 @@ v1Router.put('/admin/self-attendance/holder', requireAdminAuth, async (req: Auth
       memberId?: unknown;
       confirmedUnscheduled?: unknown;
       compensationMode?: unknown;
+      location?: {
+        lat?: unknown;
+        lng?: unknown;
+        accuracy?: unknown;
+        capturedAt?: unknown;
+      } | null;
     };
     const holderName =
       typeof body.holderName === 'string'
@@ -875,6 +881,22 @@ v1Router.put('/admin/self-attendance/holder', requireAdminAuth, async (req: Auth
         : null;
     const confirmedUnscheduled = Boolean(body.confirmedUnscheduled);
     const requestedCompensation = Boolean(body.compensationMode);
+
+    let validatedLocation: AttendanceLocation | null = null;
+    const rawLoc = body.location;
+    if (rawLoc && typeof rawLoc === 'object') {
+      const lat = Number(rawLoc.lat);
+      const lng = Number(rawLoc.lng);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+        const rawAcc = Number(rawLoc.accuracy);
+        const accuracy = Number.isFinite(rawAcc) && rawAcc >= 0 && rawAcc <= 50000 ? rawAcc : null;
+        const capturedAt =
+          typeof rawLoc.capturedAt === 'string' && !Number.isNaN(Date.parse(rawLoc.capturedAt))
+            ? new Date(rawLoc.capturedAt).toISOString()
+            : new Date().toISOString();
+        validatedLocation = { lat, lng, accuracy, capturedAt };
+      }
+    }
 
     const db = getDb();
     const nowInfo = getNowInAppTz();
@@ -991,8 +1013,8 @@ v1Router.put('/admin/self-attendance/holder', requireAdminAuth, async (req: Auth
         systemRepository.upsertSetting('at_control_date', nowInfo.isoDate),
         systemRepository.upsertSetting('at_control_pending_member_id', ''),
       ]);
-      const existingAtt = await db.query<{ id: number }>(
-        'SELECT id FROM attendances WHERE member_id = ? AND date = ? LIMIT 1',
+      const existingAtt = await db.query<{ id: number; location_lat: number | null }>(
+        'SELECT id, location_lat FROM attendances WHERE member_id = ? AND date = ? LIMIT 1',
         [matchedCandidate.memberId, nowInfo.isoDate]
       );
       if (existingAtt.length === 0) {
@@ -1004,7 +1026,21 @@ v1Router.put('/admin/self-attendance/holder', requireAdminAuth, async (req: Auth
             isActive: true,
           },
           'qr',
-          `[Pemegang Akun AT] ${matchedCandidate.name}`
+          `[Pemegang Akun AT] ${matchedCandidate.name}`,
+          validatedLocation
+        );
+      } else if (existingAtt[0].location_lat === null && validatedLocation) {
+        await db.execute(
+          `UPDATE attendances
+           SET location_lat = ?, location_lng = ?, location_accuracy = ?, location_captured_at = ?
+           WHERE id = ?`,
+          [
+            validatedLocation.lat,
+            validatedLocation.lng,
+            validatedLocation.accuracy ?? null,
+            validatedLocation.capturedAt ?? new Date().toISOString(),
+            existingAtt[0].id,
+          ]
         );
       }
       await systemRepository.logAudit(
@@ -1097,11 +1133,35 @@ v1Router.post('/admin/self-attend', requireAdminAuth, async (req: AuthenticatedR
       });
       return;
     }
-    const body = (req.body || {}) as { holderName?: unknown };
+    const body = (req.body || {}) as {
+      holderName?: unknown;
+      location?: {
+        lat?: unknown;
+        lng?: unknown;
+        accuracy?: unknown;
+        capturedAt?: unknown;
+      } | null;
+    };
     const holderName =
       typeof body.holderName === 'string'
         ? body.holderName.trim().replace(/\s+/g, ' ').slice(0, 80)
         : '';
+
+    let validatedLocation: AttendanceLocation | null = null;
+    const rawLoc = body.location;
+    if (rawLoc && typeof rawLoc === 'object') {
+      const lat = Number(rawLoc.lat);
+      const lng = Number(rawLoc.lng);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+        const rawAcc = Number(rawLoc.accuracy);
+        const accuracy = Number.isFinite(rawAcc) && rawAcc >= 0 && rawAcc <= 50000 ? rawAcc : null;
+        const capturedAt =
+          typeof rawLoc.capturedAt === 'string' && !Number.isNaN(Date.parse(rawLoc.capturedAt))
+            ? new Date(rawLoc.capturedAt).toISOString()
+            : new Date().toISOString();
+        validatedLocation = { lat, lng, accuracy, capturedAt };
+      }
+    }
 
     if (holderName.length < 2) {
       res.status(400).json({
@@ -1115,7 +1175,11 @@ v1Router.post('/admin/self-attend', requireAdminAuth, async (req: AuthenticatedR
       return;
     }
 
-    const result = await attendanceRepository.recordAdminSelfAttendance(req.admin.sub, holderName);
+    const result = await attendanceRepository.recordAdminSelfAttendance(
+      req.admin.sub,
+      holderName,
+      validatedLocation
+    );
     await systemRepository.logAudit(
       req.admin.sub,
       'ADMIN_SELF_ATTEND',

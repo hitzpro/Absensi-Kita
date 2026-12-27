@@ -13,7 +13,9 @@ import {
   FileBarChart2,
   FileCheck2,
   LayoutDashboard,
+  Loader2,
   LogOut,
+  MapPin,
   Menu,
   Monitor,
   Moon,
@@ -335,6 +337,21 @@ function AppShell() {
   } | null>(null);
   const [atModalError, setAtModalError] = useState<string | null>(null);
   const [atSubmitting, setAtSubmitting] = useState(false);
+  const [atLocationState, setAtLocationState] = useState<
+    'idle' | 'requesting' | 'ready' | 'denied' | 'unsupported'
+  >('idle');
+  const [atLocation, setAtLocation] = useState<{
+    lat: number;
+    lng: number;
+    accuracy: number | null;
+    capturedAt: string;
+  } | null>(null);
+  const atLocationRef = useRef<{
+    lat: number;
+    lng: number;
+    accuracy: number | null;
+    capturedAt: string;
+  } | null>(null);
   const [dashboardRefreshTick, setDashboardRefreshTick] = useState(0);
   const atDismissTimerRef = useRef<number | null>(null);
 
@@ -772,6 +789,75 @@ function AppShell() {
     };
   }, [adminUser, pushToast]);
 
+  const requestAtLocationFix = useCallback(async (timeoutMs = 7000) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setAtLocationState('unsupported');
+      return null;
+    }
+    setAtLocationState('requesting');
+    return new Promise<{
+      lat: number;
+      lng: number;
+      accuracy: number | null;
+      capturedAt: string;
+    } | null>((resolve) => {
+      let settled = false;
+      const done = (
+        val: { lat: number; lng: number; accuracy: number | null; capturedAt: string } | null
+      ) => {
+        if (settled) return;
+        settled = true;
+        resolve(val);
+      };
+      const timer = window.setTimeout(() => {
+        if (!atLocationRef.current) setAtLocationState('idle');
+        done(atLocationRef.current);
+      }, timeoutMs);
+
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          window.clearTimeout(timer);
+          const fix = {
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            accuracy: Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null,
+            capturedAt: new Date(pos.timestamp || Date.now()).toISOString(),
+          };
+          atLocationRef.current = fix;
+          setAtLocation(fix);
+          setAtLocationState('ready');
+          done(fix);
+        },
+        (err) => {
+          window.clearTimeout(timer);
+          if (err.code === err.PERMISSION_DENIED) {
+            setAtLocationState('denied');
+          } else if (!atLocationRef.current) {
+            setAtLocationState('idle');
+          }
+          done(atLocationRef.current);
+        },
+        { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 60_000 }
+      );
+    });
+  }, []);
+
+  // Automatically request location access when the daily AT check-in modal opens
+  useEffect(() => {
+    if (!atModalOpen || !adminUser) return;
+    if (atStatus?.isPastLateThreshold && !atStatus?.atSelfScannedToday) return;
+    if (!atLocationRef.current && atLocationState === 'idle') {
+      void requestAtLocationFix(7000);
+    }
+  }, [
+    adminUser,
+    atLocationState,
+    atModalOpen,
+    atStatus?.atSelfScannedToday,
+    atStatus?.isPastLateThreshold,
+    requestAtLocationFix,
+  ]);
+
   const submitAtHolder = useCallback(
     async (payload: {
       holderName: string;
@@ -792,6 +878,16 @@ function AppShell() {
       setAtModalError(null);
       setAtSubmitting(true);
       try {
+        let capturedLocation = atLocationRef.current;
+        if (
+          !isComp &&
+          !capturedLocation &&
+          atLocationState !== 'denied' &&
+          atLocationState !== 'unsupported'
+        ) {
+          capturedLocation = await requestAtLocationFix(3500);
+        }
+
         const res = await apiRequest<AdminSelfAttendanceStatus>('/admin/self-attendance/holder', {
           method: 'PUT',
           body: {
@@ -799,6 +895,7 @@ function AppShell() {
             memberId: payload.memberId ?? undefined,
             confirmedUnscheduled: Boolean(payload.confirmedUnscheduled),
             compensationMode: isComp,
+            ...(capturedLocation ? { location: capturedLocation } : {}),
           },
         });
 
@@ -844,7 +941,7 @@ function AppShell() {
         setAtSubmitting(false);
       }
     },
-    [atSubmitting, pushToast]
+    [atLocationState, atSubmitting, pushToast, requestAtLocationFix]
   );
 
   const handleAtSelfAttendSubmit = useCallback(
@@ -1927,6 +2024,48 @@ function AppShell() {
               </div>
             );
           })()}
+
+          {!(atStatus?.isPastLateThreshold && !atStatus?.atSelfScannedToday) && (
+            <div
+              className={`rounded-[var(--radius-md)] border px-3 py-2 flex items-center justify-between gap-2 text-[11px] ${
+                atLocationState === 'ready'
+                  ? 'border-[var(--color-success)]/35 bg-[var(--color-success)]/10 text-[var(--color-success)]'
+                  : atLocationState === 'denied'
+                    ? 'border-[var(--color-warning)]/40 bg-[var(--color-warning-bg)] text-[var(--color-warning)]'
+                    : 'border-[var(--color-border)] bg-[var(--color-surface)]/70 text-[var(--color-text-muted)]'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                {atLocationState === 'requesting' ? (
+                  <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                ) : (
+                  <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span className="truncate">
+                  {atLocationState === 'ready' && atLocation
+                    ? `Lokasi tercatat${atLocation.accuracy !== null ? ` (±${atLocation.accuracy} m)` : ''}`
+                    : atLocationState === 'requesting'
+                      ? 'Meminta izin akses lokasi untuk log absensi AT...'
+                      : atLocationState === 'denied'
+                        ? 'Izin lokasi ditolak. Aktifkan di browser agar tercatat di Log.'
+                        : atLocationState === 'unsupported'
+                          ? 'Perangkat tidak mendukung akses lokasi.'
+                          : 'Lokasi akan dicatat saat menyimpan absensi AT.'}
+                </span>
+              </div>
+              {atLocationState !== 'ready' &&
+                atLocationState !== 'requesting' &&
+                atLocationState !== 'unsupported' && (
+                  <button
+                    type="button"
+                    onClick={() => void requestAtLocationFix(7000)}
+                    className="shrink-0 font-semibold underline cursor-pointer hover:opacity-80"
+                  >
+                    Izinkan
+                  </button>
+                )}
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[var(--color-border)]">
             {atStatus?.isPastLateThreshold && !atStatus?.atSelfScannedToday && (

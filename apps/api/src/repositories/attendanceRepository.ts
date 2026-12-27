@@ -1608,7 +1608,11 @@ export const attendanceRepository = {
     };
   },
 
-  async recordAdminSelfAttendance(adminId: number, holderName: string) {
+  async recordAdminSelfAttendance(
+    adminId: number,
+    holderName: string,
+    location?: AttendanceLocation | null
+  ) {
     const db = getDb();
     const cleanHolderName = holderName.trim().replace(/\s+/g, ' ').slice(0, 80);
     const nowInfo = getNowInAppTz();
@@ -1636,7 +1640,8 @@ export const attendanceRepository = {
         isActive: true,
       },
       'qr',
-      `${AT_HOLDER_NOTE_PREFIX}${cleanHolderName}`
+      `${AT_HOLDER_NOTE_PREFIX}${cleanHolderName}`,
+      location
     );
 
     if (!isShift5Ended) {
