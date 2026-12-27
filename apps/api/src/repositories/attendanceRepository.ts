@@ -16,6 +16,13 @@ export interface MemberListRow {
   createdAt: string;
 }
 
+export interface AttendanceLocation {
+  lat: number;
+  lng: number;
+  accuracy?: number | null;
+  capturedAt?: string | null;
+}
+
 export interface AttendanceListRow {
   id: number;
   memberId: number;
@@ -30,6 +37,10 @@ export interface AttendanceListRow {
   status: 'on_time' | 'late';
   source: string;
   note: string | null;
+  locationLat: number | null;
+  locationLng: number | null;
+  locationAccuracy: number | null;
+  locationCapturedAt: string | null;
 }
 
 export interface PaginatedResult<T> {
@@ -340,10 +351,20 @@ function mapAttendanceRow(
     status: string;
     source: string;
     note: string | null;
+    location_lat?: number | string | null;
+    location_lng?: number | string | null;
+    location_accuracy?: number | string | null;
+    location_captured_at?: string | null;
   },
   statusOverride?: 'on_time' | 'late'
 ): AttendanceListRow {
   const resolvedName = extractAtHolderNameFromNote(r.note) || r.member_name;
+  const lat = r.location_lat !== null && r.location_lat !== undefined ? Number(r.location_lat) : null;
+  const lng = r.location_lng !== null && r.location_lng !== undefined ? Number(r.location_lng) : null;
+  const acc =
+    r.location_accuracy !== null && r.location_accuracy !== undefined
+      ? Number(r.location_accuracy)
+      : null;
   return {
     id: Number(r.id),
     memberId: Number(r.member_id),
@@ -358,6 +379,10 @@ function mapAttendanceRow(
     status: statusOverride ?? (r.status === 'late' ? 'late' : 'on_time'),
     source: r.source,
     note: r.note,
+    locationLat: lat !== null && Number.isFinite(lat) ? lat : null,
+    locationLng: lng !== null && Number.isFinite(lng) ? lng : null,
+    locationAccuracy: acc !== null && Number.isFinite(acc) ? acc : null,
+    locationCapturedAt: r.location_captured_at ?? null,
   };
 }
 
@@ -709,9 +734,14 @@ export const attendanceRepository = {
         status: string;
         source: string;
         note: string | null;
+        location_lat: number | string | null;
+        location_lng: number | string | null;
+        location_accuracy: number | string | null;
+        location_captured_at: string | null;
       }>(
         `SELECT a.id, a.member_id, m.name AS member_name, m.code AS member_code,
-                a.date, a.check_in_at, a.check_out_at, a.status, a.source, a.note
+                a.date, a.check_in_at, a.check_out_at, a.status, a.source, a.note,
+                a.location_lat, a.location_lng, a.location_accuracy, a.location_captured_at
          FROM attendances a
          INNER JOIN members m ON m.id = a.member_id
          ${whereClause}
@@ -761,9 +791,14 @@ export const attendanceRepository = {
       status: string;
       source: string;
       note: string | null;
+      location_lat: number | string | null;
+      location_lng: number | string | null;
+      location_accuracy: number | string | null;
+      location_captured_at: string | null;
     }>(
       `SELECT a.id, a.member_id, m.name AS member_name, m.code AS member_code,
-              a.date, a.check_in_at, a.check_out_at, a.status, a.source, a.note
+              a.date, a.check_in_at, a.check_out_at, a.status, a.source, a.note,
+              a.location_lat, a.location_lng, a.location_accuracy, a.location_captured_at
        FROM attendances a
        INNER JOIN members m ON m.id = a.member_id
        ${whereClause}
@@ -909,7 +944,8 @@ export const attendanceRepository = {
   async recordAttendanceForMember(
     identified: IdentifiedMember,
     source: 'kiosk' | 'rfid' | 'qr',
-    note?: string
+    note?: string,
+    location?: AttendanceLocation | null
   ): Promise<{
     action: 'check_in' | 'check_out';
     attendanceId: number;
@@ -1024,12 +1060,20 @@ export const attendanceRepository = {
             await loadScheduleLateLookup()
           );
 
+      const locLat = location && Number.isFinite(location.lat) ? location.lat : null;
+      const locLng = location && Number.isFinite(location.lng) ? location.lng : null;
+      const locAcc =
+        location && location.accuracy !== null && location.accuracy !== undefined && Number.isFinite(location.accuracy)
+          ? location.accuracy
+          : null;
+      const locAt = locLat !== null && locLng !== null ? location?.capturedAt || nowIso : null;
+
       const insertSql =
         db.dialect === 'postgres'
-          ? `INSERT INTO attendances (member_id, date, check_in_at, status, source, note)
-             VALUES (?, ?, ?, ?, ?, ?) RETURNING id`
-          : `INSERT INTO attendances (member_id, date, check_in_at, status, source, note)
-             VALUES (?, ?, ?, ?, ?, ?)`;
+          ? `INSERT INTO attendances (member_id, date, check_in_at, status, source, note, location_lat, location_lng, location_accuracy, location_captured_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
+          : `INSERT INTO attendances (member_id, date, check_in_at, status, source, note, location_lat, location_lng, location_accuracy, location_captured_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
       const result = await db.execute(insertSql, [
         identified.id,
         nowInfo.isoDate,
@@ -1037,6 +1081,10 @@ export const attendanceRepository = {
         status,
         source,
         note || null,
+        locLat,
+        locLng,
+        locAcc,
+        locAt,
       ]);
       const insertedId = result.lastInsertId
         ? Number(result.lastInsertId)
@@ -1120,7 +1168,7 @@ export const attendanceRepository = {
     return this.recordAttendanceForMember(identified, 'rfid');
   },
 
-  async recordMemberQrAttendance(memberId: number) {
+  async recordMemberQrAttendance(memberId: number, location?: AttendanceLocation | null) {
     const db = getDb();
     const rows = await db.query<{
       id: number;
@@ -1142,7 +1190,8 @@ export const attendanceRepository = {
         isActive: true,
       },
       'qr',
-      'Scan QR Dinamis (Perangkat Terverifikasi)'
+      'Scan QR Dinamis (Perangkat Terverifikasi)',
+      location
     );
   },
 
@@ -1686,9 +1735,14 @@ export const attendanceRepository = {
       status: string;
       source: string;
       note: string | null;
+      location_lat: number | string | null;
+      location_lng: number | string | null;
+      location_accuracy: number | string | null;
+      location_captured_at: string | null;
     }>(
       `SELECT a.id, a.member_id, m.name AS member_name, m.code AS member_code,
-              a.date, a.check_in_at, a.check_out_at, a.status, a.source, a.note
+              a.date, a.check_in_at, a.check_out_at, a.status, a.source, a.note,
+              a.location_lat, a.location_lng, a.location_accuracy, a.location_captured_at
        FROM attendances a
        INNER JOIN members m ON m.id = a.member_id
        WHERE a.id = ? LIMIT 1`,
@@ -1746,9 +1800,14 @@ export const attendanceRepository = {
       status: string;
       source: string;
       note: string | null;
+      location_lat: number | string | null;
+      location_lng: number | string | null;
+      location_accuracy: number | string | null;
+      location_captured_at: string | null;
     }>(
       `SELECT a.id, a.member_id, m.name AS member_name, m.code AS member_code,
-              a.date, a.check_in_at, a.check_out_at, a.status, a.source, a.note
+              a.date, a.check_in_at, a.check_out_at, a.status, a.source, a.note,
+              a.location_lat, a.location_lng, a.location_accuracy, a.location_captured_at
        FROM attendances a
        INNER JOIN members m ON m.id = a.member_id
        WHERE a.id = ? LIMIT 1`,

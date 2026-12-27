@@ -75,8 +75,8 @@ export function PWAInstallButton({
                   <strong>Tambahkan ke layar utama</strong>.
                 </li>
                 <li>
-                  Setelah terpasang, tahan ikon aplikasi untuk langsung membuka shortcut{' '}
-                  <strong>Scan QR Absensi</strong>.
+                  Setelah terpasang, tahan ikon aplikasi untuk langsung membuka pintasan{' '}
+                  <strong>Pindai QR Absensi</strong>.
                 </li>
               </ol>
             </div>
@@ -109,10 +109,10 @@ export function PWAInstallButton({
         variant="outline"
         size="sm"
         onClick={() => void install()}
-        title="Install Aplikasi User (PWA)"
+        title="Pasang Aplikasi Pengguna (PWA)"
       >
         <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-        {!compact && <span>Install App</span>}
+        {!compact && <span>Pasang Aplikasi</span>}
       </Button>
     );
   }
@@ -123,18 +123,18 @@ export function PWAInstallButton({
         variant="outline"
         size="sm"
         onClick={() => setShowGuide(true)}
-        title="Cara Install Aplikasi User"
+        title="Cara Pasang Aplikasi Pengguna"
       >
         <Smartphone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-        {!compact && <span>{isIOS ? 'Install iOS' : 'Install App'}</span>}
+        {!compact && <span>{isIOS ? 'Pasang di iOS' : 'Pasang Aplikasi'}</span>}
       </Button>
 
       <Modal
         open={showGuide}
         variant="info"
         onClose={() => setShowGuide(false)}
-        title="Install Aplikasi Absensi User"
-        description="Instalasi aplikasi khusus untuk akun User/Karyawan dan mendukung shortcut Scan QR saat ikon ditekan lama."
+        title="Pasang Aplikasi Absensi Pengguna"
+        description="Instalasi aplikasi khusus untuk akun Pengguna dan mendukung pintasan Pindai QR saat ikon ditekan lama."
         footer={
           <Button size="sm" onClick={() => setShowGuide(false)}>
             Tutup
@@ -163,8 +163,8 @@ export function PWAInstallButton({
               <strong>Install aplikasi</strong>.
             </li>
             <li>
-              Setelah terpasang, tahan ikon aplikasi untuk langsung membuka shortcut{' '}
-              <strong>Scan QR Absensi</strong>.
+              Setelah terpasang, tahan ikon aplikasi untuk langsung membuka pintasan{' '}
+              <strong>Pindai QR Absensi</strong>.
             </li>
           </ol>
         )}

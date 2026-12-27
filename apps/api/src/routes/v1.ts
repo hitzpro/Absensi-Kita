@@ -9,12 +9,21 @@ import {
   type AuthenticatedRequest,
 } from '../middleware/auth.js';
 import { createRateLimiter } from '../middleware/rateLimit.js';
+import { getDb } from '../db/connection.js';
 import { aslabRepository, type AslabDailyArchive, type AslabShiftMember } from '../repositories/aslabRepository.js';
 import { aslabScheduleRepository } from '../repositories/aslabScheduleRepository.js';
-import { attendanceRepository } from '../repositories/attendanceRepository.js';
+import { attendanceRepository, type AttendanceLocation } from '../repositories/attendanceRepository.js';
 import { systemRepository } from '../repositories/systemRepository.js';
 import { userPortalRepository, type RequestCategory } from '../repositories/userPortalRepository.js';
 import { pushService } from '../services/pushService.js';
+import {
+  consumeUndoSnapshot,
+  saveUndoSnapshot,
+  type AnnouncementSnapshot,
+  type AttendanceSnapshot,
+  type MemberSnapshot,
+  type ScheduleSlotSnapshot,
+} from '../utils/undoStore.js';
 import {
   buildScheduleTemplateBuffer,
   parseScheduleFileBuffer,
@@ -1894,6 +1903,49 @@ v1Router.delete('/members/:id', requireAdminAuth, async (req: AuthenticatedReque
       return;
     }
 
+    let undoToken: string | null = null;
+    if (req.admin) {
+      const db = getDb();
+      try {
+        const mRows = await db.query<MemberSnapshot['member']>(
+          'SELECT id, name, code, is_active, created_at FROM members WHERE id = ? LIMIT 1',
+          [memberId]
+        );
+        if (mRows[0]) {
+          const safeQuery = async <T>(sql: string) => {
+            try {
+              return await db.query<T>(sql, [memberId]);
+            } catch {
+              return [] as T[];
+            }
+          };
+          const [accounts, credentials, schedules, attendances, requests, notifications] =
+            await Promise.all([
+              safeQuery<Record<string, unknown>>('SELECT * FROM member_accounts WHERE member_id = ?'),
+              safeQuery<Record<string, unknown>>('SELECT * FROM credentials WHERE member_id = ?'),
+              safeQuery<ScheduleSlotSnapshot>('SELECT * FROM aslab_schedules WHERE member_id = ?'),
+              safeQuery<AttendanceSnapshot>('SELECT * FROM attendances WHERE member_id = ?'),
+              safeQuery<Record<string, unknown>>('SELECT * FROM member_requests WHERE member_id = ?'),
+              safeQuery<Record<string, unknown>>('SELECT * FROM member_notifications WHERE member_id = ?'),
+            ]);
+          undoToken = saveUndoSnapshot(req.admin.sub, {
+            kind: 'member',
+            data: {
+              member: mRows[0],
+              accounts,
+              credentials,
+              schedules,
+              attendances,
+              requests,
+              notifications,
+            },
+          });
+        }
+      } catch {
+        // non-blocking snapshot
+      }
+    }
+
     const deleted = await attendanceRepository.deleteMember(memberId);
     if (req.admin) {
       await systemRepository.logAudit(
@@ -1902,7 +1954,7 @@ v1Router.delete('/members/:id', requireAdminAuth, async (req: AuthenticatedReque
         `${deleted.code}:${deleted.name}`
       );
     }
-    res.json({ ok: true, data: { deleted: true }, error: null });
+    res.json({ ok: true, data: { deleted: true, undoToken }, error: null });
   } catch (err) {
     if ((err as Error).message === 'MEMBER_NOT_FOUND') {
       res.status(404).json({
@@ -2108,11 +2160,27 @@ v1Router.delete('/attendances/:id', requireAdminAuth, async (req: AuthenticatedR
       return;
     }
 
+    let undoToken: string | null = null;
+    if (req.admin) {
+      try {
+        const db = getDb();
+        const rows = await db.query<AttendanceSnapshot>(
+          'SELECT * FROM attendances WHERE id = ? LIMIT 1',
+          [attendanceId]
+        );
+        if (rows[0]) {
+          undoToken = saveUndoSnapshot(req.admin.sub, { kind: 'attendance', row: rows[0] });
+        }
+      } catch {
+        // non-blocking snapshot
+      }
+    }
+
     await attendanceRepository.deleteAttendance(attendanceId);
     if (req.admin) {
       await systemRepository.logAudit(req.admin.sub, 'ATTENDANCE_DELETED', `att:${attendanceId}`);
     }
-    res.json({ ok: true, data: { deleted: true }, error: null });
+    res.json({ ok: true, data: { deleted: true, undoToken }, error: null });
   } catch (err) {
     if ((err as Error).message === 'ATTENDANCE_NOT_FOUND') {
       res.status(404).json({
@@ -2746,7 +2814,17 @@ v1Router.post('/user/qr-attend', requireMemberAuth, async (req: AuthenticatedReq
   try {
     res.setHeader('Cache-Control', 'no-store');
     const body = req.body as
-      | { token?: unknown; deviceId?: unknown; scanStartedAt?: unknown }
+      | {
+          token?: unknown;
+          deviceId?: unknown;
+          scanStartedAt?: unknown;
+          location?: {
+            lat?: unknown;
+            lng?: unknown;
+            accuracy?: unknown;
+            capturedAt?: unknown;
+          } | null;
+        }
       | undefined;
     const qrToken = typeof body?.token === 'string' ? body.token.trim() : '';
     const deviceId =
@@ -2754,6 +2832,22 @@ v1Router.post('/user/qr-attend', requireMemberAuth, async (req: AuthenticatedReq
         ? body.deviceId.trim()
         : req.memberUser?.deviceId;
     const rawScanStartedAt = Number(body?.scanStartedAt);
+
+    let validatedLocation: AttendanceLocation | null = null;
+    const rawLoc = body?.location;
+    if (rawLoc && typeof rawLoc === 'object') {
+      const lat = Number(rawLoc.lat);
+      const lng = Number(rawLoc.lng);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+        const rawAcc = Number(rawLoc.accuracy);
+        const accuracy = Number.isFinite(rawAcc) && rawAcc >= 0 && rawAcc <= 50000 ? rawAcc : null;
+        const capturedAt =
+          typeof rawLoc.capturedAt === 'string' && !Number.isNaN(Date.parse(rawLoc.capturedAt))
+            ? new Date(rawLoc.capturedAt).toISOString()
+            : new Date().toISOString();
+        validatedLocation = { lat, lng, accuracy, capturedAt };
+      }
+    }
 
     await userPortalRepository.verifyMemberDeviceBinding(req.memberUser!.sub, deviceId);
 
@@ -2771,7 +2865,10 @@ v1Router.post('/user/qr-attend', requireMemberAuth, async (req: AuthenticatedReq
     }
 
     const serverNowMs = Date.now();
-    const result = await attendanceRepository.recordMemberQrAttendance(req.memberUser!.sub);
+    const result = await attendanceRepository.recordMemberQrAttendance(
+      req.memberUser!.sub,
+      validatedLocation
+    );
 
     // Slow-network backup condition:
     // If attendance arrived past the late threshold (status === 'late'),
@@ -3149,7 +3246,7 @@ v1Router.patch('/announcements/:id', requireAdminAuth, async (req, res, next) =>
   }
 });
 
-v1Router.delete('/announcements/:id', requireAdminAuth, async (req, res, next) => {
+v1Router.delete('/announcements/:id', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
   try {
     res.setHeader('Cache-Control', 'no-store');
     const id = Number(req.params.id);
@@ -3161,8 +3258,23 @@ v1Router.delete('/announcements/:id', requireAdminAuth, async (req, res, next) =
       });
       return;
     }
+    let undoToken: string | null = null;
+    if (req.admin) {
+      try {
+        const db = getDb();
+        const rows = await db.query<AnnouncementSnapshot>(
+          'SELECT * FROM announcements WHERE id = ? LIMIT 1',
+          [id]
+        );
+        if (rows[0]) {
+          undoToken = saveUndoSnapshot(req.admin.sub, { kind: 'announcement', row: rows[0] });
+        }
+      } catch {
+        // non-blocking snapshot
+      }
+    }
     await userPortalRepository.deleteAnnouncement(id);
-    res.json({ ok: true, data: { deleted: true }, error: null });
+    res.json({ ok: true, data: { deleted: true, undoToken }, error: null });
   } catch (err) {
     next(err);
   }
@@ -4426,6 +4538,18 @@ v1Router.put('/aslab/schedules/slot/:id/move', requireAdminAuth, async (req, res
 v1Router.delete('/aslab/schedules/all', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
   try {
     res.setHeader('Cache-Control', 'no-store');
+    let undoToken: string | null = null;
+    if (req.admin) {
+      try {
+        const db = getDb();
+        const slots = await db.query<ScheduleSlotSnapshot>('SELECT * FROM aslab_schedules');
+        if (slots.length > 0) {
+          undoToken = saveUndoSnapshot(req.admin.sub, { kind: 'schedule_all', slots });
+        }
+      } catch {
+        // non-blocking snapshot
+      }
+    }
     const result = await aslabScheduleRepository.deleteAllSchedulesOnly();
     if (req.admin) {
       await systemRepository.logAudit(
@@ -4435,7 +4559,7 @@ v1Router.delete('/aslab/schedules/all', requireAdminAuth, async (req: Authentica
       );
     }
     const scheduleState = await aslabScheduleRepository.getAllSchedules();
-    res.json({ ok: true, data: { ...result, scheduleState }, error: null });
+    res.json({ ok: true, data: { ...result, scheduleState, undoToken }, error: null });
   } catch (err) {
     next(err);
   }
@@ -4493,7 +4617,7 @@ v1Router.post('/aslab/factory-reset', requireAdminAuth, async (req: Authenticate
   }
 });
 
-v1Router.delete('/aslab/schedules/slot/:id', requireAdminAuth, async (req, res, next) => {
+v1Router.delete('/aslab/schedules/slot/:id', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
   try {
     res.setHeader('Cache-Control', 'no-store');
     const id = Number(req.params.id);
@@ -4505,8 +4629,233 @@ v1Router.delete('/aslab/schedules/slot/:id', requireAdminAuth, async (req, res, 
       });
       return;
     }
+    let undoToken: string | null = null;
+    if (req.admin) {
+      try {
+        const db = getDb();
+        const rows = await db.query<ScheduleSlotSnapshot>(
+          'SELECT * FROM aslab_schedules WHERE id = ? LIMIT 1',
+          [id]
+        );
+        if (rows[0]) {
+          undoToken = saveUndoSnapshot(req.admin.sub, { kind: 'schedule_slot', slot: rows[0] });
+        }
+      } catch {
+        // non-blocking snapshot
+      }
+    }
     const deleted = await aslabScheduleRepository.deleteScheduleSlot(id);
-    res.json({ ok: true, data: { deleted }, error: null });
+    res.json({ ok: true, data: { deleted, undoToken }, error: null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Restores a recently deleted record from the admin-scoped Undo snapshot store. */
+v1Router.post('/undo/:token', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const token = String(req.params.token || '').trim();
+    if (!token || !req.admin) {
+      res.status(400).json({
+        ok: false,
+        data: null,
+        error: { code: 'INVALID_UNDO_TOKEN', message: 'Token urungkan tidak valid.' },
+      });
+      return;
+    }
+
+    const payload = consumeUndoSnapshot(token, req.admin.sub);
+    if (!payload) {
+      res.status(404).json({
+        ok: false,
+        data: null,
+        error: {
+          code: 'UNDO_EXPIRED',
+          message: 'Batas waktu urungkan telah habis atau data sudah dikembalikan.',
+        },
+      });
+      return;
+    }
+
+    const db = getDb();
+    let restoredCount = 0;
+
+    if (payload.kind === 'schedule_slot') {
+      const s = payload.slot;
+      await db.execute(
+        `INSERT INTO aslab_schedules (member_id, day_key, shift_number, time_range, lab_name, course_info, assistant_name, default_role)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          s.member_id,
+          s.day_key,
+          s.shift_number,
+          s.time_range,
+          s.lab_name,
+          s.course_info,
+          s.assistant_name,
+          s.default_role || 'PENILAI',
+        ]
+      );
+      restoredCount = 1;
+    } else if (payload.kind === 'schedule_all') {
+      for (const s of payload.slots) {
+        await db.execute(
+          `INSERT INTO aslab_schedules (member_id, day_key, shift_number, time_range, lab_name, course_info, assistant_name, default_role)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            s.member_id,
+            s.day_key,
+            s.shift_number,
+            s.time_range,
+            s.lab_name,
+            s.course_info,
+            s.assistant_name,
+            s.default_role || 'PENILAI',
+          ]
+        );
+        restoredCount += 1;
+      }
+    } else if (payload.kind === 'attendance') {
+      const r = payload.row;
+      await db.execute(
+        `INSERT INTO attendances (member_id, date, check_in_at, check_out_at, status, source, note, location_lat, location_lng, location_accuracy, location_captured_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          r.member_id,
+          r.date,
+          r.check_in_at,
+          r.check_out_at ?? null,
+          r.status,
+          r.source,
+          r.note ?? null,
+          r.location_lat ?? null,
+          r.location_lng ?? null,
+          r.location_accuracy ?? null,
+          r.location_captured_at ?? null,
+        ]
+      );
+      restoredCount = 1;
+    } else if (payload.kind === 'announcement') {
+      const a = payload.row;
+      await db.execute(
+        `INSERT INTO announcements (title, body, tone, is_active, created_by, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          a.title,
+          a.body,
+          a.tone,
+          db.dialect === 'postgres' ? Boolean(a.is_active) : a.is_active ? 1 : 0,
+          a.created_by ?? null,
+          a.created_at,
+          a.expires_at ?? null,
+        ]
+      );
+      restoredCount = 1;
+    } else if (payload.kind === 'member') {
+      const d = payload.data;
+      const m = d.member;
+      await db.execute(
+        `INSERT INTO members (id, name, code, is_active, created_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO NOTHING`,
+        [
+          m.id,
+          m.name,
+          m.code,
+          db.dialect === 'postgres' ? Boolean(m.is_active) : m.is_active ? 1 : 0,
+          m.created_at,
+        ]
+      );
+      for (const acc of d.accounts) {
+        try {
+          await db.execute(
+            `INSERT INTO member_accounts (member_id, username, password_hash, device_id, must_change_password, created_at)
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT (member_id) DO NOTHING`,
+            [
+              acc.member_id,
+              acc.username,
+              acc.password_hash,
+              acc.device_id ?? null,
+              db.dialect === 'postgres' ? Boolean(acc.must_change_password) : acc.must_change_password ? 1 : 0,
+              acc.created_at ?? new Date().toISOString(),
+            ]
+          );
+        } catch {
+          // skip optional mismatch
+        }
+      }
+      for (const cred of d.credentials) {
+        try {
+          await db.execute(
+            `INSERT INTO credentials (member_id, type, secret_hash, is_active, created_at)
+             VALUES (?, ?, ?, ?, ?)`,
+            [
+              cred.member_id,
+              cred.type,
+              cred.secret_hash,
+              db.dialect === 'postgres' ? Boolean(cred.is_active) : cred.is_active ? 1 : 0,
+              cred.created_at ?? new Date().toISOString(),
+            ]
+          );
+        } catch {
+          // skip optional mismatch
+        }
+      }
+      for (const s of d.schedules) {
+        try {
+          await db.execute(
+            `INSERT INTO aslab_schedules (member_id, day_key, shift_number, time_range, lab_name, course_info, assistant_name, default_role)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              s.member_id,
+              s.day_key,
+              s.shift_number,
+              s.time_range,
+              s.lab_name,
+              s.course_info,
+              s.assistant_name,
+              s.default_role || 'PENILAI',
+            ]
+          );
+        } catch {
+          // skip
+        }
+      }
+      for (const r of d.attendances) {
+        try {
+          await db.execute(
+            `INSERT INTO attendances (member_id, date, check_in_at, check_out_at, status, source, note, location_lat, location_lng, location_accuracy, location_captured_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              r.member_id,
+              r.date,
+              r.check_in_at,
+              r.check_out_at ?? null,
+              r.status,
+              r.source,
+              r.note ?? null,
+              r.location_lat ?? null,
+              r.location_lng ?? null,
+              r.location_accuracy ?? null,
+              r.location_captured_at ?? null,
+            ]
+          );
+        } catch {
+          // skip
+        }
+      }
+      restoredCount = 1;
+    }
+
+    await systemRepository.logAudit(
+      req.admin.sub,
+      'UNDO_RESTORED',
+      `${payload.kind}:${restoredCount}`
+    );
+
+    res.json({ ok: true, data: { kind: payload.kind, restoredCount }, error: null });
   } catch (err) {
     next(err);
   }

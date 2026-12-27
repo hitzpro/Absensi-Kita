@@ -54,13 +54,13 @@ const ASSIGN_CHILDREN: ReadonlyArray<{ id: DocSectionId; label: string }> = [
   { id: 'assign-manual', label: '1. Cara tambah jadwal manual' },
   { id: 'assign-auto', label: '2. Cara tambah jadwal otomatis' },
   { id: 'assign-move', label: '3. Cara mindahin shift & asisten' },
-  { id: 'assign-role', label: '4. Cara assign role asisten' },
+  { id: 'assign-role', label: '4. Cara atur peran asisten' },
 ];
 
 const SETTINGS_CHILDREN: ReadonlyArray<{ id: DocSectionId; label: string }> = [
-  { id: 'settings-general', label: '1. General' },
+  { id: 'settings-general', label: '1. Umum' },
   { id: 'settings-rules', label: '2. Atur keterlambatan' },
-  { id: 'settings-backup', label: '3. Backup data' },
+  { id: 'settings-backup', label: '3. Cadangan data' },
   { id: 'settings-danger', label: '4. Area berbahaya' },
 ];
 
@@ -492,18 +492,18 @@ function SettingsDocView({
             Pengaturan · General
           </p>
           <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--color-text)]">
-            Keamanan Akun (Lock Admin)
+            Keamanan Akun (Kunci Admin)
           </h2>
         </div>
         <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)]/60 p-6 grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_180px] gap-6 items-center">
           <div className="space-y-4">
             <p className="text-sm text-[var(--color-text-muted)] leading-relaxed">
-              Aktifkan <strong>Lock Admin</strong> untuk mengunci sesi admin di perangkat ini agar tidak bisa
-              dipakai login dari perangkat lain secara bersamaan. Fitur ini menyala otomatis saat Shift 1 dan
+              Aktifkan <strong>Kunci Admin</strong> untuk mengunci sesi admin di perangkat ini agar tidak bisa
+              dipakai masuk dari perangkat lain secara bersamaan. Fitur ini menyala otomatis saat Shift 1 dan
               lepas kembali pukul <strong>18:00 WIB</strong>.
             </p>
             <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3 flex items-center justify-between gap-4">
-              <span className="text-sm font-semibold text-[var(--color-text)]">Lock Admin</span>
+              <span className="text-sm font-semibold text-[var(--color-text)]">Kunci Admin</span>
               <span className="inline-flex h-6 w-11 items-center rounded-full bg-[var(--color-accent)] px-1 justify-end">
                 <span className="h-4 w-4 rounded-full bg-white" />
               </span>
@@ -523,19 +523,19 @@ function SettingsDocView({
             Pengaturan · Atur Keterlambatan
           </p>
           <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--color-text)]">
-            Batas Waktu &amp; Default Sesi
+            Batas Waktu &amp; Bawaan Sesi
           </h2>
         </div>
         <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)]/60 p-6 space-y-5">
           <p className="text-sm text-[var(--color-text-muted)] leading-relaxed">
-            Sesuaikan toleransi keterlambatan (menit), jumlah maksimal asisten per sesi assign, serta jumlah
-            baris default. Pengaturan ini langsung berlaku global untuk absensi QR dan penugasan.
+            Sesuaikan toleransi keterlambatan (menit), jumlah maksimal asisten per sesi penugasan, serta jumlah
+            baris bawaan. Pengaturan ini langsung berlaku global untuk absensi QR dan penugasan.
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {[
               { label: 'Batas Keterlambatan', value: '10 menit' },
-              { label: 'Maks. Assign / Sesi', value: '6 asisten' },
-              { label: 'Jumlah Baris Default', value: '3 baris' },
+              { label: 'Maks. Penugasan / Sesi', value: '6 asisten' },
+              { label: 'Jumlah Baris Bawaan', value: '3 baris' },
             ].map((item) => (
               <div
                 key={item.label}
@@ -735,8 +735,8 @@ export function AdminTourOverlay({
     <nav aria-label="Menu Dokumentasi Panduan" className="space-y-1 text-sm">
       {[
         { id: 'video' as const, label: '1. Video' },
-        { id: 'dashboard' as const, label: '2. Dashboard' },
-        { id: 'kiosk' as const, label: '3. Layar Kiosk' },
+        { id: 'dashboard' as const, label: '2. Dasbor' },
+        { id: 'kiosk' as const, label: '3. Layar Kios' },
         { id: 'daftar' as const, label: '4. Daftar Asisten' },
       ].map((item) => {
         const active = activeSection === item.id;
@@ -768,7 +768,7 @@ export function AdminTourOverlay({
               : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-muted)]'
           }`}
         >
-          <span>5. Assign</span>
+          <span>5. Penugasan</span>
           <ChevronDown
             className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
               expandedGroup.assign ? 'rotate-180' : ''

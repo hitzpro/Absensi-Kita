@@ -851,7 +851,7 @@ export function ScheduleImportCard({
   const showDragTipToast = () => {
     pushToast({
       type: 'info',
-      title: 'Tips Drag & Drop',
+      title: 'Tips Tarik & Lepas',
       message:
         'Seret header kartu shift untuk menukar isi shift. Tahan Shift lalu klik beberapa asisten untuk memilih lebih dari satu, kemudian seret tanpa Shift.',
     });
@@ -1116,10 +1116,41 @@ export function ScheduleImportCard({
 
   const handleDeleteSlot = async (slotId: number) => {
     try {
-      await apiRequest(`/aslab/schedules/slot/${slotId}`, { method: 'DELETE' });
+      const res = await apiRequest<{ deleted: boolean; undoToken?: string | null }>(
+        `/aslab/schedules/slot/${slotId}`,
+        { method: 'DELETE' }
+      );
+      const undoToken = res.data?.undoToken || null;
       await loadSchedules();
       onImported?.();
-      pushToast({ type: 'info', title: 'Slot jadwal dihapus' });
+      pushToast(
+        {
+          type: 'success',
+          title: 'Slot jadwal dihapus',
+          action: undoToken
+            ? {
+                label: 'Urungkan',
+                onClick: () => {
+                  void (async () => {
+                    try {
+                      await apiRequest(`/undo/${encodeURIComponent(undoToken)}`, { method: 'POST' });
+                      await loadSchedules();
+                      onImported?.();
+                      pushToast({ type: 'success', title: 'Slot jadwal dikembalikan' });
+                    } catch (undoErr) {
+                      pushToast({
+                        type: 'error',
+                        title: 'Gagal mengurungkan penghapusan',
+                        message: undoErr instanceof ApiError ? undoErr.message : undefined,
+                      });
+                    }
+                  })();
+                },
+              }
+            : undefined,
+        },
+        8000
+      );
     } catch (err) {
       pushToast({
         type: 'error',
@@ -1136,18 +1167,48 @@ export function ScheduleImportCard({
         deletedSchedules: number;
         deletedAssistants: number;
         scheduleState: ScheduleState;
+        undoToken?: string | null;
       }>('/aslab/schedules/all', { method: 'DELETE' });
+      const undoToken = res.data?.undoToken || null;
       setState(res.data.scheduleState);
       onSchedulesLoaded?.(res.data.scheduleState);
       setDeleteAllModalOpen(false);
       setPreview(null);
       setUploadedBase64('');
       setUploadedFileName('');
-      pushToast({
-        type: 'success',
-        title: 'Semua jadwal berhasil dihapus',
-        message: `${res.data.deletedSchedules} slot jadwal dikosongkan. Seluruh akun asisten tetap aman tersimpan.`,
-      });
+      pushToast(
+        {
+          type: 'success',
+          title: 'Semua jadwal berhasil dihapus',
+          message: `${res.data.deletedSchedules} slot jadwal dikosongkan. Seluruh akun asisten tetap aman tersimpan.`,
+          action: undoToken
+            ? {
+                label: 'Urungkan',
+                onClick: () => {
+                  void (async () => {
+                    try {
+                      await apiRequest(`/undo/${encodeURIComponent(undoToken)}`, { method: 'POST' });
+                      await loadSchedules();
+                      onImported?.();
+                      pushToast({
+                        type: 'success',
+                        title: 'Semua jadwal dikembalikan',
+                        message: `${res.data.deletedSchedules} slot jadwal berhasil dipulihkan.`,
+                      });
+                    } catch (undoErr) {
+                      pushToast({
+                        type: 'error',
+                        title: 'Gagal mengurungkan penghapusan',
+                        message: undoErr instanceof ApiError ? undoErr.message : undefined,
+                      });
+                    }
+                  })();
+                },
+              }
+            : undefined,
+        },
+        8000
+      );
       onImported?.();
     } catch (err) {
       pushToast({
@@ -1818,7 +1879,7 @@ export function ScheduleImportCard({
             onChange={setActiveTab}
             options={[
               { id: 'manual', label: 'Tambah Manual' },
-              { id: 'excel', label: 'Import Excel' },
+              { id: 'excel', label: 'Impor Excel' },
               { id: 'assistants', label: 'Daftar Asisten' },
             ]}
           />
@@ -2318,7 +2379,7 @@ export function ScheduleImportCard({
             setShowNewPw(false);
           }
         }}
-        title="Reset Password Asisten"
+        title="Reset Kata Sandi Asisten"
         description={
           resetPwSlot ? `Atur password baru untuk ${resetPwSlot.memberName}.` : undefined
         }
@@ -2640,7 +2701,7 @@ export function ScheduleImportCard({
         onClose={() => {
           if (!importing) setImportModalOpen(false);
         }}
-        title="Preview Import Jadwal (OFFLINE)"
+        title="Pratinjau Impor Jadwal (OFFLINE)"
         description={uploadedFileName || 'Memeriksa struktur file Excel / CSV'}
       >
         {previewLoading || !preview ? (
@@ -2789,7 +2850,7 @@ export function ScheduleImportCard({
           </p>
           <p>
             Setelah dikosongkan, akun asisten tetap tersimpan di tab{' '}
-            <strong>Daftar Asisten</strong> dan tab <strong>Import Excel</strong> siap digunakan
+            <strong>Daftar Asisten</strong> dan tab <strong>Impor Excel</strong> siap digunakan
             kembali.
           </p>
         </div>

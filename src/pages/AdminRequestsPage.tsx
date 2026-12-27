@@ -320,8 +320,38 @@ export function AdminRequestsPage({
     if (!deleteAnnTarget) return;
     setDeleteAnnSubmitting(true);
     try {
-      await apiRequest(`/announcements/${deleteAnnTarget.id}`, { method: 'DELETE' });
-      pushToast({ type: 'success', title: 'Pengumuman dihapus' });
+      const res = await apiRequest<{ deleted: boolean; undoToken?: string | null }>(
+        `/announcements/${deleteAnnTarget.id}`,
+        { method: 'DELETE' }
+      );
+      const undoToken = res.data?.undoToken || null;
+      pushToast(
+        {
+          type: 'success',
+          title: 'Pengumuman dihapus',
+          action: undoToken
+            ? {
+                label: 'Urungkan',
+                onClick: () => {
+                  void (async () => {
+                    try {
+                      await apiRequest(`/undo/${encodeURIComponent(undoToken)}`, { method: 'POST' });
+                      pushToast({ type: 'success', title: 'Pengumuman dikembalikan' });
+                      await loadAnnouncements();
+                    } catch (undoErr) {
+                      pushToast({
+                        type: 'error',
+                        title: 'Gagal mengurungkan penghapusan',
+                        message: undoErr instanceof ApiError ? undoErr.message : undefined,
+                      });
+                    }
+                  })();
+                },
+              }
+            : undefined,
+        },
+        8000
+      );
       setDeleteAnnTarget(null);
       await loadAnnouncements();
     } catch (err) {

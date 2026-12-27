@@ -11,6 +11,7 @@ import {
   Copy,
   CreditCard,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FileSpreadsheet,
@@ -24,6 +25,7 @@ import {
   Lock,
   LogIn,
   LogOut,
+  MapPin,
   Maximize2,
   MessageCircle,
   Minimize2,
@@ -95,6 +97,50 @@ interface AttendanceRow {
   status: 'on_time' | 'late';
   source?: string;
   note?: string | null;
+  locationLat?: number | null;
+  locationLng?: number | null;
+  locationAccuracy?: number | null;
+  locationCapturedAt?: string | null;
+}
+
+function renderAttendanceLocation(row: AttendanceRow) {
+  if (
+    typeof row.locationLat !== 'number' ||
+    typeof row.locationLng !== 'number' ||
+    !Number.isFinite(row.locationLat) ||
+    !Number.isFinite(row.locationLng)
+  ) {
+    return (
+      <span className="text-xs text-[var(--color-text-subtle)]">Tidak tercatat</span>
+    );
+  }
+  const latStr = row.locationLat.toFixed(5);
+  const lngStr = row.locationLng.toFixed(5);
+  const mapsUrl = `https://www.google.com/maps?q=${encodeURIComponent(`${row.locationLat},${row.locationLng}`)}`;
+  return (
+    <a
+      href={mapsUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={
+        row.locationCapturedAt
+          ? `Tercatat ${new Date(row.locationCapturedAt).toLocaleString('id-ID')}`
+          : 'Buka di Google Maps'
+      }
+      className="inline-flex items-center gap-1 text-xs font-mono text-[var(--color-accent)] hover:underline whitespace-nowrap"
+    >
+      <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
+      <span>
+        {latStr}, {lngStr}
+      </span>
+      {typeof row.locationAccuracy === 'number' && Number.isFinite(row.locationAccuracy) && (
+        <span className="text-[10px] text-[var(--color-text-subtle)]">
+          ±{Math.round(row.locationAccuracy)}m
+        </span>
+      )}
+      <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-75" aria-hidden="true" />
+    </a>
+  );
 }
 
 interface MemberRow {
@@ -1077,7 +1123,7 @@ export function DashboardWireframe({
                 ? `Notifikasi reset (${pendingResetCount} baru)`
                 : 'Notifikasi reset'
             }
-            title="Notifikasi Reset Password / Device"
+            title="Notifikasi Reset Kata Sandi / Perangkat"
             className={`oa-press relative h-9 w-9 inline-flex items-center justify-center rounded-[var(--radius-md)] border transition-colors cursor-pointer ${
               pendingResetCount > 0
                 ? 'border-[var(--color-accent)] bg-[var(--color-surface-elevated)] text-[var(--color-accent)] hover:bg-[var(--color-surface-muted)]'
@@ -2092,12 +2138,44 @@ export function MembersWireframe({
     if (!deleteTarget) return;
     setDeleteSubmitting(true);
     try {
-      await apiRequest(`/members/${deleteTarget.id}`, { method: 'DELETE' });
-      pushToast({
-        type: 'success',
-        title: 'Anggota dihapus',
-        message: `${deleteTarget.name} (${deleteTarget.code}) telah dihapus.`,
-      });
+      const res = await apiRequest<{ deleted: boolean; undoToken?: string | null }>(
+        `/members/${deleteTarget.id}`,
+        { method: 'DELETE' }
+      );
+      const undoToken = res.data?.undoToken || null;
+      const deletedLabel = `${deleteTarget.name} (${deleteTarget.code})`;
+      pushToast(
+        {
+          type: 'success',
+          title: 'Anggota dihapus',
+          message: `${deletedLabel} telah dihapus.`,
+          action: undoToken
+            ? {
+                label: 'Urungkan',
+                onClick: () => {
+                  void (async () => {
+                    try {
+                      await apiRequest(`/undo/${encodeURIComponent(undoToken)}`, { method: 'POST' });
+                      pushToast({
+                        type: 'success',
+                        title: 'Anggota dikembalikan',
+                        message: `${deletedLabel} berhasil dipulihkan.`,
+                      });
+                      await loadMembers(page, search);
+                    } catch (undoErr) {
+                      pushToast({
+                        type: 'error',
+                        title: 'Gagal mengurungkan penghapusan',
+                        message: undoErr instanceof ApiError ? undoErr.message : undefined,
+                      });
+                    }
+                  })();
+                },
+              }
+            : undefined,
+        },
+        8000
+      );
       setDeleteTarget(null);
       await loadMembers(page, search);
     } catch (err) {
@@ -2882,12 +2960,44 @@ export function LogsWireframe() {
     if (!deleteRow) return;
     setDeleteSubmitting(true);
     try {
-      await apiRequest(`/attendances/${deleteRow.id}`, { method: 'DELETE' });
-      pushToast({
-        type: 'success',
-        title: 'Catatan absensi dihapus',
-        message: `${deleteRow.memberName} · ${deleteRow.dayDateLabel}`,
-      });
+      const res = await apiRequest<{ deleted: boolean; undoToken?: string | null }>(
+        `/attendances/${deleteRow.id}`,
+        { method: 'DELETE' }
+      );
+      const undoToken = res.data?.undoToken || null;
+      const deletedLabel = `${deleteRow.memberName} · ${deleteRow.dayDateLabel}`;
+      pushToast(
+        {
+          type: 'success',
+          title: 'Catatan absensi dihapus',
+          message: deletedLabel,
+          action: undoToken
+            ? {
+                label: 'Urungkan',
+                onClick: () => {
+                  void (async () => {
+                    try {
+                      await apiRequest(`/undo/${encodeURIComponent(undoToken)}`, { method: 'POST' });
+                      pushToast({
+                        type: 'success',
+                        title: 'Catatan absensi dikembalikan',
+                        message: deletedLabel,
+                      });
+                      await loadLogs(page);
+                    } catch (undoErr) {
+                      pushToast({
+                        type: 'error',
+                        title: 'Gagal mengurungkan penghapusan',
+                        message: undoErr instanceof ApiError ? undoErr.message : undefined,
+                      });
+                    }
+                  })();
+                },
+              }
+            : undefined,
+        },
+        8000
+      );
       setDeleteRow(null);
       await loadLogs(page);
     } catch (err) {
@@ -3097,6 +3207,11 @@ export function LogsWireframe() {
                   ),
               },
               {
+                key: 'location',
+                header: 'Lokasi',
+                render: (r) => renderAttendanceLocation(r),
+              },
+              {
                 key: 'actions',
                 header: 'Aksi',
                 align: 'right',
@@ -3159,6 +3274,10 @@ export function LogsWireframe() {
                     <span className="text-[var(--color-text-subtle)] block">Pulang</span>
                     <span className="font-mono font-semibold tabular-nums">{r.checkOutTime}</span>
                   </div>
+                </div>
+                <div className="pt-1.5 border-t border-[var(--color-border)] flex items-center justify-between gap-2 text-xs">
+                  <span className="text-[var(--color-text-subtle)] shrink-0">Lokasi</span>
+                  <div className="min-w-0 truncate">{renderAttendanceLocation(r)}</div>
                 </div>
                 <div className="flex items-center justify-end gap-1 pt-2 border-t border-[var(--color-border)]">
                   <Button variant="ghost" size="sm" onClick={() => openRowCorrection(r)}>
@@ -3234,6 +3353,9 @@ export function LogsWireframe() {
                     <LogOut className="w-3 h-3 text-[var(--color-text-subtle)] shrink-0" aria-hidden="true" />
                     {r.checkOutTime}
                   </span>
+                  {typeof r.locationLat === 'number' && typeof r.locationLng === 'number' && (
+                    <span className="inline-flex items-center">{renderAttendanceLocation(r)}</span>
+                  )}
                 </div>
               </div>
             ))}
@@ -3458,7 +3580,7 @@ export function ReportsWireframe() {
                 className="w-full px-3.5 py-2 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] flex items-center gap-2.5 transition-colors cursor-pointer"
               >
                 <FileText className="w-3.5 h-3.5 text-[var(--color-text-muted)] shrink-0" aria-hidden="true" />
-                <span>Download PDF</span>
+                <span>Unduh PDF</span>
               </button>
               <button
                 type="button"
@@ -3467,7 +3589,7 @@ export function ReportsWireframe() {
                 className="w-full px-3.5 py-2 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] flex items-center gap-2.5 transition-colors cursor-pointer"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 text-[var(--color-text-muted)] shrink-0" aria-hidden="true" />
-                <span>Download Excel</span>
+                <span>Unduh Excel</span>
               </button>
               <button
                 type="button"
@@ -3476,7 +3598,7 @@ export function ReportsWireframe() {
                 className="w-full px-3.5 py-2 text-xs font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-muted)] flex items-center gap-2.5 transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5 text-[var(--color-text-muted)] shrink-0" aria-hidden="true" />
-                <span>Download CSV</span>
+                <span>Unduh CSV</span>
               </button>
             </div>
           )}
@@ -4397,8 +4519,8 @@ export function KioskWireframe({
               <button
                 type="button"
                 onClick={() => onExitSplit?.()}
-                title="Tutup Split Layar"
-                aria-label="Tutup Split Layar"
+                title="Tutup Layar Terbagi"
+                aria-label="Tutup Layar Terbagi"
                 className="oa-press inline-flex items-center justify-center w-8 h-8 rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)]/70 text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)] transition-colors cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" aria-hidden="true" />
@@ -4414,8 +4536,8 @@ export function KioskWireframe({
               type="button"
               onClick={() => setDisplayMenuOpen((o) => !o)}
               aria-expanded={displayMenuOpen}
-              aria-label="Pilih mode tampilan Kiosk"
-              title="Mode Tampilan (Layar Penuh / Split Layar)"
+              aria-label="Pilih mode tampilan Kios"
+              title="Mode Tampilan (Layar Penuh / Layar Terbagi)"
               className="inline-flex items-center gap-1.5 h-9 px-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:border-[var(--color-border-strong)] transition-colors cursor-pointer"
             >
               <Maximize2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -4670,7 +4792,7 @@ export function KioskWireframe({
               )}
 
               <p className="text-xs text-[var(--color-text-muted)]">
-                Scan menggunakan menu <strong>Scan QR Absensi</strong> di Portal User dari perangkat
+                Pindai menggunakan menu <strong>Pindai QR Absensi</strong> di Portal Pengguna dari perangkat
                 yang terdaftar.
               </p>
 

@@ -9,12 +9,16 @@ import {
   ChevronRight,
   Clock,
   Download,
+  ExternalLink,
   Eye,
+  MapPin,
+  RefreshCw,
   Save,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { ArchiveSimulationModal } from '../components/ArchiveSimulationModal';
+import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Input } from '../components/ui/Input';
@@ -53,6 +57,78 @@ interface AdminLockState {
   isOwnDevice: boolean;
   autoUnlockTime: string;
   isShift1Window: boolean;
+}
+
+interface AttendanceLogRow {
+  id: number;
+  memberId: number;
+  memberName: string;
+  memberCode: string;
+  date: string;
+  dayDateLabel: string;
+  checkInTime: string;
+  checkOutTime: string;
+  status: 'on_time' | 'late';
+  source?: string;
+  locationLat?: number | null;
+  locationLng?: number | null;
+  locationAccuracy?: number | null;
+  locationCapturedAt?: string | null;
+}
+
+function formatLogSource(source?: string): string {
+  switch (source) {
+    case 'qr_dynamic':
+      return 'QR Dinamis';
+    case 'rfid':
+      return 'RFID';
+    case 'pin':
+      return 'PIN';
+    case 'manual':
+      return 'Manual';
+    default:
+      return source || '-';
+  }
+}
+
+function renderLogLocation(row: AttendanceLogRow) {
+  if (
+    typeof row.locationLat !== 'number' ||
+    typeof row.locationLng !== 'number' ||
+    !Number.isFinite(row.locationLat) ||
+    !Number.isFinite(row.locationLng)
+  ) {
+    return (
+      <span className="text-xs text-[var(--color-text-subtle)]">Tidak tercatat</span>
+    );
+  }
+  const latStr = row.locationLat.toFixed(5);
+  const lngStr = row.locationLng.toFixed(5);
+  const mapsUrl = `https://www.google.com/maps?q=${encodeURIComponent(`${row.locationLat},${row.locationLng}`)}`;
+  return (
+    <a
+      href={mapsUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={
+        row.locationCapturedAt
+          ? `Tercatat ${new Date(row.locationCapturedAt).toLocaleString('id-ID')}`
+          : 'Buka di Google Maps'
+      }
+      className="inline-flex items-center gap-1 text-xs font-mono text-[var(--color-accent)] hover:underline whitespace-nowrap"
+    >
+      <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
+      <span>
+        {latStr}, {lngStr}
+      </span>
+      {typeof row.locationAccuracy === 'number' && Number.isFinite(row.locationAccuracy) && (
+        <span className="text-[10px] text-[var(--color-text-subtle)]">
+          ±{Math.round(row.locationAccuracy)}m
+        </span>
+      )}
+      <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-75" aria-hidden="true" />
+    </a>
+  );
 }
 
 interface AslabDaySettingsResponse {
@@ -435,7 +511,47 @@ export function AslabSettingsPage({
     }
   };
 
-  const [activeTab, setActiveTab] = useState<'general' | 'rules' | 'backup' | 'danger'>('general');
+  const [activeTab, setActiveTab] = useState<'general' | 'rules' | 'backup' | 'logs' | 'danger'>('general');
+
+  // Attendance Logs (includes GPS location visible only in Admin Settings)
+  const LOGS_PAGE_SIZE = 15;
+  const [logRows, setLogRows] = useState<AttendanceLogRow[]>([]);
+  const [logTotal, setLogTotal] = useState(0);
+  const [logPage, setLogPage] = useState(1);
+  const [loadingLogs, setLoadingLogs] = useState(false);
+
+  const loadAttendanceLogs = useCallback(
+    async (targetPage: number) => {
+      setLoadingLogs(true);
+      try {
+        const res = await apiRequest<{
+          items: AttendanceLogRow[];
+          total: number;
+          page: number;
+          pageSize: number;
+        }>(`/attendances?page=${targetPage}&pageSize=${LOGS_PAGE_SIZE}`);
+        setLogRows(res.data.items || []);
+        setLogTotal(Number(res.data.total || 0));
+      } catch (err) {
+        pushToast({
+          type: 'error',
+          title: 'Gagal memuat log absensi',
+          message: err instanceof ApiError ? err.message : undefined,
+        });
+      } finally {
+        setLoadingLogs(false);
+      }
+    },
+    [pushToast]
+  );
+
+  useEffect(() => {
+    if (activeTab === 'logs') {
+      void loadAttendanceLogs(logPage);
+    }
+  }, [activeTab, loadAttendanceLogs, logPage]);
+
+  const totalLogPages = Math.max(1, Math.ceil(logTotal / LOGS_PAGE_SIZE));
 
   // Factory Reset (Area Berbahaya) + 30s Math Verification Modal state
   const [destroyModalOpen, setDestroyModalOpen] = useState(false);
@@ -551,15 +667,16 @@ export function AslabSettingsPage({
       ) : (
         <div className="space-y-5">
           {/* Top Tab Navbar (only active tab content renders below) */}
-          <SegmentedSwitch<'general' | 'rules' | 'backup' | 'danger'>
+          <SegmentedSwitch<'general' | 'rules' | 'backup' | 'logs' | 'danger'>
             ariaLabel="Tab Pengaturan"
             variant="underline"
             value={activeTab}
             onChange={setActiveTab}
             options={[
-              { id: 'general', label: 'General' },
+              { id: 'general', label: 'Umum' },
               { id: 'rules', label: 'Aturan Keterlambatan' },
-              { id: 'backup', label: 'Backup Data' },
+              { id: 'backup', label: 'Cadangan Data' },
+              { id: 'logs', label: 'Log' },
               { id: 'danger', label: 'Area Berbahaya' },
             ]}
           />
@@ -568,7 +685,7 @@ export function AslabSettingsPage({
             {activeTab === 'general' && (
               <section key="tab-general" className="oa-tab-panel space-y-6 text-left">
                 <div className="space-y-1 pb-3 border-b border-[var(--color-border)]">
-                  <h2 className="text-base font-semibold text-[var(--color-text)]">General</h2>
+                  <h2 className="text-base font-semibold text-[var(--color-text)]">Umum</h2>
                   <p className="text-xs text-[var(--color-text-muted)]">
                     Pengaturan keamanan akses akun admin pada perangkat ini.
                   </p>
@@ -576,16 +693,16 @@ export function AslabSettingsPage({
 
                 <div className="flex items-start sm:items-center justify-between gap-6 py-1">
                   <div className="min-w-0 space-y-1">
-                    <p className="text-sm font-medium text-[var(--color-text)]">Lock Admin</p>
+                    <p className="text-sm font-medium text-[var(--color-text)]">Kunci Admin</p>
                     <p className="text-xs text-[var(--color-text-muted)] leading-relaxed max-w-xl">
-                      Kunci akun admin pada perangkat ini agar tidak dapat login di perangkat lain. Aktif otomatis saat login Shift 1 dan nonaktif pukul 18:00 WIB.
+                      Kunci akun admin pada perangkat ini agar tidak dapat masuk di perangkat lain. Aktif otomatis saat masuk Shift 1 dan nonaktif pukul 18:00 WIB.
                     </p>
                   </div>
                   <button
                     type="button"
                     role="switch"
                     aria-checked={Boolean(adminLock?.isLocked)}
-                    aria-label="Aktifkan atau nonaktifkan Lock Admin"
+                    aria-label="Aktifkan atau nonaktifkan Kunci Admin"
                     disabled={togglingLock || (Boolean(adminLock?.isLocked) && !adminLock?.isOwnDevice)}
                     onClick={() => void handleToggleAdminLock()}
                     className={`oa-press relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-50 ${
@@ -629,7 +746,7 @@ export function AslabSettingsPage({
                     />
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <Input
-                        label="Maksimal Assign per Sesi"
+                        label="Maksimal Penugasan per Sesi"
                         type="number"
                         min={2}
                         max={10}
@@ -637,7 +754,7 @@ export function AslabSettingsPage({
                         onChange={(e) => setMaxAssignInput(e.target.value)}
                       />
                       <Input
-                        label="Jumlah Baris Default"
+                        label="Jumlah Baris Bawaan"
                         type="number"
                         min={1}
                         max={6}
@@ -657,7 +774,7 @@ export function AslabSettingsPage({
                       onChange={(e) => setLateLimitInput(e.target.value)}
                     />
                     <Input
-                      label="Maksimal Assign per Sesi"
+                      label="Maksimal Penugasan per Sesi"
                       type="number"
                       min={2}
                       max={10}
@@ -665,7 +782,7 @@ export function AslabSettingsPage({
                       onChange={(e) => setMaxAssignInput(e.target.value)}
                     />
                     <Input
-                      label="Jumlah Baris Default"
+                      label="Jumlah Baris Bawaan"
                       type="number"
                       min={1}
                       max={6}
@@ -692,9 +809,9 @@ export function AslabSettingsPage({
               <section key="tab-backup" className="oa-tab-panel space-y-6 text-left">
                 <div className="flex flex-wrap items-start justify-between gap-4 pb-3 border-b border-[var(--color-border)]">
                   <div className="space-y-1">
-                    <h2 className="text-base font-semibold text-[var(--color-text)]">Backup Data</h2>
+                    <h2 className="text-base font-semibold text-[var(--color-text)]">Cadangan Data</h2>
                     <p className="text-xs text-[var(--color-text-muted)]">
-                      Setiap hasil assign harian tersimpan otomatis dalam format JSON. Ditampilkan 6 data per halaman (1 minggu hari masuk).
+                      Setiap hasil penugasan harian tersimpan otomatis dalam format JSON. Ditampilkan 6 data per halaman (1 minggu hari masuk).
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -917,6 +1034,126 @@ export function AslabSettingsPage({
               </section>
             )}
 
+            {activeTab === 'logs' && (
+              <section key="tab-logs" className="oa-tab-panel space-y-5 text-left">
+                <div className="flex flex-wrap items-start justify-between gap-4 pb-3 border-b border-[var(--color-border)]">
+                  <div className="space-y-1">
+                    <h2 className="text-base font-semibold text-[var(--color-text)]">Log Absensi &amp; Lokasi</h2>
+                    <p className="text-xs text-[var(--color-text-muted)]">
+                      Data koordinat lokasi saat absensi hanya ditampilkan di halaman Log ini untuk menjaga kerapian tabel Dasbor dan Penugasan.
+                    </p>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={loadingLogs}
+                    onClick={() => void loadAttendanceLogs(logPage)}
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 shrink-0 ${loadingLogs ? 'animate-spin' : ''}`}
+                      aria-hidden="true"
+                    />
+                    Muat Ulang
+                  </Button>
+                </div>
+
+                {loadingLogs && logRows.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-[var(--color-text-muted)]">
+                    Memuat log absensi...
+                  </p>
+                ) : logRows.length === 0 ? (
+                  <div className="py-8 flex flex-col items-center text-center gap-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)]/40">
+                    <StoryIllustration variant="empty" className="w-36" />
+                    <p className="text-xs text-[var(--color-text-muted)]">
+                      Belum ada riwayat absensi yang tercatat.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <div className="overflow-x-auto rounded-[var(--radius-md)] border border-[var(--color-border)]">
+                      <table className="w-full text-left text-sm border-collapse">
+                        <thead className="bg-[var(--color-surface)] border-b border-[var(--color-border)] text-xs text-[var(--color-text-muted)]">
+                          <tr>
+                            <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Nama</th>
+                            <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Tanggal</th>
+                            <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Metode</th>
+                            <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Masuk</th>
+                            <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Pulang</th>
+                            <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Status</th>
+                            <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Lokasi</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--color-border)] bg-[var(--color-bg)]">
+                          {logRows.map((row) => (
+                            <tr
+                              key={row.id}
+                              className="hover:bg-[var(--color-surface-muted)]/60 transition-colors"
+                            >
+                              <td className="py-3 px-4 font-medium text-[var(--color-text)] whitespace-nowrap">
+                                <span>{row.memberName}</span>
+                                <span className="ml-2 font-mono text-[11px] text-[var(--color-text-subtle)]">
+                                  {row.memberCode}
+                                </span>
+                              </td>
+                              <td className="py-3 px-4 text-xs text-[var(--color-text-muted)] whitespace-nowrap">
+                                {row.dayDateLabel}
+                              </td>
+                              <td className="py-3 px-4 text-xs text-[var(--color-text-muted)] whitespace-nowrap">
+                                {formatLogSource(row.source)}
+                              </td>
+                              <td className="py-3 px-4 font-mono text-xs tabular-nums whitespace-nowrap">
+                                {row.checkInTime}
+                              </td>
+                              <td className="py-3 px-4 font-mono text-xs tabular-nums whitespace-nowrap">
+                                {row.checkOutTime}
+                              </td>
+                              <td className="py-3 px-4 whitespace-nowrap">
+                                {row.status === 'on_time' ? (
+                                  <Badge variant="success" label="Tepat waktu" />
+                                ) : (
+                                  <Badge variant="warning" label="Terlambat" />
+                                )}
+                              </td>
+                              <td className="py-3 px-4 whitespace-nowrap">
+                                {renderLogLocation(row)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--color-text-muted)]">
+                      <span>
+                        Total <strong className="font-mono text-[var(--color-text)]">{logTotal}</strong> catatan · Halaman{' '}
+                        <strong className="font-mono text-[var(--color-text)]">{logPage}</strong> / {totalLogPages}
+                      </span>
+                      <div className="inline-flex items-center gap-1.5">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={logPage <= 1 || loadingLogs}
+                          onClick={() => setLogPage((p) => Math.max(1, p - 1))}
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          Sebelumnya
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={logPage >= totalLogPages || loadingLogs}
+                          onClick={() => setLogPage((p) => Math.min(totalLogPages, p + 1))}
+                        >
+                          Berikutnya
+                          <ChevronRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+
             {activeTab === 'danger' && (
               <section key="tab-danger" className="oa-tab-panel space-y-6 text-left">
                 <div className="space-y-1 pb-3 border-b border-[var(--color-danger-border)]/70">
@@ -935,11 +1172,11 @@ export function AslabSettingsPage({
                       Hapus Semua Data &amp; Reset Akun Admin
                     </p>
                     <p className="text-xs text-[var(--color-text-muted)] leading-relaxed max-w-xl">
-                      Sebelum menghapus, sistem akan mengunduh <strong>backup JSON otomatis</strong>{' '}
+                      Sebelum menghapus, sistem akan mengunduh <strong>cadangan JSON otomatis</strong>{' '}
                       seluruh jadwal dan arsip. Setelah itu seluruh data asisten, jadwal, absensi,
                       arsip, dan log akan dihapus, menyisakan akun admin yang otomatis direset ke
-                      username <strong className="font-mono text-[var(--color-text)]">admin</strong>{' '}
-                      dan password{' '}
+                      nama pengguna <strong className="font-mono text-[var(--color-text)]">admin</strong>{' '}
+                      dan kata sandi{' '}
                       <strong className="font-mono text-[var(--color-text)]">admin1234</strong>.
                     </p>
                   </div>
@@ -950,7 +1187,7 @@ export function AslabSettingsPage({
                     className="shrink-0"
                   >
                     <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    Destroy &amp; Reset
+                    Hapus &amp; Reset
                   </Button>
                 </div>
               </section>
@@ -1001,7 +1238,7 @@ export function AslabSettingsPage({
               loading={destroyingAll}
             >
               <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              Konfirmasi &amp; Destroy
+              Konfirmasi &amp; Hapus
             </Button>
           </>
         }

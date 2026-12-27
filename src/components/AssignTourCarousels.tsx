@@ -813,10 +813,10 @@ function AutoExcelCarousel({ initialSlide = 0 }: { initialSlide?: number }) {
   const slides: SlideDef[] = [
     {
       badge: 'Langkah 1 / 3 · Unduh Template',
-      title: 'Download Template Excel yang Disediakan',
+      title: 'Unduh Template Excel yang Disediakan',
       description: (
         <>
-          Buka tab <strong>Import Excel</strong> (pastikan jadwal sudah dikosongkan terlebih dahulu lewat{' '}
+          Buka tab <strong>Impor Excel</strong> (pastikan jadwal sudah dikosongkan terlebih dahulu lewat{' '}
           <strong>Hapus Semua Jadwal</strong>), lalu klik tautan <strong>Disini</strong> untuk mengunduh
           template resmi.
         </>
@@ -1424,7 +1424,7 @@ function AssignRoleShareDemo() {
     <RealAppFrame>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[#2b3254] bg-[#141930] p-4">
         <div className="space-y-1 text-xs">
-          <p className="font-bold text-white">Assignment Shift 1 Tersimpan</p>
+          <p className="font-bold text-white">Penugasan Shift 1 Tersimpan</p>
           <p className="text-[#9aa4ca]">PJ: brenda · PJL: hafiz</p>
         </div>
         <span
@@ -1474,20 +1474,20 @@ function AssignRoleCarousel() {
       visual: <AssignRoleInfoDemo />,
     },
     {
-      badge: 'Langkah 2 / 3 · Pilih Role & Submit',
-      title: 'Tentukan Role Tiap Asisten lalu Submit',
+      badge: 'Langkah 2 / 3 · Pilih Peran & Kirim',
+      title: 'Tentukan Peran Tiap Asisten lalu Kirim',
       description: (
         <>
-          Klik dropdown pada setiap baris asisten untuk memilih role (<strong>PJ</strong>,{' '}
+          Klik menu pilihan pada setiap baris asisten untuk memilih peran (<strong>PJ</strong>,{' '}
           <strong>PJL</strong>, atau <strong>Penilai + Baris</strong>), lalu tekan tombol{' '}
-          <strong>Submit</strong>. Asisten berstatus <strong>Terlambat</strong> otomatis dinonaktifkan.
+          <strong>Kirim</strong>. Asisten berstatus <strong>Terlambat</strong> otomatis dinonaktifkan.
         </>
       ),
       visual: <AssignRolePickDemo />,
     },
     {
-      badge: 'Langkah 3 / 3 · Share Info',
-      title: 'Bagikan Hasil Assign ke Grup WhatsApp',
+      badge: 'Langkah 3 / 3 · Bagikan Info',
+      title: 'Bagikan Hasil Penugasan ke Grup WhatsApp',
       description: (
         <>
           Setelah penugasan tersubmit, salin ringkasan hasil assignment lalu bagikan langsung ke grup

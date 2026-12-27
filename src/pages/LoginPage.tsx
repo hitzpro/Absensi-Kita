@@ -25,7 +25,7 @@ export interface LoginPageProps {
   showDefaultAdminHint: boolean;
   portalProfileType: UserProfileType;
   aslabMode: boolean;
-  onAslabModeChange: (enabled: boolean) => void;
+  onChangeMode?: () => void;
   onSuccess: (admin: AdminUser) => void;
   onUserWireframeLogin: () => void;
 }
@@ -59,7 +59,7 @@ export function LoginPage({
   showDefaultAdminHint,
   portalProfileType,
   aslabMode,
-  onAslabModeChange,
+  onChangeMode,
   onSuccess,
   onUserWireframeLogin,
 }: LoginPageProps) {
@@ -139,12 +139,6 @@ export function LoginPage({
     setDeviceResetResult(null);
     setDeviceManualSubmitted(false);
   }, [mode]);
-
-  const toggleAslabMode = () => {
-    const next = !aslabMode;
-    setFormError(null);
-    onAslabModeChange(next);
-  };
 
   const openResetForm = () => {
     setFormError(null);
@@ -481,28 +475,30 @@ export function LoginPage({
     mode === 'user'
       ? showResetForm
         ? resetMode === 'device'
-          ? 'Reset Device'
-          : 'Reset Password'
+          ? 'Reset Perangkat'
+          : 'Reset Kata Sandi'
         : aslabMode
-          ? 'Login Asisten'
+          ? 'Masuk Asisten'
           : `Portal ${profileLabel}`
       : isSetupFlow
         ? 'Buat Admin Awal'
-        : 'Login Admin';
+        : aslabMode
+          ? 'Masuk Admin Asisten'
+          : 'Masuk Admin Umum';
 
   const cardDescription =
     mode === 'user'
       ? showResetForm
         ? resetMode === 'device'
           ? 'Verifikasi akun untuk melihat perangkat terkunci. Tersedia 3x reset otomatis, selebihnya melalui persetujuan Admin.'
-          : 'Masukkan nama lengkap dan nomor telepon aktif untuk mengajukan reset password ke Admin.'
+          : 'Masukkan nama lengkap dan nomor telepon aktif untuk mengajukan reset kata sandi ke Admin.'
         : aslabMode
-          ? 'Masuk menggunakan username dan password yang terdaftar.'
-          : 'Masuk menggunakan ID Anggota atau username yang terdaftar.'
+          ? 'Masuk menggunakan nama pengguna dan kata sandi asisten yang terdaftar.'
+          : 'Masuk menggunakan ID Anggota atau nama pengguna yang terdaftar.'
       : isSetupFlow
-        ? 'Atur username dan password awal (min. 8 karakter).'
+        ? 'Atur nama pengguna dan kata sandi awal (min. 8 karakter).'
         : showDefaultAdminHint
-          ? 'Masuk menggunakan akun administrator (default: admin / admin1234).'
+          ? 'Masuk menggunakan akun administrator (bawaan: admin / admin1234).'
           : 'Masuk menggunakan akun administrator.';
 
   return (
@@ -554,8 +550,8 @@ export function LoginPage({
                         onChange={handleResetModeChange}
                         className="w-full justify-center [&>button]:flex-1 [&>button]:justify-center"
                         options={[
-                          { id: 'password', label: 'Reset Password' },
-                          { id: 'device', label: 'Reset Device' },
+                          { id: 'password', label: 'Reset Kata Sandi' },
+                          { id: 'device', label: 'Reset Perangkat' },
                         ]}
                       />
                     </div>
@@ -828,19 +824,19 @@ export function LoginPage({
                     {mode === 'admin' ? (
                       <>
                         <Input
-                          label="Username"
+                          label="Nama Pengguna"
                           value={username}
                           onChange={(e) => setUsername(e.target.value)}
-                          placeholder="Masukkan username"
+                          placeholder="Masukkan nama pengguna"
                           autoComplete="username"
                           required
                         />
                         <Input
-                          label="Password"
+                          label="Kata Sandi"
                           type={showAdminPassword ? 'text' : 'password'}
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
-                          placeholder={isSetupFlow ? 'Minimal 8 karakter' : 'Masukkan password'}
+                          placeholder={isSetupFlow ? 'Minimal 8 karakter' : 'Masukkan kata sandi'}
                           autoComplete={isSetupFlow ? 'new-password' : 'current-password'}
                           error={formError || undefined}
                           required
@@ -848,8 +844,8 @@ export function LoginPage({
                             <button
                               type="button"
                               onClick={() => setShowAdminPassword((v) => !v)}
-                              aria-label={showAdminPassword ? 'Sembunyikan password' : 'Lihat password'}
-                              title={showAdminPassword ? 'Sembunyikan password' : 'Lihat password'}
+                              aria-label={showAdminPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                              title={showAdminPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
                               className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-text-subtle)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
                             >
                               {showAdminPassword ? (
@@ -877,22 +873,22 @@ export function LoginPage({
                     ) : (
                       <>
                         <Input
-                          label={aslabMode ? 'Username' : 'ID Anggota / Username'}
+                          label={aslabMode ? 'Nama Pengguna' : 'ID Anggota / Nama Pengguna'}
                           value={userIdentifier}
                           onChange={(e) => setUserIdentifier(e.target.value)}
                           placeholder={
-                            aslabMode ? 'Masukkan username' : 'ID Anggota atau username'
+                            aslabMode ? 'Masukkan nama pengguna' : 'ID Anggota atau nama pengguna'
                           }
                           autoComplete="username"
                           required
                         />
                         <Input
-                          label={aslabMode ? 'Password' : 'PIN (4 Digit) / Password'}
+                          label={aslabMode ? 'Kata Sandi' : 'PIN (4 Digit) / Kata Sandi'}
                           type={showUserSecret ? 'text' : 'password'}
                           value={userSecret}
                           onChange={(e) => setUserSecret(e.target.value)}
                           placeholder={
-                            aslabMode ? 'Masukkan password' : 'Masukkan PIN atau password'
+                            aslabMode ? 'Masukkan kata sandi' : 'Masukkan PIN atau kata sandi'
                           }
                           autoComplete="current-password"
                           error={formError || undefined}
@@ -932,7 +928,7 @@ export function LoginPage({
                             onClick={openResetForm}
                             className="text-xs font-medium text-[var(--color-accent)] hover:underline cursor-pointer"
                           >
-                            Reset Password / Device
+                            Reset Kata Sandi / Perangkat
                           </button>
                         </div>
                       </>
@@ -950,39 +946,20 @@ export function LoginPage({
                   </form>
                 )}
 
-                {/* Mode Aslab Switch — strictly on Admin Login (/login-admin) ONLY */}
-                {mode === 'admin' && (
-                  <div className="mt-5 pt-4 border-t border-[var(--color-border)] flex items-center justify-between gap-3">
-                    <div className="min-w-0 text-left">
-                      <p className="text-xs font-medium text-[var(--color-text)]">Mode Aslab</p>
-                      <p className="text-[11px] text-[var(--color-text-subtle)]">
-                        Aktifkan tema &amp; alur khusus asisten lab
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={aslabMode}
-                      aria-label="Aktifkan atau nonaktifkan Mode Aslab"
-                      onClick={toggleAslabMode}
-                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
-                        aslabMode
-                          ? 'bg-[var(--color-accent)] border-[var(--color-accent)]'
-                          : 'bg-[var(--color-surface-muted)] border-[var(--color-border-strong)]/40'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-3.5 w-3.5 transform rounded-full shadow-xs transition-transform ${
-                          aslabMode
-                            ? 'translate-x-[17px] bg-[var(--color-accent-text)]'
-                            : 'translate-x-[2px] bg-white'
-                        }`}
-                      />
-                    </button>
-                  </div>
-                )}
               </section>
               </div>
+
+              {onChangeMode && !showResetForm && (
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    onClick={onChangeMode}
+                    className="text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
+                  >
+                    Ganti mode penggunaan ({aslabMode ? 'Asisten' : 'Umum'})
+                  </button>
+                </div>
+              )}
             </div>
       </motion.div>
     </div>

@@ -17,6 +17,7 @@ import {
   Loader2,
   Lock,
   LogOut,
+  MapPin,
   Megaphone,
   Menu,
   Paperclip,
@@ -422,6 +423,15 @@ export function UserPortalWireframe({
   const [qrCameraError, setQrCameraError] = useState<string | null>(null);
   const [manualQrToken, setManualQrToken] = useState('');
   const [qrAttendResult, setQrAttendResult] = useState<QrAttendResult | null>(null);
+  const [locationState, setLocationState] = useState<
+    'idle' | 'requesting' | 'granted' | 'denied' | 'unsupported'
+  >('idle');
+  const [locationCoords, setLocationCoords] = useState<{
+    lat: number;
+    lng: number;
+    accuracy: number | null;
+    capturedAt: string;
+  } | null>(null);
 
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [showLockInfo, setShowLockInfo] = useState(false);
@@ -433,6 +443,76 @@ export function UserPortalWireframe({
   const rafRef = useRef<number | null>(null);
   const submittingQrRef = useRef<boolean>(false);
   const scanStartedAtRef = useRef<number>(0);
+  const locationRef = useRef<{
+    lat: number;
+    lng: number;
+    accuracy: number | null;
+    capturedAt: string;
+  } | null>(null);
+
+  const requestLocationFix = useCallback(async (timeoutMs = 5000) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLocationState('unsupported');
+      return null;
+    }
+    setLocationState('requesting');
+    return new Promise<{
+      lat: number;
+      lng: number;
+      accuracy: number | null;
+      capturedAt: string;
+    } | null>((resolve) => {
+      let settled = false;
+      const done = (
+        value: {
+          lat: number;
+          lng: number;
+          accuracy: number | null;
+          capturedAt: string;
+        } | null
+      ) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      const timer = window.setTimeout(() => {
+        setLocationState((prev) => (prev === 'requesting' ? 'idle' : prev));
+        done(locationRef.current);
+      }, timeoutMs);
+
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          window.clearTimeout(timer);
+          const fix = {
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            accuracy: Number.isFinite(pos.coords.accuracy)
+              ? Math.round(pos.coords.accuracy)
+              : null,
+            capturedAt: new Date(pos.timestamp || Date.now()).toISOString(),
+          };
+          locationRef.current = fix;
+          setLocationCoords(fix);
+          setLocationState('granted');
+          done(fix);
+        },
+        (err) => {
+          window.clearTimeout(timer);
+          if (err.code === err.PERMISSION_DENIED) {
+            setLocationState('denied');
+          } else {
+            setLocationState((prev) => (prev === 'granted' ? 'granted' : 'idle'));
+          }
+          done(null);
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: Math.max(2000, timeoutMs - 200),
+          maximumAge: 60_000,
+        }
+      );
+    });
+  }, []);
 
   const has = (key: string) => Boolean(config.features[key]);
   const profile = config.profileType;
@@ -558,7 +638,8 @@ export function UserPortalWireframe({
     setQrAttendResult(null);
     setManualQrToken('');
     setScannerOpen(true);
-  }, [aslabAlreadyAttendedToday, holidayMessage, isHolidayDay, isSundayHoliday, pushToast]);
+    void requestLocationFix(6000);
+  }, [aslabAlreadyAttendedToday, holidayMessage, isHolidayDay, isSundayHoliday, pushToast, requestLocationFix]);
 
   useEffect(() => {
     if (initialOpenScanner && !isAdminPreview) {
@@ -586,6 +667,13 @@ export function UserPortalWireframe({
       setQrPhase('verifying');
       setQrErrorMsg(null);
       try {
+        let capturedLocation = locationRef.current;
+        const isStale =
+          !capturedLocation ||
+          Date.now() - new Date(capturedLocation.capturedAt).getTime() > 2 * 60_000;
+        if (isStale && locationState !== 'denied' && locationState !== 'unsupported') {
+          capturedLocation = await requestLocationFix(2500);
+        }
         const res = await apiRequest<QrAttendResult>('/user/qr-attend', {
           method: 'POST',
           authScope: 'user',
@@ -593,6 +681,7 @@ export function UserPortalWireframe({
             token: cleanToken,
             deviceId: getOrCreateDeviceId(),
             scanStartedAt: scanStartedAtRef.current || Date.now(),
+            ...(capturedLocation ? { location: capturedLocation } : {}),
           },
         });
         const attendData = res.data;
@@ -644,7 +733,7 @@ export function UserPortalWireframe({
         submittingQrRef.current = false;
       }
     },
-    [isAdminPreview, loadSnapshot, monthFilter, pushToast, stopCamera]
+    [isAdminPreview, loadSnapshot, locationState, monthFilter, pushToast, requestLocationFix, stopCamera]
   );
 
   useEffect(() => {
@@ -2498,6 +2587,44 @@ export function UserPortalWireframe({
                   </>
                 )}
                 <canvas ref={canvasRef} className="hidden" />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <MapPin
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      locationState === 'granted'
+                        ? 'text-[var(--color-success)]'
+                        : locationState === 'denied'
+                          ? 'text-[var(--color-warning)]'
+                          : 'text-[var(--color-text-muted)]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="text-[var(--color-text-muted)] truncate">
+                    {locationState === 'granted' && locationCoords
+                      ? `Lokasi tercatat${locationCoords.accuracy !== null ? ` (±${locationCoords.accuracy} m)` : ''}`
+                      : locationState === 'requesting'
+                        ? 'Meminta izin lokasi...'
+                        : locationState === 'denied'
+                          ? 'Izin lokasi ditolak. Aktifkan di pengaturan browser.'
+                          : locationState === 'unsupported'
+                            ? 'Perangkat tidak mendukung akses lokasi.'
+                            : 'Izinkan lokasi agar koordinat absen tercatat.'}
+                  </span>
+                </div>
+                {locationState !== 'granted' &&
+                  locationState !== 'unsupported' &&
+                  locationState !== 'requesting' && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="shrink-0 h-7 px-2.5 text-[11px]"
+                      onClick={() => void requestLocationFix(6000)}
+                    >
+                      Aktifkan
+                    </Button>
+                  )}
               </div>
 
               <div className="pt-2 border-t border-[var(--color-border)] space-y-2">

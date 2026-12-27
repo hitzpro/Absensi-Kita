@@ -288,18 +288,50 @@ export function AssistantsListTab({
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      await apiRequest(`/members/${deleteTarget.id}`, { method: 'DELETE' });
+      const res = await apiRequest<{ deleted: boolean; undoToken?: string | null }>(
+        `/members/${deleteTarget.id}`,
+        { method: 'DELETE' }
+      );
+      const undoToken = res.data?.undoToken || null;
+      const deletedName = deleteTarget.name;
       setMembers((prev) => prev.filter((m) => m.id !== deleteTarget.id));
       setAccountMap((prev) => {
         const next = { ...prev };
         delete next[deleteTarget.id];
         return next;
       });
-      pushToast({
-        type: 'success',
-        title: 'Akun asisten dihapus',
-        message: `${deleteTarget.name} berhasil dihapus dari daftar.`,
-      });
+      pushToast(
+        {
+          type: 'success',
+          title: 'Akun asisten dihapus',
+          message: `${deletedName} berhasil dihapus dari daftar.`,
+          action: undoToken
+            ? {
+                label: 'Urungkan',
+                onClick: () => {
+                  void (async () => {
+                    try {
+                      await apiRequest(`/undo/${encodeURIComponent(undoToken)}`, { method: 'POST' });
+                      pushToast({
+                        type: 'success',
+                        title: 'Data dikembalikan',
+                        message: `${deletedName} berhasil dipulihkan kembali.`,
+                      });
+                      onChanged?.();
+                    } catch (undoErr) {
+                      pushToast({
+                        type: 'error',
+                        title: 'Gagal mengurungkan penghapusan',
+                        message: undoErr instanceof ApiError ? undoErr.message : undefined,
+                      });
+                    }
+                  })();
+                },
+              }
+            : undefined,
+        },
+        8000
+      );
       setDeleteTarget(null);
       onChanged?.();
     } catch (err) {
@@ -428,7 +460,7 @@ export function AssistantsListTab({
         onClose={() => {
           if (!savingIdentity) setEditTarget(null);
         }}
-        title="Edit Nama / Username"
+        title="Edit Nama / Nama Pengguna"
         description={editTarget ? `Perbarui identitas akun ${editTarget.name}.` : undefined}
         footer={
           <>
@@ -459,11 +491,11 @@ export function AssistantsListTab({
             required
           />
           <Input
-            label="Username Login"
+            label="Nama Pengguna"
             value={editUsername}
             onChange={(e) => setEditUsername(e.target.value)}
             placeholder="Contoh: marsel"
-            hint="Kosongkan jika belum ingin mengubah username."
+            hint="Kosongkan jika belum ingin mengubah nama pengguna."
           />
         </form>
       </Modal>
@@ -476,9 +508,9 @@ export function AssistantsListTab({
         onClose={() => {
           if (!savingPassword) setPasswordTarget(null);
         }}
-        title="Edit Password Asisten"
+        title="Edit Kata Sandi Asisten"
         description={
-          passwordTarget ? `Atur password baru untuk ${passwordTarget.name}.` : undefined
+          passwordTarget ? `Atur kata sandi baru untuk ${passwordTarget.name}.` : undefined
         }
         footer={
           <>

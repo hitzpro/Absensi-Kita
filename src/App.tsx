@@ -30,6 +30,10 @@ import {
   type DocSectionId,
 } from './components/AdminTourOverlay';
 import { AtLateOverviewPanel } from './components/AtLateOverviewPanel';
+import {
+  ModeOnboardingOverlay,
+  type AppUsageMode,
+} from './components/ModeOnboardingOverlay';
 import { SplashScreen } from './components/SplashScreen';
 import { Button } from './components/ui/Button';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
@@ -156,9 +160,9 @@ const ASLAB_MENU_GROUPS: Array<{ title: string; ids: AdminPageId[] }> = [
 ];
 
 const ASLAB_SIDEBAR_ITEMS: SidebarItemConfig[] = [
-  { id: 'dashboard', label: 'Dashboard', visible: true },
-  { id: 'kiosk', label: 'Layar Kiosk', visible: true },
-  { id: 'assign', label: 'Assign', visible: true },
+  { id: 'dashboard', label: 'Dasbor', visible: true },
+  { id: 'kiosk', label: 'Layar Kios', visible: true },
+  { id: 'assign', label: 'Penugasan', visible: true },
   { id: 'settings', label: 'Pengaturan', visible: true },
 ];
 
@@ -235,8 +239,8 @@ function CapsuleDock({
       <span className="w-px h-4 mx-1 bg-[var(--color-border)] shrink-0" aria-hidden="true" />
       <button
         type="button"
-        title="Logout"
-        aria-label="Logout"
+        title="Keluar"
+        aria-label="Keluar"
         onClick={onLogout}
         className={`${btnSize} flex items-center justify-center rounded-full text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-surface-muted)] transition-colors cursor-pointer shrink-0`}
       >
@@ -280,6 +284,8 @@ function AppShell() {
     applyAslabThemeFlag(initial);
     return initial;
   });
+  const [modeOnboardingDone, setModeOnboardingDone] = useState(false);
+  const userPickedModeRef = useRef(false);
   const [activePage, setActivePage] = useState<AdminPageId>('dashboard');
   const [requestedArchiveDate, setRequestedArchiveDate] = useState<string | undefined>(undefined);
   const { isDark, toggleColorMode } = useColorMode();
@@ -506,6 +512,7 @@ function AppShell() {
   };
 
   const handleAslabModeChange = useCallback((enabled: boolean) => {
+    userPickedModeRef.current = true;
     setAslabMode(enabled);
     writeLocalAslabMode(enabled);
     applyAslabThemeFlag(enabled);
@@ -522,6 +529,21 @@ function AppShell() {
       body: { enabled },
     }).catch(() => {});
   }, []);
+
+  const handleOnboardingPreviewMode = useCallback((mode: AppUsageMode) => {
+    userPickedModeRef.current = true;
+    const enabled = mode === 'aslab';
+    setAslabMode(enabled);
+    applyAslabThemeFlag(enabled);
+  }, []);
+
+  const handleOnboardingConfirm = useCallback(
+    (mode: AppUsageMode) => {
+      handleAslabModeChange(mode === 'aslab');
+      setModeOnboardingDone(true);
+    },
+    [handleAslabModeChange]
+  );
 
   const refreshPendingRequestsCount = useCallback(async () => {
     try {
@@ -800,9 +822,14 @@ function AppShell() {
         setUserPortalConfig(mergeUserPortalConfig(data.userPortalConfig));
         setScheduleSopConfig(mergeScheduleSopConfig(data.scheduleSopConfig));
 
-        setAslabMode(data.aslabMode);
-        writeLocalAslabMode(data.aslabMode);
-        applyAslabThemeFlag(data.aslabMode);
+        if (!userPickedModeRef.current && (hasAdmin || data.userSession.authenticated)) {
+          setAslabMode(data.aslabMode);
+          writeLocalAslabMode(data.aslabMode);
+          applyAslabThemeFlag(data.aslabMode);
+        } else if (!userPickedModeRef.current) {
+          setAslabMode(true);
+          applyAslabThemeFlag(true);
+        }
 
         if (data.theme) {
           hydrateThemePayload(data.theme);
@@ -974,6 +1001,17 @@ function AppShell() {
   }
 
   if (!adminUser) {
+    if (!modeOnboardingDone) {
+      return renderWithSplash(
+        <ModeOnboardingOverlay
+          title={splashTitle}
+          initialMode="aslab"
+          onPreviewMode={handleOnboardingPreviewMode}
+          onConfirm={handleOnboardingConfirm}
+        />
+      );
+    }
+
     return renderWithSplash(
       <LoginPage
         mode={isAdminLoginRoute ? 'admin' : 'user'}
@@ -981,7 +1019,7 @@ function AppShell() {
         showDefaultAdminHint={showDefaultAdminHint}
         portalProfileType={userPortalConfig.profileType}
         aslabMode={aslabMode}
-        onAslabModeChange={handleAslabModeChange}
+        onChangeMode={() => setModeOnboardingDone(false)}
         onSuccess={(admin) => {
           setNeedsSetup(false);
           setAdminUser(admin);
@@ -1151,7 +1189,7 @@ function AppShell() {
               className="oa-press w-full flex flex-row items-center gap-3 pl-5 pr-4 py-2.5 text-sm text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-surface-muted)]/60 transition-colors cursor-pointer"
             >
               <LogOut className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
-              <span>Logout</span>
+              <span>Keluar</span>
             </button>
           </div>
         </aside>
@@ -1279,7 +1317,7 @@ function AppShell() {
                 className="oa-press w-full flex flex-row items-center gap-3 pl-5 pr-4 py-2.5 text-sm text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-surface-muted)]/60 transition-colors cursor-pointer"
               >
                 <LogOut className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
-                <span>Logout</span>
+                <span>Keluar</span>
               </button>
             </div>
           </aside>

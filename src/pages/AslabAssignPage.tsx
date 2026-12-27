@@ -1017,7 +1017,7 @@ export function AslabAssignPage({
           return (
             <div className="inline-flex items-center justify-end gap-1.5">
               <select
-                aria-label={`Role untuk ${row.name}`}
+                aria-label={`Peran untuk ${row.name}`}
                 disabled={disableDropdown}
                 value={row.role}
                 onChange={(e) => handleInlineRoleChange(row.memberId, e.target.value as DraftRole)}
@@ -1072,7 +1072,7 @@ export function AslabAssignPage({
       {/* Page Title + 2 Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <h1 className="text-2xl font-bold tracking-tight">Assign Aslab</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Penugasan Aslab</h1>
           {dayState && !dayState.isToday && (
             <Badge variant="warning" label={`Arsip: ${dayState.date}`} />
           )}
@@ -1080,7 +1080,7 @@ export function AslabAssignPage({
 
         <div data-tour="assign-tabs">
         <SegmentedSwitch
-          ariaLabel="Tab Assign Aslab"
+          ariaLabel="Tab Penugasan Aslab"
           value={activeTab}
           onChange={setActiveTab}
           options={[
@@ -1089,7 +1089,7 @@ export function AslabAssignPage({
               label: (
                 <>
                   <ClipboardCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>Assign</span>
+                  <span>Penugasan</span>
                 </>
               ),
             },
@@ -1251,7 +1251,7 @@ export function AslabAssignPage({
               action={
                 <Button size="sm" disabled>
                   <ClipboardCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  Assign
+                  Tugaskan
                 </Button>
               }
             >
@@ -1307,7 +1307,7 @@ export function AslabAssignPage({
                     {isBreakShift ? (
                       <Button size="sm" disabled>
                         <ClipboardCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        Assign
+                        Tugaskan
                       </Button>
                     ) : isShiftLocked ? (
                       <Badge
@@ -1319,7 +1319,7 @@ export function AslabAssignPage({
                     ) : (
                       <Button size="sm" onClick={openConfirmAssignModal}>
                         <ClipboardCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        {isCurrentShiftSaved ? 'Update Assign' : 'Assign'}
+                        {isCurrentShiftSaved ? 'Perbarui Penugasan' : 'Tugaskan'}
                       </Button>
                     )}
                   </div>
@@ -1390,7 +1390,7 @@ export function AslabAssignPage({
               {/* Copyable Output */}
               {cumulativeCopyText && (
                 <Card
-                  title="Hasil Assign"
+                  title="Hasil Penugasan"
                   action={
                     <div className="flex items-center gap-2">
                       {dayState && (
@@ -1398,8 +1398,8 @@ export function AslabAssignPage({
                           variant="outline"
                           size="sm"
                           onClick={() => handleDownloadJson(dayState.archive)}
-                          title="Unduh Backup JSON"
-                          aria-label="Unduh Backup JSON"
+                          title="Unduh Cadangan JSON"
+                          aria-label="Unduh Cadangan JSON"
                         >
                           <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         </Button>
@@ -1451,8 +1451,8 @@ export function AslabAssignPage({
         onClose={() => {
           if (!savingShift) setConfirmAssignOpen(false);
         }}
-        title={`Konfirmasi Assign ${currentShiftDef?.label || ''}`}
-        description="Pilih jumlah baris praktikan. Pembagian role & baris otomatis diterapkan dan teks hasil assign langsung dibuat."
+        title={`Konfirmasi Penugasan ${currentShiftDef?.label || ''}`}
+        description="Pilih jumlah baris praktikan. Pembagian peran & baris otomatis diterapkan dan teks hasil penugasan langsung dibuat."
         footer={
           <>
             <Button
@@ -1469,7 +1469,7 @@ export function AslabAssignPage({
               onClick={() => void handleConfirmAndSaveShift()}
             >
               <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              Ya, Assign & Buat Teks
+              Ya, Tugaskan & Buat Teks
             </Button>
           </>
         }
