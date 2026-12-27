@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, RefreshCw, WifiOff } from 'lucide-react';
+import { RefreshCw, WifiOff } from 'lucide-react';
 import { Button } from './Button';
 import { StoryIllustration } from './StoryIllustration';
 
@@ -42,22 +42,25 @@ export function OfflineChoiceOverlay({
           <Button
             variant="outline"
             size="md"
+            disabled={checking}
             onClick={onEnterOfflineMode}
             className="w-full sm:w-auto"
           >
             <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
             Mode Offline
           </Button>
-          <Button
-            size="md"
-            loading={checking}
-            loadingLabel="Memeriksa..."
+          <button
+            type="button"
+            disabled={checking}
             onClick={onRetry}
-            className="w-full sm:w-auto"
+            className="oa-press inline-flex flex-row items-center justify-center gap-2 h-10 px-4 text-sm font-medium rounded-[var(--radius-md)] whitespace-nowrap shrink-0 cursor-pointer transition-colors duration-150 bg-[var(--color-accent)] text-[var(--color-accent-text)] border border-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-70 disabled:cursor-not-allowed w-full sm:w-auto"
           >
-            <RefreshCw className="w-4 h-4 shrink-0" aria-hidden="true" />
-            Coba Lagi
-          </Button>
+            <RefreshCw
+              className={`w-4 h-4 shrink-0 ${checking ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            <span>{checking ? 'Memeriksa...' : 'Coba Lagi'}</span>
+          </button>
         </div>
       </div>
     </div>
@@ -121,12 +124,11 @@ export function OfflineModeBanner({
           aria-label="Coba muat online"
           className="oa-press inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[var(--radius-sm)] border border-[var(--color-warning-border)] bg-[var(--color-bg)]/85 text-[11px] font-semibold text-[var(--color-text)] hover:bg-[var(--color-bg)] transition-colors cursor-pointer shrink-0 disabled:opacity-60"
         >
-          {retrying ? (
-            <CheckCircle2 className="w-3.5 h-3.5 text-[var(--color-success)] shrink-0 oa-check-pop" aria-hidden="true" />
-          ) : (
-            <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          )}
-          <span className="hidden sm:inline">{retrying ? 'Memuat...' : 'Coba Muat Online'}</span>
+          <RefreshCw
+            className={`w-3.5 h-3.5 shrink-0 ${retrying ? 'animate-spin' : ''}`}
+            aria-hidden="true"
+          />
+          <span className="hidden sm:inline">{retrying ? 'Memeriksa...' : 'Coba Muat Online'}</span>
         </button>
       </div>
     </div>

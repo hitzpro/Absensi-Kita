@@ -1,3 +1,5 @@
+import { reportNetworkStatus } from '../hooks/usePWAInstall';
+
 export interface ApiEnvelope<T> {
   ok: boolean;
   data: T | null;
@@ -106,6 +108,7 @@ export async function apiRequest<T>(
       });
 
       const clientDurationMs = Number((performance.now() - start).toFixed(2));
+      reportNetworkStatus(true);
       const payload = (await response.json()) as ApiEnvelope<T>;
 
       const meta: ApiCallMeta = {
@@ -140,6 +143,7 @@ export async function apiRequest<T>(
         continue;
       }
       const isAbort = err instanceof DOMException && err.name === 'AbortError';
+      reportNetworkStatus(false);
       throw new ApiError(
         503,
         isAbort ? 'REQUEST_TIMEOUT' : 'NETWORK_ERROR',
@@ -173,12 +177,14 @@ export async function apiDownload(
     });
   } catch (err) {
     const isAbort = err instanceof DOMException && err.name === 'AbortError';
+    reportNetworkStatus(false);
     throw new ApiError(
       503,
       isAbort ? 'REQUEST_TIMEOUT' : 'NETWORK_ERROR',
       isAbort ? 'Unduhan melebihi batas waktu tunggu.' : 'Tidak dapat terhubung ke server API.'
     );
   }
+  reportNetworkStatus(true);
 
   if (!response.ok) {
     let errCode = 'DOWNLOAD_FAILED';

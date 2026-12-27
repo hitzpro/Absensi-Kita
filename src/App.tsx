@@ -39,7 +39,7 @@ import { Modal } from './components/ui/Modal';
 import { OfflineChoiceOverlay, OfflineModeBanner } from './components/ui/OfflineModeShell';
 import { ToastProvider, useToast } from './components/ui/Toast';
 import { useColorMode } from './hooks/useColorMode';
-import { useOnlineStatus } from './hooks/usePWAInstall';
+import { checkConnectivityNow, useOnlineStatus } from './hooks/usePWAInstall';
 import { readLocalAslabMode, writeLocalAslabMode } from './config/aslabConfig';
 import {
   DEFAULT_SCHEDULE_SOP_CONFIG,
@@ -346,25 +346,24 @@ function AppShell() {
   const handleRetryOnline = useCallback(() => {
     if (offlineRetrying) return;
     setOfflineRetrying(true);
-    window.setTimeout(() => {
-      if (typeof navigator !== 'undefined' && navigator.onLine) {
-        setOfflineModeAccepted(false);
-        setOfflineRetrying(false);
-        setDashboardRefreshTick((t) => t + 1);
-        pushToast({
-          type: 'success',
-          title: 'Kembali online!',
-          message: 'Koneksi internet pulih. Data aplikasi sedang disegarkan kembali.',
-        });
-      } else {
-        setOfflineRetrying(false);
+    void (async () => {
+      const started = performance.now();
+      const reachable = await checkConnectivityNow(3000);
+      const elapsed = performance.now() - started;
+      if (elapsed < 420) {
+        await new Promise((r) => window.setTimeout(r, 420 - elapsed));
+      }
+      setOfflineRetrying(false);
+      if (!reachable) {
         pushToast({
           type: 'warning',
           title: 'Masih offline',
           message: 'Belum ada koneksi internet. Periksa jaringan Anda lalu coba lagi.',
         });
       }
-    }, 650);
+      // If reachable is true, checkConnectivityNow already updated the shared online state
+      // and the useEffect above cleanly clears offlineModeAccepted, refreshes, and fires the toast once.
+    })();
   }, [offlineRetrying, pushToast]);
 
   // Allow any toast action (e.g. Excel warning toast) to jump straight into a tutorial section/slide
