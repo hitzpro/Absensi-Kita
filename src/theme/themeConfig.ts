@@ -123,7 +123,7 @@ export const DEFAULT_THEME_CONFIG: ThemeConfig = {
     { id: 'requests', label: 'Pengajuan & Izin', visible: true },
     { id: 'theme', label: 'Editor Tampilan', visible: true },
     { id: 'user_portal', label: 'Portal User', visible: true },
-    { id: 'kiosk', label: 'Layar Kiosk', visible: true },
+    { id: 'kiosk', label: 'Layar QR', visible: true },
     { id: 'schedule_sop', label: 'Jadwal & SOP', visible: true },
     { id: 'settings', label: 'Pengaturan', visible: true },
   ],

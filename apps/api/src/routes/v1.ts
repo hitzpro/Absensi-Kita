@@ -12,12 +12,17 @@ import { createRateLimiter } from '../middleware/rateLimit.js';
 import { getDb } from '../db/connection.js';
 import { aslabRepository, type AslabDailyArchive, type AslabShiftMember } from '../repositories/aslabRepository.js';
 import { aslabScheduleRepository } from '../repositories/aslabScheduleRepository.js';
-import { attendanceRepository, type AttendanceLocation } from '../repositories/attendanceRepository.js';
+import {
+  attendanceRepository,
+  getNowInAppTz,
+  type AttendanceLocation,
+} from '../repositories/attendanceRepository.js';
 import { systemRepository } from '../repositories/systemRepository.js';
 import { userPortalRepository, type RequestCategory } from '../repositories/userPortalRepository.js';
 import { pushService } from '../services/pushService.js';
 import {
-  consumeUndoSnapshot,
+  deleteUndoSnapshot,
+  getUndoSnapshot,
   saveUndoSnapshot,
   type AnnouncementSnapshot,
   type AttendanceSnapshot,
@@ -695,7 +700,91 @@ v1Router.put('/admin/lock', requireAdminAuth, async (req: AuthenticatedRequest, 
   }
 });
 
-// Admin (Asisten Tetap / AT) self-attendance status (auto-checks in on new day) & holder rename
+async function listAtCandidatesForToday(): Promise<
+  Array<{
+    memberId: number;
+    name: string;
+    code: string;
+    isScheduledToday: boolean;
+    shiftNumbersToday: number[];
+    isActive: boolean;
+  }>
+> {
+  const db = getDb();
+  const nowInfo = getNowInAppTz();
+  const [y, m, d] = nowInfo.isoDate.split('-').map(Number);
+  const shortDays = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
+  const todayDayKey = shortDays[new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).getUTCDay()] || 'mon';
+
+  const members = await db.query<{
+    id: number;
+    name: string;
+    code: string;
+    is_active: number | boolean;
+  }>('SELECT id, name, code, is_active FROM members WHERE is_active = ? ORDER BY name ASC', [
+    db.dialect === 'postgres' ? true : 1,
+  ]);
+
+  let schedules: Array<{
+    member_id: number;
+    day_key: string;
+    shift_number: number;
+    default_role: string;
+  }> = [];
+  try {
+    schedules = await db.query<{
+      member_id: number;
+      day_key: string;
+      shift_number: number;
+      default_role: string;
+    }>('SELECT member_id, day_key, shift_number, default_role FROM aslab_schedules');
+  } catch {
+    schedules = [];
+  }
+
+  const atRoleMemberIds = new Set<number>();
+  const todayShiftsByMember = new Map<number, Set<number>>();
+  for (const s of schedules) {
+    const roleUpper = String(s.default_role || '').trim().toUpperCase();
+    if (roleUpper === 'AT') {
+      atRoleMemberIds.add(Number(s.member_id));
+    }
+    if (String(s.day_key || '').toLowerCase() === todayDayKey) {
+      let set = todayShiftsByMember.get(Number(s.member_id));
+      if (!set) {
+        set = new Set<number>();
+        todayShiftsByMember.set(Number(s.member_id), set);
+      }
+      set.add(Number(s.shift_number));
+    }
+  }
+
+  const candidates = members
+    .filter((mem) => {
+      const codeUpper = String(mem.code || '').trim().toUpperCase();
+      return codeUpper === 'AT' || atRoleMemberIds.has(Number(mem.id));
+    })
+    .map((mem) => {
+      const shifts = Array.from(todayShiftsByMember.get(Number(mem.id)) || []).sort((a, b) => a - b);
+      return {
+        memberId: Number(mem.id),
+        name: String(mem.name),
+        code: String(mem.code || 'AT'),
+        isScheduledToday: shifts.length > 0,
+        shiftNumbersToday: shifts,
+        isActive: Boolean(mem.is_active),
+      };
+    });
+
+  candidates.sort((a, b) => {
+    if (a.isScheduledToday !== b.isScheduledToday) return a.isScheduledToday ? -1 : 1;
+    return a.name.localeCompare(b.name, 'id');
+  });
+
+  return candidates;
+}
+
+// Admin (Asisten Tetap / AT) self-attendance status (auto-checks in on new day) & holder selection
 v1Router.get('/admin/self-attendance', requireAdminAuth, async (req: AuthenticatedRequest, res, next) => {
   try {
     res.setHeader('Cache-Control', 'no-store');
@@ -707,15 +796,51 @@ v1Router.get('/admin/self-attendance', requireAdminAuth, async (req: Authenticat
       });
       return;
     }
-    const auto = await attendanceRepository.ensureAutoAdminSelfAttendance(req.admin.sub);
-    const atLateOverview = await aslabScheduleRepository.getTodayAtLateOverview();
+    const status = await attendanceRepository.getAdminSelfAttendanceStatus(req.admin.sub);
+    const [atLateOverview, atCandidates] = await Promise.all([
+      aslabScheduleRepository.getTodayAtLateOverview(),
+      listAtCandidatesForToday(),
+    ]);
     res.json({
       ok: true,
       data: {
-        ...auto.status,
-        autoCheckedIn: auto.autoCheckedIn,
+        ...status,
+        autoCheckedIn: false,
         atLateOverview,
+        atCandidates,
       },
+      error: null,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+v1Router.get('/admin/at-control-logs', requireAdminAuth, async (_req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const db = getDb();
+    const rows = await db.query<{
+      id: number;
+      action: string;
+      target: string;
+      created_at: string;
+    }>(
+      `SELECT id, action, target, created_at
+       FROM audit_logs
+       WHERE action IN ('ADMIN_HOLDER_NAMED', 'ADMIN_HOLDER_UNSCHEDULED', 'ADMIN_COMPENSATION_MODE', 'ADMIN_AT_RECLAIMED_CONTROL')
+       ORDER BY id DESC
+       LIMIT 50`
+    );
+    res.json({
+      ok: true,
+      data: rows.map((r) => ({
+        id: Number(r.id),
+        action: String(r.action),
+        target: String(r.target || ''),
+        scheduled: r.action === 'ADMIN_HOLDER_NAMED' || r.action === 'ADMIN_AT_RECLAIMED_CONTROL',
+        createdAt: String(r.created_at),
+      })),
       error: null,
     });
   } catch (err) {
@@ -734,11 +859,97 @@ v1Router.put('/admin/self-attendance/holder', requireAdminAuth, async (req: Auth
       });
       return;
     }
-    const body = (req.body || {}) as { holderName?: unknown };
+    const body = (req.body || {}) as {
+      holderName?: unknown;
+      memberId?: unknown;
+      confirmedUnscheduled?: unknown;
+      compensationMode?: unknown;
+    };
     const holderName =
       typeof body.holderName === 'string'
         ? body.holderName.trim().replace(/\s+/g, ' ').slice(0, 80)
         : '';
+    const requestedMemberId =
+      typeof body.memberId === 'number' && Number.isInteger(body.memberId) && body.memberId > 0
+        ? body.memberId
+        : null;
+    const confirmedUnscheduled = Boolean(body.confirmedUnscheduled);
+    const requestedCompensation = Boolean(body.compensationMode);
+
+    const db = getDb();
+    const nowInfo = getNowInAppTz();
+    const [deadline, settingsMap, atCandidates] = await Promise.all([
+      attendanceRepository.getTodayAtLateDeadline(),
+      systemRepository.getSettingsMap(),
+      listAtCandidatesForToday(),
+    ]);
+    const atSelfScannedToday = settingsMap['at_self_scanned_date'] === nowInfo.isoDate;
+
+    const matchedCandidate = requestedMemberId
+      ? atCandidates.find((c) => c.memberId === requestedMemberId) || null
+      : atCandidates.find((c) => c.name.toLowerCase() === holderName.toLowerCase()) || null;
+
+    // Compensation mode: allowed when past late threshold (or explicitly requested when AT hasn't arrived).
+    // NEVER marks any AT as present (hadir) — they remain absent until personally scanning QR via the assistant app!
+    if (requestedCompensation || (deadline.isPastLateThreshold && !atSelfScannedToday)) {
+      const displayLabel = matchedCandidate?.name || holderName || 'Mode Kompensasi (AT Belum Hadir)';
+      const { member: linkedAdminMember } = await attendanceRepository.findLinkedMemberForAdmin(
+        req.admin.sub,
+        false
+      );
+      if (linkedAdminMember) {
+        await db
+          .execute(
+            `DELETE FROM attendances WHERE member_id = ? AND date = ? AND note LIKE '%Auto-absen login%'`,
+            [linkedAdminMember.id, nowInfo.isoDate]
+          )
+          .catch(() => {});
+      }
+
+      await Promise.all([
+        systemRepository.upsertSetting('at_control_mode', 'compensation'),
+        systemRepository.upsertSetting('at_control_date', nowInfo.isoDate),
+        systemRepository.upsertSetting(
+          'at_control_pending_member_id',
+          matchedCandidate ? String(matchedCandidate.memberId) : ''
+        ),
+        systemRepository.upsertSetting('at_holder_name', displayLabel),
+        systemRepository.upsertSetting('at_holder_date', nowInfo.isoDate),
+      ]);
+
+      await aslabScheduleRepository.createOrSyncAtLateEvent({
+        date: nowInfo.isoDate,
+        atHolderName: displayLabel,
+        checkInMinutes: nowInfo.minutesSinceMidnight,
+        atMemberId: matchedCandidate?.memberId ?? null,
+      });
+
+      await systemRepository.logAudit(
+        req.admin.sub,
+        'ADMIN_COMPENSATION_MODE',
+        `${displayLabel} (AT belum hadir · wajib scan QR via app asisten)`
+      );
+
+      const [status, atLateOverview, nextCandidates] = await Promise.all([
+        attendanceRepository.getAdminSelfAttendanceStatus(req.admin.sub),
+        aslabScheduleRepository.getTodayAtLateOverview(),
+        listAtCandidatesForToday(),
+      ]);
+
+      res.json({
+        ok: true,
+        data: {
+          ...status,
+          activeHolderName: displayLabel,
+          attendanceRecorded: false,
+          compensationActivated: true,
+          atLateOverview,
+          atCandidates: nextCandidates,
+        },
+        error: null,
+      });
+      return;
+    }
 
     if (holderName.length < 2) {
       res.status(400).json({
@@ -752,10 +963,124 @@ v1Router.put('/admin/self-attendance/holder', requireAdminAuth, async (req: Auth
       return;
     }
 
-    const status = await attendanceRepository.updateAtHolderName(req.admin.sub, holderName);
-    await systemRepository.logAudit(req.admin.sub, 'ADMIN_HOLDER_NAMED', holderName);
-    const atLateOverview = await aslabScheduleRepository.getTodayAtLateOverview();
-    res.json({ ok: true, data: { ...status, atLateOverview }, error: null });
+    const isScheduledToday = matchedCandidate ? matchedCandidate.isScheduledToday : false;
+
+    // If an AT is selected who is NOT scheduled today and not yet confirmed, ask for confirmation first
+    if (!isScheduledToday && !confirmedUnscheduled) {
+      res.status(409).json({
+        ok: false,
+        data: {
+          requiresConfirmation: true,
+          holderName: matchedCandidate?.name || holderName,
+          isScheduledToday: false,
+        },
+        error: {
+          code: 'UNSCHEDULED_AT_CONFIRM_REQUIRED',
+          message: `${matchedCandidate?.name || holderName} tidak terdaftar pada jadwal hari ini. Konfirmasi terlebih dahulu untuk melanjutkan.`,
+        },
+      });
+      return;
+    }
+
+    if (isScheduledToday && matchedCandidate) {
+      // Scheduled AT selected BEFORE late threshold: set holder name AND record them as present (hadir)
+      await Promise.all([
+        systemRepository.upsertSetting('at_holder_name', matchedCandidate.name),
+        systemRepository.upsertSetting('at_holder_date', nowInfo.isoDate),
+        systemRepository.upsertSetting('at_control_mode', 'active'),
+        systemRepository.upsertSetting('at_control_date', nowInfo.isoDate),
+        systemRepository.upsertSetting('at_control_pending_member_id', ''),
+      ]);
+      const existingAtt = await db.query<{ id: number }>(
+        'SELECT id FROM attendances WHERE member_id = ? AND date = ? LIMIT 1',
+        [matchedCandidate.memberId, nowInfo.isoDate]
+      );
+      if (existingAtt.length === 0) {
+        await attendanceRepository.recordAttendanceForMember(
+          {
+            id: matchedCandidate.memberId,
+            name: matchedCandidate.name,
+            code: matchedCandidate.code,
+            isActive: true,
+          },
+          'qr',
+          `[Pemegang Akun AT] ${matchedCandidate.name}`
+        );
+      }
+      await systemRepository.logAudit(
+        req.admin.sub,
+        'ADMIN_HOLDER_NAMED',
+        `${matchedCandidate.name} (terjadwal)`
+      );
+      const { aslabScheduleRepository: schedRepo } = await import(
+        '../repositories/aslabScheduleRepository.js'
+      );
+      await schedRepo.updateEventHolderName(nowInfo.isoDate, matchedCandidate.name);
+      const [status, atLateOverview, nextCandidates] = await Promise.all([
+        attendanceRepository.getAdminSelfAttendanceStatus(req.admin.sub),
+        aslabScheduleRepository.getTodayAtLateOverview(),
+        listAtCandidatesForToday(),
+      ]);
+      res.json({
+        ok: true,
+        data: {
+          ...status,
+          activeHolderName: matchedCandidate.name,
+          checkedIn: true,
+          attendanceRecorded: true,
+          atLateOverview,
+          atCandidates: nextCandidates,
+        },
+        error: null,
+      });
+      return;
+    }
+
+    // Confirmed UNSCHEDULED AT: do NOT record attendance (tidak hadir di absensi),
+    // clean up any placeholder auto-login attendance row for today, and DO write an audit log entry.
+    const resolvedName = matchedCandidate?.name || holderName;
+    const { member: linkedAdminMember } = await attendanceRepository.findLinkedMemberForAdmin(
+      req.admin.sub,
+      false
+    );
+    if (linkedAdminMember) {
+      await db
+        .execute(
+          `DELETE FROM attendances WHERE member_id = ? AND date = ? AND note LIKE '%Auto-absen login%'`,
+          [linkedAdminMember.id, nowInfo.isoDate]
+        )
+        .catch(() => {});
+    }
+    await Promise.all([
+      systemRepository.upsertSetting('at_holder_name', resolvedName),
+      systemRepository.upsertSetting('at_holder_date', nowInfo.isoDate),
+    ]);
+    await systemRepository.logAudit(
+      req.admin.sub,
+      'ADMIN_HOLDER_UNSCHEDULED',
+      `${resolvedName} (tidak terjadwal · tanpa absen)`
+    );
+    const { aslabScheduleRepository: schedRepo } = await import(
+      '../repositories/aslabScheduleRepository.js'
+    );
+    await schedRepo.updateEventHolderName(nowInfo.isoDate, resolvedName);
+
+    const [status, atLateOverview, nextCandidates] = await Promise.all([
+      attendanceRepository.getAdminSelfAttendanceStatus(req.admin.sub),
+      aslabScheduleRepository.getTodayAtLateOverview(),
+      listAtCandidatesForToday(),
+    ]);
+    res.json({
+      ok: true,
+      data: {
+        ...status,
+        activeHolderName: resolvedName,
+        attendanceRecorded: false,
+        atLateOverview,
+        atCandidates: nextCandidates,
+      },
+      error: null,
+    });
   } catch (err) {
     next(err);
   }
@@ -1928,7 +2253,7 @@ v1Router.delete('/members/:id', requireAdminAuth, async (req: AuthenticatedReque
               safeQuery<Record<string, unknown>>('SELECT * FROM member_requests WHERE member_id = ?'),
               safeQuery<Record<string, unknown>>('SELECT * FROM member_notifications WHERE member_id = ?'),
             ]);
-          undoToken = saveUndoSnapshot(req.admin.sub, {
+          undoToken = await saveUndoSnapshot(req.admin.sub, {
             kind: 'member',
             data: {
               member: mRows[0],
@@ -2169,7 +2494,7 @@ v1Router.delete('/attendances/:id', requireAdminAuth, async (req: AuthenticatedR
           [attendanceId]
         );
         if (rows[0]) {
-          undoToken = saveUndoSnapshot(req.admin.sub, { kind: 'attendance', row: rows[0] });
+          undoToken = await saveUndoSnapshot(req.admin.sub, { kind: 'attendance', row: rows[0] });
         }
       } catch {
         // non-blocking snapshot
@@ -2969,7 +3294,27 @@ v1Router.post('/user/qr-attend', requireMemberAuth, async (req: AuthenticatedReq
       }
     }
 
-    res.json({ ok: true, data: { ...result, lateAppealCreated }, error: null });
+    // If the scanning member is an AT while compensation mode is active (or late & not yet self-scanned),
+    // record their real presence and let them reclaim admin control.
+    let reclaimedAtControl = false;
+    if (result.action === 'check_in') {
+      try {
+        reclaimedAtControl = await attendanceRepository.reclaimAtControlOnQrScan(result.member);
+        if (reclaimedAtControl) {
+          void systemRepository
+            .logAudit(
+              null,
+              'ADMIN_AT_RECLAIMED_CONTROL',
+              `${result.member.name} (scan QR via app asisten · ambil alih kendali)`
+            )
+            .catch(() => {});
+        }
+      } catch {
+        reclaimedAtControl = false;
+      }
+    }
+
+    res.json({ ok: true, data: { ...result, lateAppealCreated, reclaimedAtControl }, error: null });
   } catch (err) {
     const code = (err as Error & { code?: string }).code;
     if (code === 'DEVICE_MISMATCH' || code === 'KIOSK_CLOSED' || code === 'MEMBER_INACTIVE') {
@@ -3267,7 +3612,7 @@ v1Router.delete('/announcements/:id', requireAdminAuth, async (req: Authenticate
           [id]
         );
         if (rows[0]) {
-          undoToken = saveUndoSnapshot(req.admin.sub, { kind: 'announcement', row: rows[0] });
+          undoToken = await saveUndoSnapshot(req.admin.sub, { kind: 'announcement', row: rows[0] });
         }
       } catch {
         // non-blocking snapshot
@@ -4544,7 +4889,7 @@ v1Router.delete('/aslab/schedules/all', requireAdminAuth, async (req: Authentica
         const db = getDb();
         const slots = await db.query<ScheduleSlotSnapshot>('SELECT * FROM aslab_schedules');
         if (slots.length > 0) {
-          undoToken = saveUndoSnapshot(req.admin.sub, { kind: 'schedule_all', slots });
+          undoToken = await saveUndoSnapshot(req.admin.sub, { kind: 'schedule_all', slots });
         }
       } catch {
         // non-blocking snapshot
@@ -4638,7 +4983,7 @@ v1Router.delete('/aslab/schedules/slot/:id', requireAdminAuth, async (req: Authe
           [id]
         );
         if (rows[0]) {
-          undoToken = saveUndoSnapshot(req.admin.sub, { kind: 'schedule_slot', slot: rows[0] });
+          undoToken = await saveUndoSnapshot(req.admin.sub, { kind: 'schedule_slot', slot: rows[0] });
         }
       } catch {
         // non-blocking snapshot
@@ -4665,7 +5010,7 @@ v1Router.post('/undo/:token', requireAdminAuth, async (req: AuthenticatedRequest
       return;
     }
 
-    const payload = consumeUndoSnapshot(token, req.admin.sub);
+    const payload = await getUndoSnapshot(token, req.admin.sub);
     if (!payload) {
       res.status(404).json({
         ok: false,
@@ -4770,15 +5115,16 @@ v1Router.post('/undo/:token', requireAdminAuth, async (req: AuthenticatedRequest
       for (const acc of d.accounts) {
         try {
           await db.execute(
-            `INSERT INTO member_accounts (member_id, username, password_hash, device_id, must_change_password, created_at)
-             VALUES (?, ?, ?, ?, ?, ?)
+            `INSERT INTO member_accounts (member_id, username, password_hash, leave_quota, class_or_dept, advisor_or_supervisor, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (member_id) DO NOTHING`,
             [
               acc.member_id,
               acc.username,
               acc.password_hash,
-              acc.device_id ?? null,
-              db.dialect === 'postgres' ? Boolean(acc.must_change_password) : acc.must_change_password ? 1 : 0,
+              Number(acc.leave_quota ?? 12),
+              String(acc.class_or_dept ?? ''),
+              String(acc.advisor_or_supervisor ?? ''),
               acc.created_at ?? new Date().toISOString(),
             ]
           );
@@ -4847,6 +5193,18 @@ v1Router.post('/undo/:token', requireAdminAuth, async (req: AuthenticatedRequest
         }
       }
       restoredCount = 1;
+    }
+
+    await deleteUndoSnapshot(token);
+
+    if (payload.kind === 'member' && db.dialect === 'postgres') {
+      try {
+        await db.execRaw(
+          `SELECT setval(pg_get_serial_sequence('members', 'id'), COALESCE((SELECT MAX(id) FROM members), 1));`
+        );
+      } catch {
+        // non-blocking sequence sync
+      }
     }
 
     await systemRepository.logAudit(

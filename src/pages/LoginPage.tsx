@@ -594,7 +594,7 @@ export function LoginPage({
                               required
                             />
                             <div className="pt-1 space-y-2">
-                              <Button type="submit" size="lg" loading={resetSubmitting} className="w-full">
+                              <Button type="submit" size="lg" loading={resetSubmitting} loadingLabel="Mengirim..." className="w-full">
                                 Kirim Permintaan
                               </Button>
                               <Button
@@ -701,6 +701,7 @@ export function LoginPage({
                                 type="button"
                                 size="lg"
                                 loading={deviceResetting}
+                                loadingLabel="Mereset..."
                                 onClick={() => void handleExecuteAutoDeviceReset()}
                                 className="w-full"
                               >
@@ -746,6 +747,7 @@ export function LoginPage({
                                 type="submit"
                                 size="lg"
                                 loading={deviceManualSubmitting}
+                                loadingLabel="Mengirim..."
                                 className="w-full"
                               >
                                 Kirim Permintaan ke Admin
@@ -801,7 +803,7 @@ export function LoginPage({
                             }
                           />
                           <div className="pt-1 space-y-2">
-                            <Button type="submit" size="lg" loading={deviceChecking} className="w-full">
+                            <Button type="submit" size="lg" loading={deviceChecking} loadingLabel="Memeriksa..." className="w-full">
                               Cek Status Perangkat
                             </Button>
                             <Button
@@ -935,7 +937,7 @@ export function LoginPage({
                     )}
 
                     <div className="pt-1">
-                      <Button type="submit" size="lg" loading={submitting} className="w-full">
+                      <Button type="submit" size="lg" loading={submitting} loadingLabel="Memeriksa..." className="w-full">
                         {mode === 'user'
                           ? 'Masuk'
                           : isSetupFlow

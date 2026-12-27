@@ -117,6 +117,7 @@ interface QrAttendResult {
   dateLabel: string;
   status: 'on_time' | 'late';
   lateAppealCreated?: boolean;
+  reclaimedAtControl?: boolean;
 }
 
 interface UserPortalSnapshot {
@@ -707,7 +708,13 @@ export function UserPortalWireframe({
             },
           };
         });
-        if (attendData.lateAppealCreated) {
+        if (attendData.reclaimedAtControl) {
+          pushToast({
+            type: 'success',
+            title: 'Kehadiran AT tercatat',
+            message: `${attendData.member?.name || 'AT'} · ${attendData.timeLabel || ''} · Kendali admin berhasil diambil alih.`,
+          });
+        } else if (attendData.lateAppealCreated) {
           pushToast({
             type: 'warning',
             title: 'Menunggu konfirmasi keterlambatan',

@@ -193,23 +193,32 @@ function ToastCard({
         }`}
       >
         <Icon className={`w-5 h-5 shrink-0 mt-0.5 ${style.iconColor}`} aria-hidden="true" />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <p className="text-sm font-semibold text-[var(--color-text)] leading-snug">
-              <span className="sr-only">{style.label}: </span>
-              {toast.title}
-            </p>
-            {isStacked && (
-              <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[var(--color-surface-muted)] border border-[var(--color-border)] text-[var(--color-text)] shrink-0">
-                ×{stackCount}
-              </span>
+        <div className="min-w-0 flex-1 flex items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <p className="text-sm font-semibold text-[var(--color-text)] leading-snug">
+                <span className="sr-only">{style.label}: </span>
+                {toast.title}
+              </p>
+              {isStacked && (
+                <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[var(--color-surface-muted)] border border-[var(--color-border)] text-[var(--color-text)] shrink-0">
+                  ×{stackCount}
+                </span>
+              )}
+            </div>
+            {toast.message && (
+              <p className="mt-0.5 text-xs text-[var(--color-text-muted)] leading-relaxed">
+                {toast.message}
+              </p>
+            )}
+            {hasCountdown && (
+              <p className="mt-1.5 text-[10px] font-mono text-[var(--color-text-subtle)]">
+                {paused
+                  ? 'Tertahan'
+                  : `Tutup otomatis ${Math.max(1, Math.ceil((progress * toast.durationMs) / 1000))}d`}
+              </p>
             )}
           </div>
-          {toast.message && (
-            <p className="mt-0.5 text-xs text-[var(--color-text-muted)] leading-relaxed">
-              {toast.message}
-            </p>
-          )}
           {toast.action && (
             <button
               type="button"
@@ -218,23 +227,16 @@ function ToastCard({
                 toast.action?.onClick();
                 onDismiss(toast.id);
               }}
-              className={`oa-press mt-2 inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+              className={`oa-press shrink-0 inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                 toast.type === 'warning'
                   ? 'border-[var(--color-warning-border)] bg-[var(--color-warning-bg)] text-[var(--color-warning-text)] hover:opacity-90'
                   : toast.type === 'error'
                   ? 'border-[var(--color-danger-border)] bg-[var(--color-danger-bg)] text-[var(--color-danger-text)] hover:opacity-90'
-                  : 'border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)]'
+                  : 'border-[var(--color-accent)]/45 bg-[var(--color-surface)] text-[var(--color-text)] hover:bg-[var(--color-surface-muted)]'
               }`}
             >
               {toast.action.label}
             </button>
-          )}
-          {hasCountdown && (
-            <p className="mt-1.5 text-[10px] font-mono text-[var(--color-text-subtle)]">
-              {paused
-                ? 'Tertahan'
-                : `Tutup otomatis ${Math.max(1, Math.ceil((progress * toast.durationMs) / 1000))}d`}
-            </p>
           )}
         </div>
 

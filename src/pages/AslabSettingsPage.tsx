@@ -14,6 +14,7 @@ import {
   MapPin,
   RefreshCw,
   Save,
+  Search,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -91,43 +92,20 @@ function formatLogSource(source?: string): string {
   }
 }
 
-function renderLogLocation(row: AttendanceLogRow) {
-  if (
-    typeof row.locationLat !== 'number' ||
-    typeof row.locationLng !== 'number' ||
-    !Number.isFinite(row.locationLat) ||
-    !Number.isFinite(row.locationLng)
-  ) {
-    return (
-      <span className="text-xs text-[var(--color-text-subtle)]">Tidak tercatat</span>
-    );
-  }
-  const latStr = row.locationLat.toFixed(5);
-  const lngStr = row.locationLng.toFixed(5);
-  const mapsUrl = `https://www.google.com/maps?q=${encodeURIComponent(`${row.locationLat},${row.locationLng}`)}`;
+interface AtControlLogRow {
+  id: number;
+  action: string;
+  target: string;
+  scheduled: boolean;
+  createdAt: string;
+}
+
+function hasValidLocation(row: AttendanceLogRow): boolean {
   return (
-    <a
-      href={mapsUrl}
-      target="_blank"
-      rel="noopener noreferrer"
-      title={
-        row.locationCapturedAt
-          ? `Tercatat ${new Date(row.locationCapturedAt).toLocaleString('id-ID')}`
-          : 'Buka di Google Maps'
-      }
-      className="inline-flex items-center gap-1 text-xs font-mono text-[var(--color-accent)] hover:underline whitespace-nowrap"
-    >
-      <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
-      <span>
-        {latStr}, {lngStr}
-      </span>
-      {typeof row.locationAccuracy === 'number' && Number.isFinite(row.locationAccuracy) && (
-        <span className="text-[10px] text-[var(--color-text-subtle)]">
-          ±{Math.round(row.locationAccuracy)}m
-        </span>
-      )}
-      <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-75" aria-hidden="true" />
-    </a>
+    typeof row.locationLat === 'number' &&
+    typeof row.locationLng === 'number' &&
+    Number.isFinite(row.locationLat) &&
+    Number.isFinite(row.locationLng)
   );
 }
 
@@ -513,25 +491,32 @@ export function AslabSettingsPage({
 
   const [activeTab, setActiveTab] = useState<'general' | 'rules' | 'backup' | 'logs' | 'danger'>('general');
 
-  // Attendance Logs (includes GPS location visible only in Admin Settings)
-  const LOGS_PAGE_SIZE = 15;
+  // Attendance Logs (includes GPS location modal + single search filter + FLIP animation)
+  const LOGS_PAGE_SIZE = 100;
   const [logRows, setLogRows] = useState<AttendanceLogRow[]>([]);
   const [logTotal, setLogTotal] = useState(0);
   const [logPage, setLogPage] = useState(1);
   const [loadingLogs, setLoadingLogs] = useState(false);
+  const [logSearch, setLogSearch] = useState('');
+  const [selectedLocationRow, setSelectedLocationRow] = useState<AttendanceLogRow | null>(null);
+  const [atControlLogs, setAtControlLogs] = useState<AtControlLogRow[]>([]);
 
   const loadAttendanceLogs = useCallback(
     async (targetPage: number) => {
       setLoadingLogs(true);
       try {
-        const res = await apiRequest<{
-          items: AttendanceLogRow[];
-          total: number;
-          page: number;
-          pageSize: number;
-        }>(`/attendances?page=${targetPage}&pageSize=${LOGS_PAGE_SIZE}`);
-        setLogRows(res.data.items || []);
-        setLogTotal(Number(res.data.total || 0));
+        const [attRes, atRes] = await Promise.all([
+          apiRequest<{
+            items: AttendanceLogRow[];
+            total: number;
+            page: number;
+            pageSize: number;
+          }>(`/attendances?page=${targetPage}&pageSize=${LOGS_PAGE_SIZE}`),
+          apiRequest<AtControlLogRow[]>('/admin/at-control-logs').catch(() => ({ data: [] as AtControlLogRow[] })),
+        ]);
+        setLogRows(attRes.data.items || []);
+        setLogTotal(Number(attRes.data.total || 0));
+        setAtControlLogs(Array.isArray(atRes.data) ? atRes.data : []);
       } catch (err) {
         pushToast({
           type: 'error',
@@ -550,6 +535,25 @@ export function AslabSettingsPage({
       void loadAttendanceLogs(logPage);
     }
   }, [activeTab, loadAttendanceLogs, logPage]);
+
+  const filteredLogRows = useMemo(() => {
+    const q = logSearch.trim().toLowerCase();
+    if (!q) return logRows;
+    return logRows.filter((r) => {
+      return (
+        r.memberName.toLowerCase().includes(q) ||
+        r.memberCode.toLowerCase().includes(q) ||
+        r.dayDateLabel.toLowerCase().includes(q) ||
+        (r.source || '').toLowerCase().includes(q) ||
+        (r.status === 'on_time' ? 'tepat waktu' : 'terlambat').includes(q)
+      );
+    });
+  }, [logRows, logSearch]);
+
+  const { tbodyRef: logTbodyRef, displayedRows: displayedLogRows } = useAnimatedTableRows(
+    filteredLogRows,
+    (r) => r.id
+  );
 
   const totalLogPages = Math.max(1, Math.ceil(logTotal / LOGS_PAGE_SIZE));
 
@@ -1036,25 +1040,36 @@ export function AslabSettingsPage({
 
             {activeTab === 'logs' && (
               <section key="tab-logs" className="oa-tab-panel space-y-5 text-left">
-                <div className="flex flex-wrap items-start justify-between gap-4 pb-3 border-b border-[var(--color-border)]">
-                  <div className="space-y-1">
-                    <h2 className="text-base font-semibold text-[var(--color-text)]">Log Absensi &amp; Lokasi</h2>
-                    <p className="text-xs text-[var(--color-text-muted)]">
-                      Data koordinat lokasi saat absensi hanya ditampilkan di halaman Log ini untuk menjaga kerapian tabel Dasbor dan Penugasan.
-                    </p>
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--color-border)]">
+                  <h2 className="text-base font-semibold text-[var(--color-text)]">
+                    Log Absensi &amp; Lokasi
+                  </h2>
+                  <div className="flex items-center gap-2 w-full sm:w-auto">
+                    <div className="relative flex-1 sm:w-64">
+                      <Search
+                        className="w-3.5 h-3.5 text-[var(--color-text-subtle)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="search"
+                        value={logSearch}
+                        onChange={(e) => setLogSearch(e.target.value)}
+                        placeholder="Cari nama, tanggal, atau status..."
+                        aria-label="Cari log absensi"
+                        className="w-full h-9 pl-8 pr-3 text-xs rounded-[var(--radius-sm)] border border-[var(--color-border-strong)]/40 bg-[var(--color-bg)] text-[var(--color-text)] placeholder:text-[var(--color-text-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
+                      />
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      loading={loadingLogs}
+                      loadingLabel="Memuat..."
+                      onClick={() => void loadAttendanceLogs(logPage)}
+                    >
+                      <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      Muat Ulang
+                    </Button>
                   </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={loadingLogs}
-                    onClick={() => void loadAttendanceLogs(logPage)}
-                  >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 shrink-0 ${loadingLogs ? 'animate-spin' : ''}`}
-                      aria-hidden="true"
-                    />
-                    Muat Ulang
-                  </Button>
                 </div>
 
                 {loadingLogs && logRows.length === 0 ? (
@@ -1078,76 +1093,135 @@ export function AslabSettingsPage({
                             <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Tanggal</th>
                             <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Metode</th>
                             <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Masuk</th>
-                            <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Pulang</th>
                             <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Status</th>
-                            <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Lokasi</th>
+                            <th className="py-2.5 px-4 font-semibold whitespace-nowrap text-right">Lokasi</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[var(--color-border)] bg-[var(--color-bg)]">
-                          {logRows.map((row) => (
-                            <tr
-                              key={row.id}
-                              className="hover:bg-[var(--color-surface-muted)]/60 transition-colors"
-                            >
-                              <td className="py-3 px-4 font-medium text-[var(--color-text)] whitespace-nowrap">
-                                <span>{row.memberName}</span>
-                                <span className="ml-2 font-mono text-[11px] text-[var(--color-text-subtle)]">
-                                  {row.memberCode}
-                                </span>
-                              </td>
-                              <td className="py-3 px-4 text-xs text-[var(--color-text-muted)] whitespace-nowrap">
-                                {row.dayDateLabel}
-                              </td>
-                              <td className="py-3 px-4 text-xs text-[var(--color-text-muted)] whitespace-nowrap">
-                                {formatLogSource(row.source)}
-                              </td>
-                              <td className="py-3 px-4 font-mono text-xs tabular-nums whitespace-nowrap">
-                                {row.checkInTime}
-                              </td>
-                              <td className="py-3 px-4 font-mono text-xs tabular-nums whitespace-nowrap">
-                                {row.checkOutTime}
-                              </td>
-                              <td className="py-3 px-4 whitespace-nowrap">
-                                {row.status === 'on_time' ? (
-                                  <Badge variant="success" label="Tepat waktu" />
-                                ) : (
-                                  <Badge variant="warning" label="Terlambat" />
-                                )}
-                              </td>
-                              <td className="py-3 px-4 whitespace-nowrap">
-                                {renderLogLocation(row)}
+                        <tbody
+                          ref={logTbodyRef}
+                          className="divide-y divide-[var(--color-border)] bg-[var(--color-bg)]"
+                        >
+                          {displayedLogRows.length === 0 ? (
+                            <tr>
+                              <td
+                                colSpan={6}
+                                className="py-8 px-4 text-center text-xs text-[var(--color-text-muted)] bg-[var(--color-bg)]"
+                              >
+                                Tidak ada data log yang cocok dengan pencarian.
                               </td>
                             </tr>
-                          ))}
+                          ) : (
+                            displayedLogRows.map((row) => (
+                              <tr
+                                key={row.id}
+                                data-row-key={row.id}
+                                className="group relative will-change-transform"
+                              >
+                                <td className="py-3 px-4 bg-[var(--color-bg)] group-hover:bg-[var(--color-surface-muted)]/60 transition-colors font-medium text-[var(--color-text)] whitespace-nowrap">
+                                  <span>{row.memberName}</span>
+                                  <span className="ml-2 font-mono text-[11px] text-[var(--color-text-subtle)]">
+                                    {row.memberCode}
+                                  </span>
+                                </td>
+                                <td className="py-3 px-4 bg-[var(--color-bg)] group-hover:bg-[var(--color-surface-muted)]/60 transition-colors text-xs text-[var(--color-text-muted)] whitespace-nowrap">
+                                  {row.dayDateLabel}
+                                </td>
+                                <td className="py-3 px-4 bg-[var(--color-bg)] group-hover:bg-[var(--color-surface-muted)]/60 transition-colors text-xs text-[var(--color-text-muted)] whitespace-nowrap">
+                                  {formatLogSource(row.source)}
+                                </td>
+                                <td className="py-3 px-4 bg-[var(--color-bg)] group-hover:bg-[var(--color-surface-muted)]/60 transition-colors font-mono text-xs tabular-nums whitespace-nowrap">
+                                  {row.checkInTime}
+                                </td>
+                                <td className="py-3 px-4 bg-[var(--color-bg)] group-hover:bg-[var(--color-surface-muted)]/60 transition-colors whitespace-nowrap">
+                                  {row.status === 'on_time' ? (
+                                    <Badge variant="success" label="Tepat waktu" />
+                                  ) : (
+                                    <Badge variant="warning" label="Terlambat" />
+                                  )}
+                                </td>
+                                <td className="py-3 px-4 bg-[var(--color-bg)] group-hover:bg-[var(--color-surface-muted)]/60 transition-colors whitespace-nowrap text-right">
+                                  {hasValidLocation(row) ? (
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={() => setSelectedLocationRow(row)}
+                                    >
+                                      <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                      Lihat detail lokasi
+                                    </Button>
+                                  ) : (
+                                    <span className="text-xs text-[var(--color-text-subtle)]">
+                                      Tidak tercatat
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))
+                          )}
                         </tbody>
                       </table>
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--color-text-muted)]">
                       <span>
-                        Total <strong className="font-mono text-[var(--color-text)]">{logTotal}</strong> catatan · Halaman{' '}
+                        Menampilkan <strong className="font-mono text-[var(--color-text)]">{filteredLogRows.length}</strong> dari{' '}
+                        <strong className="font-mono text-[var(--color-text)]">{logTotal}</strong> catatan · Halaman{' '}
                         <strong className="font-mono text-[var(--color-text)]">{logPage}</strong> / {totalLogPages}
                       </span>
-                      <div className="inline-flex items-center gap-1.5">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={logPage <= 1 || loadingLogs}
-                          onClick={() => setLogPage((p) => Math.max(1, p - 1))}
+                      {totalLogPages > 1 && (
+                        <div className="inline-flex items-center gap-1.5">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={logPage <= 1 || loadingLogs}
+                            onClick={() => setLogPage((p) => Math.max(1, p - 1))}
+                          >
+                            <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            Sebelumnya
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={logPage >= totalLogPages || loadingLogs}
+                            onClick={() => setLogPage((p) => Math.min(totalLogPages, p + 1))}
+                          >
+                            Berikutnya
+                            <ChevronRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {atControlLogs.length > 0 && (
+                  <div className="pt-4 border-t border-[var(--color-border)] space-y-2.5">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+                      Riwayat Pemegang Kendali Admin (AT)
+                    </h3>
+                    <div className="rounded-[var(--radius-md)] border border-[var(--color-border)] divide-y divide-[var(--color-border)] bg-[var(--color-bg)]">
+                      {atControlLogs.slice(0, 10).map((entry) => (
+                        <div
+                          key={entry.id}
+                          className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
                         >
-                          <ChevronLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                          Sebelumnya
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={logPage >= totalLogPages || loadingLogs}
-                          onClick={() => setLogPage((p) => Math.min(totalLogPages, p + 1))}
-                        >
-                          Berikutnya
-                          <ChevronRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        </Button>
-                      </div>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-medium text-[var(--color-text)] truncate">
+                              {entry.target}
+                            </span>
+                            {entry.action === 'ADMIN_COMPENSATION_MODE' ? (
+                              <Badge variant="warning" label="Kompensasi · AT belum hadir" />
+                            ) : entry.action === 'ADMIN_AT_RECLAIMED_CONTROL' ? (
+                              <Badge variant="success" label="AT scan QR · ambil kendali" />
+                            ) : !entry.scheduled ? (
+                              <Badge variant="warning" label="Tanpa absen" />
+                            ) : null}
+                          </div>
+                          <span className="font-mono text-[11px] text-[var(--color-text-subtle)] shrink-0">
+                            {new Date(entry.createdAt).toLocaleString('id-ID')}
+                          </span>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 )}
@@ -1298,6 +1372,86 @@ export function AslabSettingsPage({
             required
           />
         </form>
+      </Modal>
+
+      {/* Location Detail Modal */}
+      <Modal
+        open={selectedLocationRow !== null}
+        variant="info"
+        mode="dialog"
+        onClose={() => setSelectedLocationRow(null)}
+        title="Detail Lokasi Absensi"
+        description={
+          selectedLocationRow
+            ? `${selectedLocationRow.memberName} (${selectedLocationRow.memberCode}) · ${selectedLocationRow.dayDateLabel}`
+            : undefined
+        }
+        footer={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setSelectedLocationRow(null)}>
+              Tutup
+            </Button>
+            {selectedLocationRow && hasValidLocation(selectedLocationRow) && (
+              <a
+                href={`https://www.google.com/maps?q=${encodeURIComponent(
+                  `${selectedLocationRow.locationLat},${selectedLocationRow.locationLng}`
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="oa-press inline-flex items-center gap-1.5 h-9 px-3.5 rounded-[var(--radius-md)] bg-[var(--color-accent)] text-[var(--color-accent-text)] text-xs font-medium hover:opacity-90 transition-opacity"
+              >
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                Buka di Google Maps
+              </a>
+            )}
+          </>
+        }
+      >
+        {selectedLocationRow && hasValidLocation(selectedLocationRow) && (() => {
+          const lat = Number(selectedLocationRow.locationLat);
+          const lng = Number(selectedLocationRow.locationLng);
+          const delta = 0.004;
+          const osmSrc = `https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(
+            `${lng - delta},${lat - delta},${lng + delta},${lat + delta}`
+          )}&layer=mapnik&marker=${encodeURIComponent(`${lat},${lng}`)}`;
+          return (
+            <div className="space-y-4 text-left">
+              <div className="flex items-start gap-3 p-3.5 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)]/70">
+                <div className="w-9 h-9 rounded-full bg-[var(--color-accent)]/12 border border-[var(--color-accent)]/30 flex items-center justify-center text-[var(--color-accent)] shrink-0">
+                  <MapPin className="w-4 h-4" aria-hidden="true" />
+                </div>
+                <div className="space-y-0.5 text-xs min-w-0">
+                  <p className="font-mono font-semibold text-[var(--color-text)]">
+                    {lat.toFixed(6)}, {lng.toFixed(6)}
+                  </p>
+                  <p className="text-[var(--color-text-muted)]">
+                    Jam masuk: <strong className="font-mono text-[var(--color-text)]">{selectedLocationRow.checkInTime}</strong>
+                    {typeof selectedLocationRow.locationAccuracy === 'number' &&
+                      Number.isFinite(selectedLocationRow.locationAccuracy) && (
+                        <>
+                          {' '}· Akurasi <strong className="font-mono text-[var(--color-text)]">±{Math.round(selectedLocationRow.locationAccuracy)} m</strong>
+                        </>
+                      )}
+                  </p>
+                  {selectedLocationRow.locationCapturedAt && (
+                    <p className="text-[11px] text-[var(--color-text-subtle)]">
+                      Terekam: {new Date(selectedLocationRow.locationCapturedAt).toLocaleString('id-ID')}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="overflow-hidden rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-muted)] aspect-[16/10]">
+                <iframe
+                  title={`Peta lokasi absensi ${selectedLocationRow.memberName}`}
+                  src={osmSrc}
+                  className="w-full h-full border-0"
+                  loading="lazy"
+                />
+              </div>
+            </div>
+          );
+        })()}
       </Modal>
     </div>
   );

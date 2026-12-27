@@ -317,6 +317,7 @@ export function AssistantsListTab({
                         title: 'Data dikembalikan',
                         message: `${deletedName} berhasil dipulihkan kembali.`,
                       });
+                      await loadData();
                       onChanged?.();
                     } catch (undoErr) {
                       pushToast({

@@ -285,13 +285,13 @@ function DashboardDocView() {
   );
 }
 
-/** 3. Layar Kiosk Tab — Flex side-by-side QR Code + curved dashed arrow + speaking Storyset character + 3 notes below */
+/** 3. Layar QR Tab — Flex side-by-side QR Code + curved dashed arrow + speaking Storyset character + 3 notes below */
 function KioskDocView() {
   return (
     <div className="space-y-8 max-w-4xl">
       <div className="space-y-1.5">
         <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-accent)]">
-          Layar Kiosk
+          Layar QR
         </p>
         <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--color-text)]">
           QR Code Absensi Asisten
@@ -352,7 +352,7 @@ function KioskDocView() {
           <li className="flex items-start gap-3">
             <span className="mt-2 w-1.5 h-1.5 rounded-full bg-[var(--color-accent)] shrink-0" />
             <span>
-              Mode Layar Kiosk juga bisa ditampilkan dalam Layar Penuh atau Split Pane di sisi kanan dashboard.
+              Mode Layar QR juga bisa ditampilkan dalam Layar Penuh atau Split Pane di sisi kanan dashboard.
             </span>
           </li>
         </ul>
@@ -624,9 +624,10 @@ export function AdminTourOverlay({
     skipIntro || initialSection ? 'docs' : 'intro'
   );
   const [activeSection, setActiveSection] = useState<DocSectionId>(initialSection ?? 'video');
-  const [expandedGroup, setExpandedGroup] = useState<Record<ParentGroupId, boolean>>({
-    assign: Boolean(initialSection?.startsWith('assign-')),
-    settings: Boolean(initialSection?.startsWith('settings-')),
+  const [openGroup, setOpenGroup] = useState<ParentGroupId | null>(() => {
+    if (initialSection?.startsWith('assign-')) return 'assign';
+    if (initialSection?.startsWith('settings-')) return 'settings';
+    return null;
   });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
@@ -677,10 +678,13 @@ export function AdminTourOverlay({
     const targetSection: DocSectionId = initialSection ?? 'video';
     setPhase(skipIntroRef.current || initialSection ? 'docs' : 'intro');
     setActiveSection(targetSection);
-    setExpandedGroup({
-      assign: targetSection.startsWith('assign-'),
-      settings: targetSection.startsWith('settings-'),
-    });
+    setOpenGroup(
+      targetSection.startsWith('assign-')
+        ? 'assign'
+        : targetSection.startsWith('settings-')
+          ? 'settings'
+          : null
+    );
     setMobileNavOpen(false);
     setAutoplayBlocked(false);
   }, [open, initialSection]);
@@ -723,7 +727,7 @@ export function AdminTourOverlay({
   }, [activeSection]);
 
   const toggleGroup = useCallback((group: ParentGroupId) => {
-    setExpandedGroup((prev) => ({ ...prev, [group]: !prev[group] }));
+    setOpenGroup((prev) => (prev === group ? null : group));
   }, []);
 
   if (!open) return null;
@@ -736,7 +740,7 @@ export function AdminTourOverlay({
       {[
         { id: 'video' as const, label: '1. Video' },
         { id: 'dashboard' as const, label: '2. Dasbor' },
-        { id: 'kiosk' as const, label: '3. Layar Kios' },
+        { id: 'kiosk' as const, label: '3. Layar QR' },
         { id: 'daftar' as const, label: '4. Daftar Asisten' },
       ].map((item) => {
         const active = activeSection === item.id;
@@ -760,7 +764,7 @@ export function AdminTourOverlay({
       <div className="pt-1">
         <button
           type="button"
-          aria-expanded={expandedGroup.assign}
+          aria-expanded={openGroup === 'assign'}
           onClick={() => toggleGroup('assign')}
           className={`oa-press w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl transition-colors cursor-pointer ${
             isAssignChildActive
@@ -771,12 +775,12 @@ export function AdminTourOverlay({
           <span>5. Penugasan</span>
           <ChevronDown
             className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
-              expandedGroup.assign ? 'rotate-180' : ''
+              openGroup === 'assign' ? 'rotate-180' : ''
             }`}
             aria-hidden="true"
           />
         </button>
-        {expandedGroup.assign && (
+        {openGroup === 'assign' && (
           <div className="oa-tour-fade-in mt-1 ml-3 pl-3 border-l border-[var(--color-border)] space-y-0.5">
             {ASSIGN_CHILDREN.map((child) => {
               const active = activeSection === child.id;
@@ -803,7 +807,7 @@ export function AdminTourOverlay({
       <div className="pt-1">
         <button
           type="button"
-          aria-expanded={expandedGroup.settings}
+          aria-expanded={openGroup === 'settings'}
           onClick={() => toggleGroup('settings')}
           className={`oa-press w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl transition-colors cursor-pointer ${
             isSettingsChildActive
@@ -814,12 +818,12 @@ export function AdminTourOverlay({
           <span>6. Pengaturan</span>
           <ChevronDown
             className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
-              expandedGroup.settings ? 'rotate-180' : ''
+              openGroup === 'settings' ? 'rotate-180' : ''
             }`}
             aria-hidden="true"
           />
         </button>
-        {expandedGroup.settings && (
+        {openGroup === 'settings' && (
           <div className="oa-tour-fade-in mt-1 ml-3 pl-3 border-l border-[var(--color-border)] space-y-0.5">
             {SETTINGS_CHILDREN.map((child) => {
               const active = activeSection === child.id;
@@ -901,8 +905,8 @@ export function AdminTourOverlay({
         /* PHASE 2: FULL-SCREEN DOCUMENTATION SHELL WITH FADE-IN SIDEBAR */
         <div className="oa-tour-fade-in flex-1 flex flex-col md:flex-row min-h-0 bg-[var(--color-bg)] text-[var(--color-text)]">
           {/* Desktop Fade-in Sidebar */}
-          <aside className="hidden md:flex md:w-72 shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-surface)] p-5 overflow-y-auto">
-            <div className="pb-5 mb-4 border-b border-[var(--color-border)] flex items-center justify-between gap-2">
+          <aside className="hidden md:flex md:w-72 shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-surface)] p-5 h-full min-h-0">
+            <div className="shrink-0 pb-5 mb-4 border-b border-[var(--color-border)] flex items-center justify-between gap-2">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wider text-[var(--color-accent)]">
                   Dokumentasi
@@ -913,9 +917,9 @@ export function AdminTourOverlay({
               </div>
             </div>
 
-            <div className="flex-1 min-h-0">{renderNavContent()}</div>
+            <div className="flex-1 min-h-0 overflow-y-auto pr-1">{renderNavContent()}</div>
 
-            <div className="pt-5 mt-5 border-t border-[var(--color-border)]">
+            <div className="shrink-0 pt-5 mt-5 border-t border-[var(--color-border)]">
               <button
                 type="button"
                 onClick={() => triggerClose('finish')}
@@ -945,7 +949,7 @@ export function AdminTourOverlay({
                     <X className="w-4 h-4" aria-hidden="true" />
                   </button>
                 </div>
-                <div className="flex-1">{renderNavContent()}</div>
+                <div className="flex-1 min-h-0 overflow-y-auto pr-1">{renderNavContent()}</div>
               </aside>
             </div>
           )}

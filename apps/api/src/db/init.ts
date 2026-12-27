@@ -7,6 +7,7 @@ import { runAdminDeviceLockMigrations } from './migrations/005_admin_device_lock
 import { runAslabScheduleAndPushMigrations } from './migrations/006_aslab_schedules_and_push.js';
 import { runAslabScheduleRolesMigrations } from './migrations/007_aslab_schedule_roles.js';
 import { runAttendanceLocationMigrations } from './migrations/008_attendance_location.js';
+import { runUndoSnapshotsMigrations } from './migrations/009_undo_snapshots.js';
 
 const MIGRATION_STEPS: Array<{ version: string; run: () => Promise<void> }> = [
   { version: '001_initial_schema', run: runMigrations },
@@ -17,6 +18,7 @@ const MIGRATION_STEPS: Array<{ version: string; run: () => Promise<void> }> = [
   { version: '006_aslab_schedules_and_push', run: runAslabScheduleAndPushMigrations },
   { version: '007_aslab_schedule_roles', run: runAslabScheduleRolesMigrations },
   { version: '008_attendance_location', run: runAttendanceLocationMigrations },
+  { version: '009_undo_snapshots', run: runUndoSnapshotsMigrations },
 ];
 
 let initPromise: Promise<void> | null = null;

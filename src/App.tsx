@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   CalendarClock,
   CalendarRange,
+  Check,
   CheckCircle2,
   ChevronDown,
   ClipboardCheck,
@@ -17,6 +19,7 @@ import {
   Moon,
   Palette,
   Save,
+  Search,
   Settings,
   Sun,
   UserCheck,
@@ -97,6 +100,15 @@ import {
   syncAdminWebPushSubscription,
 } from './utils/webPush';
 
+interface AtCandidate {
+  memberId: number;
+  name: string;
+  code: string;
+  isScheduledToday: boolean;
+  shiftNumbersToday: number[];
+  isActive: boolean;
+}
+
 interface AdminSelfAttendanceStatus {
   adminUsername: string;
   activeHolderName: string | null;
@@ -110,6 +122,13 @@ interface AdminSelfAttendanceStatus {
   status: 'on_time' | 'late' | null;
   shift5EndTime?: string;
   isShift5Ended?: boolean;
+  attendanceRecorded?: boolean;
+  isPastLateThreshold?: boolean;
+  atLateDeadlineLabel?: string;
+  isCompensationMode?: boolean;
+  atSelfScannedToday?: boolean;
+  compensationActivated?: boolean;
+  atCandidates?: AtCandidate[];
 }
 
 interface BootstrapResponse {
@@ -161,7 +180,7 @@ const ASLAB_MENU_GROUPS: Array<{ title: string; ids: AdminPageId[] }> = [
 
 const ASLAB_SIDEBAR_ITEMS: SidebarItemConfig[] = [
   { id: 'dashboard', label: 'Dasbor', visible: true },
-  { id: 'kiosk', label: 'Layar Kios', visible: true },
+  { id: 'kiosk', label: 'Layar QR', visible: true },
   { id: 'assign', label: 'Penugasan', visible: true },
   { id: 'settings', label: 'Pengaturan', visible: true },
 ];
@@ -285,6 +304,7 @@ function AppShell() {
     return initial;
   });
   const [modeOnboardingDone, setModeOnboardingDone] = useState(false);
+  const [reopenedModePicker, setReopenedModePicker] = useState(false);
   const userPickedModeRef = useRef(false);
   const [activePage, setActivePage] = useState<AdminPageId>('dashboard');
   const [requestedArchiveDate, setRequestedArchiveDate] = useState<string | undefined>(undefined);
@@ -306,6 +326,13 @@ function AppShell() {
   const [atBannerPhase, setAtBannerPhase] = useState<'idle' | 'late' | 'present' | 'dismissed'>('idle');
   const [atModalOpen, setAtModalOpen] = useState(false);
   const [atHolderInput, setAtHolderInput] = useState('');
+  const [atSelectedCandidate, setAtSelectedCandidate] = useState<AtCandidate | null>(null);
+  const [atSearchQuery, setAtSearchQuery] = useState('');
+  const [atDropdownOpen, setAtDropdownOpen] = useState(false);
+  const [atConfirmUnscheduled, setAtConfirmUnscheduled] = useState<{
+    holderName: string;
+    memberId: number | null;
+  } | null>(null);
   const [atModalError, setAtModalError] = useState<string | null>(null);
   const [atSubmitting, setAtSubmitting] = useState(false);
   const [dashboardRefreshTick, setDashboardRefreshTick] = useState(0);
@@ -581,8 +608,8 @@ function AppShell() {
             return data;
           });
 
-          // If checked in today and AT holder name has not been set yet (before Shift 5 ends), open rename modal automatically
-          if (data.checkedIn && !data.activeHolderName && !data.isShift5Ended) {
+          // If AT holder name has not been set yet today (before Shift 5 ends), open selector modal automatically
+          if (!data.activeHolderName && !data.isShift5Ended) {
             setAtModalOpen(true);
           }
 
@@ -745,13 +772,18 @@ function AppShell() {
     };
   }, [adminUser, pushToast]);
 
-  const handleAtSelfAttendSubmit = useCallback(
-    async (e: FormEvent) => {
-      e.preventDefault();
+  const submitAtHolder = useCallback(
+    async (payload: {
+      holderName: string;
+      memberId: number | null;
+      confirmedUnscheduled?: boolean;
+      compensationMode?: boolean;
+    }) => {
       if (atSubmitting) return;
-      const cleanName = atHolderInput.trim().replace(/\s+/g, ' ');
-      if (cleanName.length < 2) {
-        const msg = 'Masukkan nama pemegang akun AT (minimal 2 karakter).';
+      const isComp = Boolean(payload.compensationMode);
+      const cleanName = payload.holderName.trim().replace(/\s+/g, ' ');
+      if (!isComp && cleanName.length < 2) {
+        const msg = 'Pilih nama asisten AT yang valid.';
         setAtModalError(msg);
         pushToast({ type: 'warning', title: 'Input ditolak', message: msg });
         return;
@@ -762,7 +794,12 @@ function AppShell() {
       try {
         const res = await apiRequest<AdminSelfAttendanceStatus>('/admin/self-attendance/holder', {
           method: 'PUT',
-          body: { holderName: cleanName },
+          body: {
+            holderName: isComp ? cleanName || 'Mode Kompensasi (AT Belum Hadir)' : cleanName,
+            memberId: payload.memberId ?? undefined,
+            confirmedUnscheduled: Boolean(payload.confirmedUnscheduled),
+            compensationMode: isComp,
+          },
         });
 
         setAtStatus(res.data);
@@ -770,14 +807,36 @@ function AppShell() {
         invalidateCache('dashboard_snapshot');
         invalidateCachePrefix('aslab_day:');
         setDashboardRefreshTick((t) => t + 1);
+        setAtConfirmUnscheduled(null);
         setAtModalOpen(false);
         setAtHolderInput('');
-        pushToast({
-          type: 'success',
-          title: 'Nama Asisten Tetap diperbarui',
-          message: `Pemegang akun AT hari ini: ${cleanName}.`,
-        });
+        setAtSelectedCandidate(null);
+        setAtSearchQuery('');
+        setAtDropdownOpen(false);
+
+        if (res.data.compensationActivated || isComp) {
+          setActivePage('kiosk');
+          pushToast({
+            type: 'warning',
+            title: 'Mode Kompensasi Aktif',
+            message:
+              'Layar QR dibuka untuk kompensasi asisten. AT tetap belum hadir sampai scan QR melalui aplikasi asisten.',
+          });
+        } else {
+          pushToast({
+            type: 'success',
+            title: 'Asisten Tetap (AT) dipilih',
+            message:
+              res.data.attendanceRecorded === false
+                ? `${cleanName} dicatat di Log kendali admin tanpa absensi.`
+                : `${cleanName} ditetapkan sebagai AT & ditandai hadir hari ini.`,
+          });
+        }
       } catch (err) {
+        if (err instanceof ApiError && err.code === 'UNSCHEDULED_AT_CONFIRM_REQUIRED') {
+          setAtConfirmUnscheduled({ holderName: cleanName, memberId: payload.memberId });
+          return;
+        }
         const msg = err instanceof ApiError ? err.message : 'Gagal menyimpan nama pemegang AT.';
         setAtModalError(msg);
         pushToast({ type: 'error', title: 'Gagal Menyimpan', message: msg });
@@ -785,7 +844,48 @@ function AppShell() {
         setAtSubmitting(false);
       }
     },
-    [atHolderInput, atSubmitting, pushToast]
+    [atSubmitting, pushToast]
+  );
+
+  const handleAtSelfAttendSubmit = useCallback(
+    async (e: FormEvent) => {
+      e.preventDefault();
+      if (atSubmitting) return;
+      const chosenName = atSelectedCandidate?.name || atHolderInput.trim().replace(/\s+/g, ' ');
+      if (chosenName.length < 2) {
+        const msg = 'Pilih salah satu asisten AT terlebih dahulu.';
+        setAtModalError(msg);
+        pushToast({ type: 'warning', title: 'Pilih Asisten AT', message: msg });
+        return;
+      }
+
+      const mustCompensate = Boolean(
+        atStatus?.isPastLateThreshold && !atStatus?.atSelfScannedToday
+      );
+      if (mustCompensate) {
+        await submitAtHolder({
+          holderName: chosenName,
+          memberId: atSelectedCandidate?.memberId ?? null,
+          compensationMode: true,
+        });
+        return;
+      }
+
+      if (atSelectedCandidate && !atSelectedCandidate.isScheduledToday) {
+        setAtConfirmUnscheduled({
+          holderName: atSelectedCandidate.name,
+          memberId: atSelectedCandidate.memberId,
+        });
+        return;
+      }
+
+      await submitAtHolder({
+        holderName: chosenName,
+        memberId: atSelectedCandidate?.memberId ?? null,
+        confirmedUnscheduled: false,
+      });
+    },
+    [atHolderInput, atSelectedCandidate, atStatus, atSubmitting, pushToast, submitAtHolder]
   );
 
   // Single fast combined bootstrap request on startup
@@ -1004,8 +1104,8 @@ function AppShell() {
     if (!modeOnboardingDone) {
       return renderWithSplash(
         <ModeOnboardingOverlay
-          title={splashTitle}
-          initialMode="aslab"
+          initialMode={aslabMode ? 'aslab' : 'general'}
+          enterFromBottom={reopenedModePicker}
           onPreviewMode={handleOnboardingPreviewMode}
           onConfirm={handleOnboardingConfirm}
         />
@@ -1019,7 +1119,10 @@ function AppShell() {
         showDefaultAdminHint={showDefaultAdminHint}
         portalProfileType={userPortalConfig.profileType}
         aslabMode={aslabMode}
-        onChangeMode={() => setModeOnboardingDone(false)}
+        onChangeMode={() => {
+          setReopenedModePicker(true);
+          setModeOnboardingDone(false);
+        }}
         onSuccess={(admin) => {
           setNeedsSetup(false);
           setAdminUser(admin);
@@ -1084,7 +1187,7 @@ function AppShell() {
       setMobileSidebarOpen(false);
       pushToast({
         type: 'info',
-        title: 'Layar Kiosk sudah terbuka di panel kanan.',
+        title: 'Layar QR sudah terbuka di panel kanan.',
       });
       return;
     }
@@ -1485,6 +1588,34 @@ function AppShell() {
           </div>
         )}
 
+        {/* Compensation Mode Banner while late AT has NOT personally scanned QR yet */}
+        {aslabMode && atStatus?.isCompensationMode && !atStatus?.atSelfScannedToday && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="shrink-0 oa-banner-in border-b bg-[var(--color-warning-bg)] border-[var(--color-warning)]/40 text-[var(--color-text)]"
+          >
+            <div className="w-full max-w-7xl mx-auto px-4 sm:px-8 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-start sm:items-center gap-2 text-xs">
+                <AlertTriangle className="w-4 h-4 shrink-0 text-[var(--color-warning)] mt-0.5 sm:mt-0" aria-hidden="true" />
+                <span>
+                  <strong className="text-[var(--color-warning)]">Mode Kompensasi Asisten Aktif</strong> — AT tetap belum hadir (login dashboard tidak mencatat absen AT). AT wajib scan QR lewat aplikasi asisten untuk tercatat hadir &amp; mengambil alih kendali.
+                </span>
+              </div>
+              {safeActivePage !== 'kiosk' && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setActivePage('kiosk')}
+                >
+                  Buka Layar QR
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Full-width dismissible AT Late Tolerance banner directly below header */}
         {aslabMode && (
           <div className="shrink-0">
@@ -1573,10 +1704,10 @@ function AppShell() {
           </div>
         </div>
 
-        {/* Right 30% Sticky Kiosk Split Pane — styled as a matching rounded card */}
+        {/* Right 30% Sticky Layar QR Split Pane — styled as a matching rounded card */}
         {kioskSplitMode && (
           <aside
-            aria-label="Layar Kiosk Split"
+            aria-label="Layar QR Split"
             className="hidden md:flex md:w-[30%] md:h-screen shrink-0 p-3 pl-1.5 bg-[var(--color-surface)] flex-col min-h-0"
           >
             <div className="flex-1 flex flex-col min-h-0 rounded-[28px] border border-[var(--color-border)]/80 bg-[var(--color-bg)] shadow-[0_2px_20px_rgba(15,23,42,0.06)] overflow-hidden">
@@ -1591,35 +1722,284 @@ function AppShell() {
         )}
       </div>
 
-      {/* Daily AT (Asisten Tetap) Holder Input Modal */}
+      {/* Daily AT (Asisten Tetap) Holder Selection Modal */}
       <Modal
         open={atModalOpen}
         onClose={() => {
-          if (!atSubmitting && atStatus?.activeHolderName) {
+          if (!atSubmitting && (atStatus?.activeHolderName || atStatus?.isCompensationMode)) {
             setAtModalOpen(false);
+            setAtDropdownOpen(false);
             setAtModalError(null);
           }
         }}
-        title="Siapa Asisten Tetap (AT) Hari Ini?"
-        description="Absensi AT hari ini sudah tercatat otomatis saat login pertama. Masukkan nama pemegang akun AT hari ini untuk memperbarui nama profil & riwayat absensi hingga Shift 5 berakhir (17:30)."
+        title={
+          atStatus?.isPastLateThreshold && !atStatus?.atSelfScannedToday
+            ? 'AT Belum Hadir (Melewati Batas)'
+            : 'Siapa Asisten Tetap (AT) Hari Ini?'
+        }
+        description={
+          atStatus?.isPastLateThreshold && !atStatus?.atSelfScannedToday
+            ? `Batas waktu (${atStatus.atLateDeadlineLabel || '07:40'}) sudah terlewati. Login dashboard tidak mencatat AT hadir agar tidak terjadi absen palsu.`
+            : 'Pilih asisten AT pemegang kendali admin hari ini. AT yang terjadwal otomatis ditandai hadir.'
+        }
       >
         <form onSubmit={(e) => void handleAtSelfAttendSubmit(e)} className="space-y-4 text-left">
-          <Input
-            label="Nama Pemegang Akun AT Hari Ini"
-            value={atHolderInput}
-            onChange={(e) => setAtHolderInput(e.target.value)}
-            placeholder="Contoh: Budi Santoso"
-            autoComplete="name"
-            autoFocus
-            error={atModalError || undefined}
-            required
-          />
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--color-border)]">
-            <Button type="submit" size="md" loading={atSubmitting}>
-              Simpan Nama AT
+          {atStatus?.isPastLateThreshold && !atStatus?.atSelfScannedToday && (
+            <div className="rounded-[var(--radius-md)] border border-[var(--color-warning)]/40 bg-[var(--color-warning-bg)] px-3.5 py-3 space-y-1.5 text-xs text-[var(--color-text)]">
+              <p className="font-semibold flex items-center gap-1.5 text-[var(--color-warning)]">
+                <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                Mode Kompensasi Asisten
+              </p>
+              <p className="text-[var(--color-text-muted)] leading-relaxed">
+                Asisten biasa dapat membuka <strong>Layar QR</strong> agar absensi tetap mendapat toleransi. AT tetap berstatus <strong>tidak hadir</strong> sampai AT sendiri login melalui aplikasi asisten lalu <strong>scan QR</strong> untuk tercatat hadir dan mengambil alih kendali.
+              </p>
+            </div>
+          )}
+
+          {(() => {
+            const candidates = atStatus?.atCandidates ?? [];
+            const query = atSearchQuery.trim().toLowerCase();
+            const filtered = query
+              ? candidates.filter((c) => c.name.toLowerCase().includes(query))
+              : candidates;
+            const scheduledList = filtered.filter((c) => c.isScheduledToday);
+            const unscheduledList = filtered.filter((c) => !c.isScheduledToday);
+
+            const renderOption = (c: AtCandidate) => {
+              const selected = atSelectedCandidate?.memberId === c.memberId;
+              return (
+                <button
+                  key={c.memberId}
+                  type="button"
+                  onClick={() => {
+                    setAtSelectedCandidate(c);
+                    setAtHolderInput(c.name);
+                    setAtModalError(null);
+                    setAtDropdownOpen(false);
+                    setAtSearchQuery('');
+                  }}
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 text-left rounded-[var(--radius-sm)] transition-colors cursor-pointer ${
+                    selected
+                      ? 'bg-[var(--color-accent)]/15 text-[var(--color-text)]'
+                      : 'hover:bg-[var(--color-surface-muted)] text-[var(--color-text)]'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium truncate">{c.name}</p>
+                    <p
+                      className={`text-[11px] ${
+                        c.isScheduledToday
+                          ? 'text-[var(--color-success)]'
+                          : 'text-[var(--color-text-subtle)]'
+                      }`}
+                    >
+                      {c.isScheduledToday
+                        ? c.shiftNumbersToday.length > 0
+                          ? `Terjadwal hari ini • Shift ${c.shiftNumbersToday.join(', ')}`
+                          : 'Terjadwal hari ini'
+                        : 'Tidak terjadwal hari ini'}
+                    </p>
+                  </div>
+                  {selected && (
+                    <Check className="w-4 h-4 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
+                  )}
+                </button>
+              );
+            };
+
+            if (candidates.length === 0) {
+              return (
+                <Input
+                  label="Nama Pemegang Akun AT Hari Ini"
+                  value={atHolderInput}
+                  onChange={(e) => {
+                    setAtHolderInput(e.target.value);
+                    setAtSelectedCandidate(null);
+                    setAtModalError(null);
+                  }}
+                  placeholder="Contoh: Budi Santoso"
+                  autoComplete="name"
+                  autoFocus
+                  error={atModalError || undefined}
+                  required
+                />
+              );
+            }
+
+            return (
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-[var(--color-text)]">
+                  Pilih Asisten Tetap (AT)
+                </label>
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setAtDropdownOpen((v) => !v)}
+                    aria-expanded={atDropdownOpen}
+                    className={`w-full h-11 px-3.5 rounded-[var(--radius-md)] border bg-[var(--color-bg)] flex items-center justify-between gap-2 text-left text-sm transition-colors cursor-pointer ${
+                      atModalError
+                        ? 'border-[var(--color-danger)]'
+                        : atDropdownOpen
+                          ? 'border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]/20'
+                          : 'border-[var(--color-border-strong)] hover:border-[var(--color-text-muted)]'
+                    }`}
+                  >
+                    <span
+                      className={
+                        atSelectedCandidate
+                          ? 'text-[var(--color-text)] font-medium truncate'
+                          : 'text-[var(--color-text-subtle)] truncate'
+                      }
+                    >
+                      {atSelectedCandidate
+                        ? atSelectedCandidate.name
+                        : 'Cari & pilih nama asisten AT...'}
+                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 shrink-0 text-[var(--color-text-muted)] transition-transform ${
+                        atDropdownOpen ? 'rotate-180' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  {atDropdownOpen && (
+                    <div className="mt-1.5 rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-[var(--color-bg)] shadow-lg overflow-hidden">
+                      <div className="p-2 border-b border-[var(--color-border)] flex items-center gap-2">
+                        <Search className="w-4 h-4 text-[var(--color-text-subtle)] shrink-0" aria-hidden="true" />
+                        <input
+                          type="text"
+                          value={atSearchQuery}
+                          onChange={(e) => setAtSearchQuery(e.target.value)}
+                          placeholder="Cari nama asisten AT..."
+                          autoFocus
+                          className="w-full bg-transparent text-sm text-[var(--color-text)] placeholder:text-[var(--color-text-subtle)] focus:outline-none"
+                        />
+                        {atSearchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setAtSearchQuery('')}
+                            aria-label="Hapus pencarian"
+                            className="p-0.5 text-[var(--color-text-subtle)] hover:text-[var(--color-text)] cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                      <div className="max-h-56 overflow-y-auto p-1.5 space-y-1">
+                        {scheduledList.length > 0 && (
+                          <div className="space-y-0.5">
+                            <p className="px-3 pt-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-success)]">
+                              Terjadwal Hari Ini
+                            </p>
+                            {scheduledList.map(renderOption)}
+                          </div>
+                        )}
+                        {unscheduledList.length > 0 && (
+                          <div className={`space-y-0.5 ${scheduledList.length > 0 ? 'pt-1.5 border-t border-[var(--color-border)]' : ''}`}>
+                            <p className="px-3 pt-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-subtle)]">
+                              Tidak Terjadwal Hari Ini
+                            </p>
+                            {unscheduledList.map(renderOption)}
+                          </div>
+                        )}
+                        {filtered.length === 0 && (
+                          <p className="px-3 py-4 text-center text-xs text-[var(--color-text-muted)]">
+                            Asisten AT tidak ditemukan.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {atSelectedCandidate && !atSelectedCandidate.isScheduledToday && (
+                  <p className="flex items-start gap-1.5 text-[11px] text-amber-500 pt-1">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>
+                      Tidak ada di jadwal hari ini. Saat disimpan, kamu akan diminta konfirmasi dan absensi tidak tercatat.
+                    </span>
+                  </p>
+                )}
+                {atModalError && (
+                  <p className="text-xs text-[var(--color-danger)]">{atModalError}</p>
+                )}
+              </div>
+            );
+          })()}
+
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[var(--color-border)]">
+            {atStatus?.isPastLateThreshold && !atStatus?.atSelfScannedToday && (
+              <Button
+                type="button"
+                variant="outline"
+                size="md"
+                loading={atSubmitting}
+                loadingLabel="Membuka..."
+                onClick={() =>
+                  void submitAtHolder({
+                    holderName: 'Mode Kompensasi (AT Belum Hadir)',
+                    memberId: null,
+                    compensationMode: true,
+                  })
+                }
+              >
+                Buka Mode Kompensasi (AT Belum Hadir)
+              </Button>
+            )}
+            <Button type="submit" size="md" loading={atSubmitting} loadingLabel="Menyimpan...">
+              {atStatus?.isPastLateThreshold && !atStatus?.atSelfScannedToday
+                ? 'Simpan & Aktifkan Kompensasi'
+                : 'Simpan AT Hari Ini'}
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Confirmation Modal when selecting an AT who is NOT scheduled today */}
+      <Modal
+        open={Boolean(atConfirmUnscheduled)}
+        variant="warning"
+        mode="dialog"
+        onClose={() => {
+          if (!atSubmitting) setAtConfirmUnscheduled(null);
+        }}
+        title={`Yakin ingin memilih ${atConfirmUnscheduled?.holderName ?? ''}?`}
+        description="Padahal asisten ini tidak ada di jadwal hari ini. Jika tetap dipilih, namanya hanya dicatat pada Log kendali admin dan tidak ditandai hadir di absensi."
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={atSubmitting}
+              onClick={() => setAtConfirmUnscheduled(null)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              loading={atSubmitting}
+              loadingLabel="Menyimpan..."
+              onClick={() => {
+                if (!atConfirmUnscheduled) return;
+                void submitAtHolder({
+                  holderName: atConfirmUnscheduled.holderName,
+                  memberId: atConfirmUnscheduled.memberId,
+                  confirmedUnscheduled: true,
+                });
+              }}
+            >
+              Ya, Tetap Pilih
+            </Button>
+          </>
+        }
+      >
+        <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
+          Pastikan memang <strong>{atConfirmUnscheduled?.holderName}</strong> yang menggantikan kendali admin hari ini.
+        </p>
       </Modal>
 
       {/* Mandatory initial admin credential update modal */}
@@ -1638,6 +2018,7 @@ function AppShell() {
             type="submit"
             form="initial-admin-credentials-form"
             loading={savingCreds}
+            loadingLabel="Menyimpan..."
           >
             <Save className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             Simpan &amp; Lanjutkan

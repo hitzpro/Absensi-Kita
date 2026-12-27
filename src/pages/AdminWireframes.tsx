@@ -4464,10 +4464,10 @@ export function KioskWireframe({
               </div>
               <div className="space-y-1">
                 <h2 className="text-base font-bold text-[var(--color-text)]">
-                  Layar Kiosk Nonaktif di Mobile
+                  Layar QR Nonaktif di Mobile
                 </h2>
                 <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
-                  Layar Kiosk hanya tersedia pada perangkat tablet atau desktop agar tampilan RFID, PIN, dan QR dapat digunakan secara optimal.
+                  Layar QR hanya tersedia pada perangkat tablet atau desktop agar tampilan RFID, PIN, dan QR dapat digunakan secara optimal.
                 </p>
               </div>
               <Badge variant="neutral" label="Khusus Desktop / Tablet" />
@@ -4504,7 +4504,7 @@ export function KioskWireframe({
           <div className="shrink-0 h-14 px-5 flex items-center justify-between gap-2 border-b border-[var(--color-border)]/80 bg-[var(--color-bg)] rounded-t-[28px]">
             <span className="text-xs font-semibold text-[var(--color-text)] flex items-center gap-2">
               <Monitor className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
-              Layar Kiosk
+              Layar QR
             </span>
             <div className="flex items-center gap-1.5">
               <button
@@ -4804,6 +4804,7 @@ export function KioskWireframe({
                   variant="ghost"
                   size="sm"
                   loading={qrLoading}
+                  loadingLabel="Memuat..."
                   onClick={() => void fetchQrToken()}
                 >
                   <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />

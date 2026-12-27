@@ -1047,18 +1047,37 @@ export const attendanceRepository = {
       // For regular assistants, evaluate status strictly against their earliest scheduled shift today
       // (unscheduled assistants default to 'on_time'). AT holder keeps the global AT check-in deadline.
       const isAtHolderNote = Boolean(note && note.includes(AT_HOLDER_NOTE_PREFIX));
+      const isCompensationActive =
+        settingsMap['at_control_mode'] === 'compensation' &&
+        settingsMap['at_control_date'] === nowInfo.isoDate;
+      const pendingAtMemberId = Number(settingsMap['at_control_pending_member_id'] || 0);
+      const isScanningMemberAt =
+        identified.code.toUpperCase() === 'AT' ||
+        (pendingAtMemberId > 0 && pendingAtMemberId === identified.id);
+
+      let effectiveNote = note || null;
+      const shouldGrantAtCompensation =
+        isCompensationActive && !isAtHolderNote && !isScanningMemberAt;
+
+      if (shouldGrantAtCompensation) {
+        const suffix = 'Toleransi AT Terlambat (Kompensasi)';
+        effectiveNote = effectiveNote ? `${effectiveNote} · ${suffix}` : suffix;
+      }
+
       const status: 'on_time' | 'late' = isAtHolderNote
         ? baseStatus
-        : resolveScheduleAwareStatus(
-            {
-              member_id: identified.id,
-              date: nowInfo.isoDate,
-              check_in_at: nowIso,
-              status: baseStatus,
-              note: note || null,
-            },
-            await loadScheduleLateLookup()
-          );
+        : shouldGrantAtCompensation
+          ? 'on_time'
+          : resolveScheduleAwareStatus(
+              {
+                member_id: identified.id,
+                date: nowInfo.isoDate,
+                check_in_at: nowIso,
+                status: baseStatus,
+                note: effectiveNote,
+              },
+              await loadScheduleLateLookup()
+            );
 
       const locLat = location && Number.isFinite(location.lat) ? location.lat : null;
       const locLng = location && Number.isFinite(location.lng) ? location.lng : null;
@@ -1080,7 +1099,7 @@ export const attendanceRepository = {
         nowIso,
         status,
         source,
-        note || null,
+        effectiveNote,
         locLat,
         locLng,
         locAcc,
@@ -1391,11 +1410,23 @@ export const attendanceRepository = {
       };
     }
 
-    // Automatically reset AT holder name once Shift 5 ends (17:30) or when day rolls over
-    if (storedName || storedDate) {
+    // Automatically reset AT holder name & compensation flags once Shift 5 ends (17:30) or when day rolls over
+    const storedControlDate = (settingsMap['at_control_date'] || '').trim();
+    const shouldClearControl = Boolean(
+      (storedControlDate && storedControlDate !== nowInfo.isoDate) || isShift5Ended
+    );
+    if (storedName || storedDate || shouldClearControl) {
       await Promise.all([
         systemRepository.upsertSetting('at_holder_name', ''),
         systemRepository.upsertSetting('at_holder_date', ''),
+        ...(shouldClearControl
+          ? [
+              systemRepository.upsertSetting('at_control_mode', ''),
+              systemRepository.upsertSetting('at_control_date', ''),
+              systemRepository.upsertSetting('at_control_pending_member_id', ''),
+              systemRepository.upsertSetting('at_self_scanned_date', ''),
+            ]
+          : []),
       ]);
     }
 
@@ -1415,6 +1446,83 @@ export const attendanceRepository = {
     };
   },
 
+  async getTodayAtLateDeadline(): Promise<{
+    deadlineMin: number;
+    deadlineLabel: string;
+    isPastLateThreshold: boolean;
+    isHolidayOrClosed: boolean;
+    isShift5Ended: boolean;
+  }> {
+    const nowInfo = getNowInAppTz();
+    const isShift5Ended = nowInfo.minutesSinceMidnight >= AT_SHIFT_5_END_MINUTES;
+    const settingsMap = await systemRepository.getSettingsMap();
+    const isAslabMode = settingsMap['aslab_mode'] !== 'false';
+    const isSunday = nowInfo.weekdayKey === 'sun';
+    let isHolidayOverride = false;
+
+    let startMin = isAslabMode
+      ? (SHIFT_DEFAULT_TIMES[1]?.startMin ?? 7 * 60 + 30)
+      : parseMinutes(settingsMap['work_start_time'] || '08:00', 8 * 60);
+    let lateLimitMinutes = Number(settingsMap['late_tolerance_minutes'] || 15);
+
+    if (isAslabMode) {
+      lateLimitMinutes = 10;
+      const rawAslab = settingsMap['aslab_settings'];
+      if (rawAslab) {
+        try {
+          const parsed = JSON.parse(rawAslab) as {
+            lateLimitMinutes?: unknown;
+            atLateGraceMinutes?: unknown;
+          };
+          const candidate = Number(parsed?.lateLimitMinutes ?? parsed?.atLateGraceMinutes);
+          if (Number.isFinite(candidate) && candidate >= 0 && candidate <= 120) {
+            lateLimitMinutes = Math.floor(candidate);
+          }
+        } catch {
+          // keep default
+        }
+      }
+    }
+
+    const rawSop = settingsMap['schedule_sop_config'];
+    if (rawSop) {
+      try {
+        const parsed = JSON.parse(rawSop) as {
+          schedule?: {
+            workStartTime?: string;
+            lateToleranceMinutes?: number;
+            isHolidayOverride?: boolean;
+          };
+        };
+        if (parsed?.schedule?.isHolidayOverride) isHolidayOverride = true;
+        if (!isAslabMode && parsed?.schedule?.workStartTime) {
+          startMin = parseMinutes(parsed.schedule.workStartTime, startMin);
+        }
+        if (!isAslabMode && typeof parsed?.schedule?.lateToleranceMinutes === 'number') {
+          lateLimitMinutes = parsed.schedule.lateToleranceMinutes;
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    const deadlineMin = startMin + Math.max(0, lateLimitMinutes);
+    const h = Math.floor(deadlineMin / 60) % 24;
+    const m = deadlineMin % 60;
+    const deadlineLabel = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    const isHolidayOrClosed = isSunday || isHolidayOverride;
+    const isPastLateThreshold =
+      !isHolidayOrClosed && !isShift5Ended && nowInfo.minutesSinceMidnight > deadlineMin;
+
+    return {
+      deadlineMin,
+      deadlineLabel,
+      isPastLateThreshold,
+      isHolidayOrClosed,
+      isShift5Ended,
+    };
+  },
+
   async getAdminSelfAttendanceStatus(adminId: number): Promise<{
     adminUsername: string;
     activeHolderName: string | null;
@@ -1428,11 +1536,25 @@ export const attendanceRepository = {
     status: 'on_time' | 'late' | null;
     shift5EndTime: string;
     isShift5Ended: boolean;
+    isPastLateThreshold: boolean;
+    atLateDeadlineLabel: string;
+    isCompensationMode: boolean;
+    atSelfScannedToday: boolean;
   }> {
     const db = getDb();
     const nowInfo = getNowInAppTz();
-    const { activeHolderName, isShift5Ended, adminUsername, member } =
-      await this.syncDailyAtHolderState(adminId);
+    const [{ activeHolderName, isShift5Ended, adminUsername, member }, deadline, settingsMap] =
+      await Promise.all([
+        this.syncDailyAtHolderState(adminId),
+        this.getTodayAtLateDeadline(),
+        systemRepository.getSettingsMap(),
+      ]);
+
+    const atSelfScannedToday = settingsMap['at_self_scanned_date'] === nowInfo.isoDate;
+    const isCompensationMode =
+      !atSelfScannedToday &&
+      settingsMap['at_control_mode'] === 'compensation' &&
+      settingsMap['at_control_date'] === nowInfo.isoDate;
 
     if (!member) {
       return {
@@ -1448,6 +1570,10 @@ export const attendanceRepository = {
         status: null,
         shift5EndTime: '17:30',
         isShift5Ended,
+        isPastLateThreshold: deadline.isPastLateThreshold,
+        atLateDeadlineLabel: deadline.deadlineLabel,
+        isCompensationMode,
+        atSelfScannedToday,
       };
     }
 
@@ -1475,6 +1601,10 @@ export const attendanceRepository = {
       status: att ? (att.status === 'late' ? 'late' : 'on_time') : null,
       shift5EndTime: '17:30',
       isShift5Ended,
+      isPastLateThreshold: deadline.isPastLateThreshold,
+      atLateDeadlineLabel: deadline.deadlineLabel,
+      isCompensationMode,
+      atSelfScannedToday,
     };
   },
 
@@ -1525,8 +1655,10 @@ export const attendanceRepository = {
   },
 
   /**
-   * Automatically records Admin (AT) daily attendance upon first login / active load of a new day
-   * (non-Sunday, before Shift 5 end 17:30). Triggers the targeted AT-late grace window if late.
+   * Checks daily AT login state WITHOUT auto-marking AT as present.
+   * When past the late threshold (and AT has not self-scanned QR yet), activates
+   * compensation mode so regular assistants can open Layar QR and receive tolerance
+   * while the AT remains marked absent until they personally scan QR via the assistant app.
    */
   async ensureAutoAdminSelfAttendance(adminId: number): Promise<{
     autoCheckedIn: boolean;
@@ -1543,19 +1675,18 @@ export const attendanceRepository = {
       status: 'on_time' | 'late' | null;
       shift5EndTime: string;
       isShift5Ended: boolean;
+      isPastLateThreshold: boolean;
+      atLateDeadlineLabel: string;
+      isCompensationMode: boolean;
+      atSelfScannedToday: boolean;
     };
     atLateTriggered: boolean;
   }> {
     const nowInfo = getNowInAppTz();
-    const isShift5Ended = nowInfo.minutesSinceMidnight >= AT_SHIFT_5_END_MINUTES;
-    const dow = (() => {
-      const [y, m, d] = nowInfo.isoDate.split('-').map(Number);
-      return new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).getUTCDay();
-    })();
-    const isSunday = dow === 0;
-
+    const deadline = await this.getTodayAtLateDeadline();
     const current = await this.getAdminSelfAttendanceStatus(adminId);
-    if (current.checkedIn || isShift5Ended || isSunday) {
+
+    if (deadline.isHolidayOrClosed || deadline.isShift5Ended || current.atSelfScannedToday) {
       return {
         autoCheckedIn: false,
         status: current,
@@ -1563,64 +1694,97 @@ export const attendanceRepository = {
       };
     }
 
-    // Check if today is marked holiday override in schedule settings
-    const settingsMap = await systemRepository.getSettingsMap();
-    const isAslabMode = settingsMap['aslab_mode'] !== 'false';
-    if (!isAslabMode) {
-      const rawSop = settingsMap['schedule_sop_config'];
-      if (rawSop) {
-        try {
-          const parsed = JSON.parse(rawSop) as { schedule?: { isHolidayOverride?: boolean } };
-          if (parsed?.schedule?.isHolidayOverride) {
-            return { autoCheckedIn: false, status: current, atLateTriggered: false };
-          }
-        } catch {
-          // ignore
-        }
-      }
-    }
-
-    const { member, adminUsername } = await this.findLinkedMemberForAdmin(adminId, true);
-    if (!member) {
-      return { autoCheckedIn: false, status: current, atLateTriggered: false };
-    }
-    if (!member.isActive) {
-      await this.setMemberActive(member.id, true);
-    }
-
-    const holderLabel = current.activeHolderName || adminUsername;
-    const result = await this.recordAttendanceForMember(
-      {
-        id: member.id,
-        name: holderLabel,
-        code: member.code,
-        isActive: true,
-      },
-      'qr',
-      current.activeHolderName
-        ? `${AT_HOLDER_NOTE_PREFIX}${current.activeHolderName}`
-        : `${AT_HOLDER_NOTE_PREFIX}${adminUsername} (Auto-absen login)`
-    );
-
-    const updatedStatus = await this.getAdminSelfAttendanceStatus(adminId);
-    let atLateTriggered = false;
-
-    if (result.status === 'late') {
-      atLateTriggered = true;
+    if (deadline.isPastLateThreshold) {
+      await Promise.all([
+        systemRepository.upsertSetting('at_control_mode', 'compensation'),
+        systemRepository.upsertSetting('at_control_date', nowInfo.isoDate),
+      ]);
       const { aslabScheduleRepository } = await import('./aslabScheduleRepository.js');
       await aslabScheduleRepository.createOrSyncAtLateEvent({
         date: nowInfo.isoDate,
-        atHolderName: holderLabel,
+        atHolderName: current.activeHolderName || 'AT Belum Hadir',
         checkInMinutes: nowInfo.minutesSinceMidnight,
-        atMemberId: member.id,
+        atMemberId: current.memberId,
       });
+      const updated = await this.getAdminSelfAttendanceStatus(adminId);
+      return {
+        autoCheckedIn: false,
+        status: updated,
+        atLateTriggered: true,
+      };
     }
 
     return {
-      autoCheckedIn: true,
-      status: updatedStatus,
-      atLateTriggered,
+      autoCheckedIn: false,
+      status: current,
+      atLateTriggered: false,
     };
+  },
+
+  /**
+   * Called right after a member successfully scans the dynamic QR code via the assistant app.
+   * If the scanning member is an AT while compensation mode is active (or past the late threshold
+   * before AT has self-scanned), they reclaim admin control and clear compensation mode.
+   */
+  async reclaimAtControlOnQrScan(member: {
+    id: number;
+    name: string;
+    code: string;
+  }): Promise<boolean> {
+    const db = getDb();
+    const nowInfo = getNowInAppTz();
+    const [settingsMap, deadline] = await Promise.all([
+      systemRepository.getSettingsMap(),
+      this.getTodayAtLateDeadline(),
+    ]);
+
+    const isCompensationActive =
+      settingsMap['at_control_mode'] === 'compensation' &&
+      settingsMap['at_control_date'] === nowInfo.isoDate;
+    const pendingAtMemberId = Number(settingsMap['at_control_pending_member_id'] || 0);
+    const alreadySelfScanned = settingsMap['at_self_scanned_date'] === nowInfo.isoDate;
+
+    if (alreadySelfScanned && !isCompensationActive) {
+      return false;
+    }
+
+    // Check whether this scanning member is an AT (by code, pending AT ID, or today's schedule role)
+    let isAtMember =
+      member.code.toUpperCase() === 'AT' ||
+      (pendingAtMemberId > 0 && pendingAtMemberId === member.id);
+
+    if (!isAtMember) {
+      const schedRows = await db.query<{ id: number }>(
+        `SELECT id FROM aslab_schedules
+         WHERE member_id = ? AND day_key = ? AND UPPER(COALESCE(default_role, '')) = 'AT'
+         LIMIT 1`,
+        [member.id, nowInfo.weekdayKey]
+      );
+      if (schedRows.length > 0) isAtMember = true;
+    }
+
+    if (!isAtMember) {
+      return false;
+    }
+
+    if (!isCompensationActive && !deadline.isPastLateThreshold) {
+      // On-time AT self-scan still records that AT personally checked in via QR
+      await systemRepository.upsertSetting('at_self_scanned_date', nowInfo.isoDate);
+      return false;
+    }
+
+    await Promise.all([
+      systemRepository.upsertSetting('at_control_mode', 'active'),
+      systemRepository.upsertSetting('at_control_date', nowInfo.isoDate),
+      systemRepository.upsertSetting('at_control_pending_member_id', ''),
+      systemRepository.upsertSetting('at_self_scanned_date', nowInfo.isoDate),
+      systemRepository.upsertSetting('at_holder_name', member.name),
+      systemRepository.upsertSetting('at_holder_date', nowInfo.isoDate),
+    ]);
+
+    const { aslabScheduleRepository } = await import('./aslabScheduleRepository.js');
+    await aslabScheduleRepository.updateEventHolderName(nowInfo.isoDate, member.name);
+    return true;
   },
 
   /**

@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { getDb } from '../db/connection.js';
 
 export type UndoKind =
   | 'schedule_slot'
@@ -75,11 +76,42 @@ interface StoredUndoEntry {
   expiresAt: number;
 }
 
-const UNDO_TTL_MS = 2 * 60 * 1000; // 2 minutes
-const MAX_ENTRIES = 100;
+const UNDO_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const MAX_ENTRIES = 150;
 const entries = new Map<string, StoredUndoEntry>();
 
-function pruneExpired(): void {
+let tableEnsured = false;
+
+async function ensureUndoTable(): Promise<void> {
+  if (tableEnsured) return;
+  try {
+    const db = getDb();
+    await db.execRaw(
+      db.dialect === 'postgres'
+        ? `CREATE TABLE IF NOT EXISTS undo_snapshots (
+            token VARCHAR(64) PRIMARY KEY,
+            admin_id INTEGER NOT NULL,
+            kind VARCHAR(32) NOT NULL,
+            payload_json TEXT NOT NULL,
+            expires_at BIGINT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          );`
+        : `CREATE TABLE IF NOT EXISTS undo_snapshots (
+            token TEXT PRIMARY KEY,
+            admin_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            expires_at INTEGER NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+          );`
+    );
+    tableEnsured = true;
+  } catch {
+    // non-fatal, fallback to memory map
+  }
+}
+
+function pruneMemoryExpired(): void {
   const now = Date.now();
   for (const [token, entry] of entries.entries()) {
     if (entry.expiresAt <= now) {
@@ -93,26 +125,77 @@ function pruneExpired(): void {
   }
 }
 
-export function saveUndoSnapshot(adminId: number, payload: UndoPayload): string {
-  pruneExpired();
+export async function saveUndoSnapshot(
+  adminId: number,
+  payload: UndoPayload
+): Promise<string> {
+  pruneMemoryExpired();
   const token = crypto.randomBytes(18).toString('base64url');
-  entries.set(token, {
-    token,
-    adminId,
-    payload,
-    expiresAt: Date.now() + UNDO_TTL_MS,
-  });
+  const expiresAt = Date.now() + UNDO_TTL_MS;
+
+  entries.set(token, { token, adminId, payload, expiresAt });
+
+  try {
+    await ensureUndoTable();
+    const db = getDb();
+    await db.execute(
+      `INSERT INTO undo_snapshots (token, admin_id, kind, payload_json, expires_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      [token, adminId, payload.kind, JSON.stringify(payload), expiresAt]
+    );
+    // Clean expired DB rows opportunistically
+    void db
+      .execute('DELETE FROM undo_snapshots WHERE expires_at <= ?', [Date.now()])
+      .catch(() => {});
+  } catch {
+    // in-memory copy already stored
+  }
+
   return token;
 }
 
-export function consumeUndoSnapshot(
+export async function getUndoSnapshot(
   token: string,
   adminId: number
-): UndoPayload | null {
-  pruneExpired();
-  const entry = entries.get(token);
-  if (!entry) return null;
-  if (entry.adminId !== adminId) return null;
+): Promise<UndoPayload | null> {
+  pruneMemoryExpired();
+  const mem = entries.get(token);
+  if (mem && mem.adminId === adminId && mem.expiresAt > Date.now()) {
+    return mem.payload;
+  }
+
+  try {
+    await ensureUndoTable();
+    const db = getDb();
+    const rows = await db.query<{
+      admin_id: number;
+      payload_json: string;
+      expires_at: number | string;
+    }>(
+      'SELECT admin_id, payload_json, expires_at FROM undo_snapshots WHERE token = ? LIMIT 1',
+      [token]
+    );
+    const row = rows[0];
+    if (!row) return null;
+    if (Number(row.admin_id) !== Number(adminId)) return null;
+    if (Number(row.expires_at) <= Date.now()) {
+      await db.execute('DELETE FROM undo_snapshots WHERE token = ?', [token]).catch(() => {});
+      return null;
+    }
+    const parsed = JSON.parse(row.payload_json) as UndoPayload;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteUndoSnapshot(token: string): Promise<void> {
   entries.delete(token);
-  return entry.payload;
+  try {
+    await ensureUndoTable();
+    const db = getDb();
+    await db.execute('DELETE FROM undo_snapshots WHERE token = ?', [token]);
+  } catch {
+    // ignore cleanup failure
+  }
 }

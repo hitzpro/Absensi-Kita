@@ -1,5 +1,5 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
-import { Check } from 'lucide-react';
+import { Check, Loader2 } from 'lucide-react';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'outline' | 'danger' | 'ghost';
 export type ButtonSize = 'sm' | 'md' | 'lg';
@@ -8,8 +8,10 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
   loading?: boolean;
-  /** Optional custom text shown briefly during optimistic submit state. Defaults to "Berhasil". */
+  /** Optional custom text shown while loading. Defaults to "Memproses...". */
   loadingLabel?: string;
+  /** Opt-in optimistic green checkmark state while pending (off by default for honest UX). */
+  optimistic?: boolean;
   children: ReactNode;
 }
 
@@ -36,18 +38,22 @@ export function Button({
   variant = 'primary',
   size = 'md',
   loading = false,
-  loadingLabel = 'Berhasil',
+  loadingLabel,
+  optimistic = false,
   disabled,
   className = '',
   children,
   type = 'button',
   ...rest
 }: ButtonProps) {
-  const optimisticClass = loading
-    ? variant === 'danger'
-      ? '!opacity-95'
-      : '!bg-[var(--color-success)] !border-[var(--color-success)] !text-white !opacity-95'
-    : '';
+  const optimisticClass =
+    loading && optimistic
+      ? variant === 'danger'
+        ? '!opacity-95'
+        : '!bg-[var(--color-success)] !border-[var(--color-success)] !text-white !opacity-95'
+      : '';
+
+  const resolvedLabel = loadingLabel ?? (optimistic ? 'Berhasil' : 'Memproses...');
 
   return (
     <button
@@ -58,10 +64,17 @@ export function Button({
       {...rest}
     >
       {loading ? (
-        <span className="oa-check-pop inline-flex items-center gap-1.5">
-          <Check className="w-3.5 h-3.5 shrink-0 stroke-[2.75]" aria-hidden="true" />
-          <span>{loadingLabel}</span>
-        </span>
+        optimistic ? (
+          <span className="oa-check-pop inline-flex items-center gap-1.5">
+            <Check className="w-3.5 h-3.5 shrink-0 stroke-[2.75]" aria-hidden="true" />
+            <span>{resolvedLabel}</span>
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1.5">
+            <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" aria-hidden="true" />
+            {resolvedLabel ? <span>{resolvedLabel}</span> : null}
+          </span>
+        )
       ) : (
         children
       )}
