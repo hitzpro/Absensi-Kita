@@ -40,11 +40,11 @@ export function Table<T>({
   const isBordered = activeStyle === 'bordered';
   const isStriped = activeStyle === 'striped';
 
-  const cellPadding = isCompact ? 'py-2 px-3' : 'py-3 px-4';
+  const cellPadding = isCompact ? 'py-2 px-4' : 'py-4 px-4';
 
   return (
     <div
-      className={`overflow-x-auto rounded-[var(--radius-md)] ${
+      className={`overflow-x-auto rounded-[8px] ${
         isBordered
           ? 'border border-[var(--color-border-strong)] [border-width:var(--border-width)]'
           : 'border border-[var(--color-border)]'

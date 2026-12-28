@@ -109,28 +109,28 @@ export function Modal({
         style={{ transformOrigin: 'center center' }}
         className={`w-full bg-[var(--color-surface)] border shadow-2xl flex flex-col max-h-[90vh] ${meta.border} ${
           isDrawer
-            ? 'sm:max-w-lg rounded-t-2xl sm:rounded-[var(--radius-lg)] p-5 sm:p-6 border-b-0 sm:border-b'
-            : 'max-w-lg rounded-[var(--radius-lg)] p-6'
+            ? 'sm:max-w-lg rounded-t-[24px] sm:rounded-[24px] p-4 sm:p-4 border-b-0 sm:border-b'
+            : 'max-w-lg rounded-[24px] p-4'
         }`}
         onClick={(e) => e.stopPropagation()}
       >
         {isDrawer && (
           <div
             aria-hidden="true"
-            className="sm:hidden w-10 h-1 rounded-full bg-[var(--color-border-strong)]/30 mx-auto mb-3 shrink-0"
+            className="sm:hidden w-10 h-1 rounded-full bg-[var(--color-border-strong)]/30 mx-auto mb-4 shrink-0"
           />
         )}
 
         <div className="flex items-start justify-between gap-4 pb-4 border-b border-[var(--color-border)] shrink-0">
-          <div className="flex items-center gap-3.5 min-w-0 flex-1">
+          <div className="flex items-center gap-4 min-w-0 flex-1">
             {Icon && (
               <div
-                className={`w-11 h-11 rounded-[var(--radius-md)] border flex items-center justify-center shrink-0 ${meta.iconBgClass}`}
+                className={`w-10 h-10 rounded-[8px] border flex items-center justify-center shrink-0 ${meta.iconBgClass}`}
               >
-                <Icon className={`w-6 h-6 shrink-0 ${meta.iconClass}`} aria-hidden="true" />
+                <Icon className={`w-5 h-5 shrink-0 ${meta.iconClass}`} aria-hidden="true" />
               </div>
             )}
-            <div className="flex flex-col min-w-0 flex-1 gap-1 text-left">
+            <div className="flex flex-col min-w-0 flex-1 gap-2 text-left">
               <h3
                 id="modal-title"
                 className="text-base font-semibold text-[var(--color-text)] leading-snug truncate"

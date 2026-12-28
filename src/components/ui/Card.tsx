@@ -41,7 +41,7 @@ export function Card({
   if (activeLayout === 'split' && hasHeader) {
     return (
       <section
-        className={`rounded-[var(--radius-lg)] p-6 transition-colors duration-150 ${surfaceClasses[activeSurface]} ${className}`}
+        className={`rounded-[24px] p-4 sm:p-6 transition-colors duration-150 ${surfaceClasses[activeSurface]} ${className}`}
       >
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-4 space-y-2">
@@ -60,10 +60,10 @@ export function Card({
   if (activeLayout === 'gradient' && hasHeader) {
     return (
       <section
-        className={`overflow-hidden rounded-[var(--radius-lg)] transition-colors duration-150 ${surfaceClasses[activeSurface]} ${className}`}
+        className={`overflow-hidden rounded-[24px] transition-colors duration-150 ${surfaceClasses[activeSurface]} ${className}`}
       >
         <div
-          className="px-6 py-4 border-b border-[var(--color-border)] flex flex-wrap items-start justify-between gap-4"
+          className="px-4 py-4 border-b border-[var(--color-border)] flex flex-wrap items-start justify-between gap-4"
           style={{
             background:
               'linear-gradient(135deg, var(--color-surface-muted) 0%, var(--color-surface-elevated) 100%)',
@@ -72,12 +72,12 @@ export function Card({
           <div className="min-w-0">
             {title && <h2 className="text-base font-semibold tracking-tight">{title}</h2>}
             {description && (
-              <p className="mt-1 text-sm text-[var(--color-text-muted)]">{description}</p>
+              <p className="mt-2 text-sm text-[var(--color-text-muted)]">{description}</p>
             )}
           </div>
           {action && <div className="shrink-0">{action}</div>}
         </div>
-        <div className="p-6">{children}</div>
+        <div className="p-4">{children}</div>
       </section>
     );
   }
@@ -86,20 +86,20 @@ export function Card({
 
   return (
     <section
-      className={`rounded-[var(--radius-lg)] p-6 transition-colors duration-150 ${surfaceClasses[activeSurface]} ${className}`}
+      className={`rounded-[24px] p-4 transition-colors duration-150 ${surfaceClasses[activeSurface]} ${className}`}
     >
       {hasHeader && (
         <div
-          className={`pb-4 mb-5 border-b border-[var(--color-border)] ${
+          className={`pb-4 mb-4 border-b border-[var(--color-border)] ${
             isCentered
-              ? 'flex flex-col items-center text-center gap-3'
-              : 'flex flex-wrap items-start justify-between gap-4'
+              ? 'flex flex-col items-center text-center gap-4'
+              : 'flex flex-wrap items-center justify-between gap-4'
           }`}
         >
           <div className={isCentered ? 'max-w-xl' : 'min-w-0'}>
             {title && <h2 className="text-base font-semibold tracking-tight">{title}</h2>}
             {description && (
-              <p className="mt-1 text-sm text-[var(--color-text-muted)]">{description}</p>
+              <p className="mt-2 text-sm text-[var(--color-text-muted)]">{description}</p>
             )}
           </div>
           {action && <div className="shrink-0">{action}</div>}

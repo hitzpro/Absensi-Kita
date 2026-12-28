@@ -266,6 +266,17 @@ export function distributeLabRows(rowsCount: number, evaluatorCount: number): st
 }
 
 /**
+ * Extracts the backup helper assistant's name from backup notes like
+ * "Dibackup wakhid", "Backup wakhid", or "BU wakhid".
+ */
+export function extractBackupHelperName(note: string | null | undefined): string {
+  return (note || '')
+    .trim()
+    .replace(/^(dibackup|backup|bu)\s+/i, '')
+    .trim();
+}
+
+/**
  * Formats cumulative daily shift assignments ready to copy/paste.
  */
 export function formatAslabCopyText(archive: AslabDailyArchive): string {
@@ -276,7 +287,7 @@ export function formatAslabCopyText(archive: AslabDailyArchive): string {
 
   if (shiftNumbers.length === 0) return '';
 
-  const headerLine = `HARI ${archive.dayLabel.toUpperCase()}`;
+  const headerLine = archive.dayLabel.replace(/^hari\s+/i, '').trim();
   const blocks: string[] = [headerLine];
 
   for (const num of shiftNumbers) {
@@ -293,14 +304,17 @@ export function formatAslabCopyText(archive: AslabDailyArchive): string {
     const lines = [`Shift ${num} :`];
     for (const m of sortedMembers) {
       const roleText = m.role === 'PENILAI' ? m.rowLabel || 'Penilai' : m.role;
-      const noteParts: string[] = [];
-      if (m.note.trim()) {
-        noteParts.push(m.note.trim());
-      } else if (m.isBackup) {
-        noteParts.push('Backup');
+      if (m.isBackup) {
+        const helperName = extractBackupHelperName(m.note);
+        if (helperName) {
+          lines.push(`${helperName} - ${roleText} ( BU ${m.name} )`);
+        } else {
+          lines.push(`${m.name} - ${roleText} ( BU )`);
+        }
+      } else {
+        const suffix = m.note.trim() ? ` (${m.note.trim()})` : '';
+        lines.push(`${m.name} - ${roleText}${suffix}`);
       }
-      const suffix = noteParts.length > 0 ? ` (${noteParts.join(' · ')})` : '';
-      lines.push(`${m.name} - ${roleText}${suffix}`);
     }
     blocks.push(lines.join('\n'));
   }

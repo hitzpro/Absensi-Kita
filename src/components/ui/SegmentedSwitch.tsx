@@ -103,19 +103,19 @@ export function SegmentedSwitch<T extends string>({
     );
   }
 
-  const paddingClass = size === 'xs' ? 'px-2.5 py-1 text-[11px]' : 'px-3.5 py-1.5 text-xs';
+  const paddingClass = size === 'xs' ? 'px-2 py-1 text-[11px]' : 'px-4 py-2 text-xs';
 
   return (
     <div
       ref={containerRef}
       role="tablist"
       aria-label={ariaLabel}
-      className={`relative inline-flex items-center gap-1 p-1 rounded-[var(--radius-md)] bg-[var(--color-surface-muted)] border border-[var(--color-border)] ${className}`}
+      className={`relative inline-flex items-center gap-2 p-1 rounded-[12px] bg-[var(--color-surface-muted)] border border-[var(--color-border)] ${className}`}
     >
       {indicator.ready && (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute top-1 bottom-1 left-0 rounded-[var(--radius-sm)] bg-[var(--color-surface)] border border-[var(--color-border)] shadow-xs"
+          className="pointer-events-none absolute top-1 bottom-1 left-0 rounded-[8px] bg-[var(--color-surface)] border border-[var(--color-border)] shadow-xs"
           style={{
             width: `${indicator.width}px`,
             transform: `translateX(${indicator.left}px)`,
@@ -135,7 +135,7 @@ export function SegmentedSwitch<T extends string>({
             role="tab"
             aria-selected={active}
             onClick={() => onChange(opt.id)}
-            className={`oa-press relative z-10 inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] whitespace-nowrap cursor-pointer transition-colors ${paddingClass} ${
+            className={`oa-press relative z-10 inline-flex items-center gap-2 rounded-[8px] whitespace-nowrap cursor-pointer transition-colors ${paddingClass} ${
               active
                 ? 'text-[var(--color-text)] font-semibold'
                 : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'

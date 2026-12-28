@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Copy,
-  Download,
   RefreshCw,
   RotateCcw,
   Search,
@@ -37,6 +36,7 @@ import {
   ASLAB_ALL_SHIFTS,
   distributeLabRows,
   evaluateShiftLateness,
+  extractBackupHelperName,
   formatAslabCopyText,
   getActiveShiftsForDate,
   getAslabShiftKey,
@@ -174,6 +174,7 @@ export function AslabAssignPage({
   const lastAutoShiftDateRef = useRef<string | null>(null);
   const [attendeeFilter, setAttendeeFilter] = useState<AttendeeFilterMode>('all');
   const [inlineOverrides, setInlineOverrides] = useState<Record<number, InlineOverride>>({});
+  const autoPenilaiIdsRef = useRef<Set<number>>(new Set());
 
   const [pendingCompleteShift, setPendingCompleteShift] = useState<{
     shiftNumber: number;
@@ -290,6 +291,7 @@ export function AslabAssignPage({
   // Reset inline overrides when switching shifts or date
   useEffect(() => {
     setInlineOverrides({});
+    autoPenilaiIdsRef.current.clear();
   }, [selectedShiftNum, dayState?.date]);
 
   const scheduleInfo = useMemo(
@@ -631,15 +633,80 @@ export function AslabAssignPage({
           message: 'Asisten ini sudah menjadi PJL pada shift lain hari ini (maks. 1x per hari).',
         });
       }
-      setInlineOverrides((prev) => ({
-        ...prev,
-        [memberId]: {
-          ...prev[memberId],
-          role,
-        },
-      }));
+
+      setInlineOverrides((prev) => {
+        const eligibleRows = attendeeTableRows.filter((r) => r.hasCheckedIn && !r.isLate);
+        const roleMap = new Map<number, DraftRole>();
+        for (const r of eligibleRows) {
+          roleMap.set(r.memberId, r.role);
+        }
+
+        const previousRole = roleMap.get(memberId) || '';
+        const autoIds = new Set(autoPenilaiIdsRef.current);
+
+        if (role === 'PJ' || role === 'PJL') {
+          const otherUnique: DraftRole = role === 'PJ' ? 'PJL' : 'PJ';
+          const hasOtherUnique = eligibleRows.some(
+            (r) => r.memberId !== memberId && roleMap.get(r.memberId) === otherUnique
+          );
+          // Displace any existing holder of the same unique role
+          for (const r of eligibleRows) {
+            if (r.memberId !== memberId && roleMap.get(r.memberId) === role) {
+              roleMap.set(r.memberId, hasOtherUnique ? 'PENILAI' : '');
+              if (hasOtherUnique) {
+                autoIds.add(r.memberId);
+              } else {
+                autoIds.delete(r.memberId);
+              }
+            }
+          }
+          roleMap.set(memberId, role);
+          autoIds.delete(memberId);
+        } else if (role === '') {
+          roleMap.set(memberId, '');
+          autoIds.delete(memberId);
+          // If clearing PJ or PJL, reset auto-filled Penilai back to '-' so admin can re-assign freely
+          if (previousRole === 'PJ' || previousRole === 'PJL') {
+            for (const id of Array.from(autoIds)) {
+              if (id !== memberId && roleMap.get(id) === 'PENILAI') {
+                roleMap.set(id, '');
+              }
+              autoIds.delete(id);
+            }
+          }
+        } else {
+          roleMap.set(memberId, role);
+          autoIds.delete(memberId);
+        }
+
+        // If BOTH PJ and PJL are now assigned, auto-fill all remaining empty eligible rows as PENILAI
+        const hasPjNow = eligibleRows.some((r) => roleMap.get(r.memberId) === 'PJ');
+        const hasPjlNow = eligibleRows.some((r) => roleMap.get(r.memberId) === 'PJL');
+        if (hasPjNow && hasPjlNow) {
+          for (const r of eligibleRows) {
+            if ((roleMap.get(r.memberId) || '') === '') {
+              roleMap.set(r.memberId, 'PENILAI');
+              autoIds.add(r.memberId);
+            }
+          }
+        }
+
+        autoPenilaiIdsRef.current = autoIds;
+
+        const next: Record<number, InlineOverride> = { ...prev };
+        for (const r of eligibleRows) {
+          const nextRole = roleMap.get(r.memberId) ?? '';
+          if (nextRole !== r.role || r.memberId === memberId) {
+            next[r.memberId] = {
+              ...next[r.memberId],
+              role: nextRole,
+            };
+          }
+        }
+        return next;
+      });
     },
-    [pushToast, usedPjlElsewhereSet]
+    [attendeeTableRows, pushToast, usedPjlElsewhereSet]
   );
 
   // Assistants scheduled in the currently active shift today (excluded from backup picker)
@@ -704,9 +771,7 @@ export function AslabAssignPage({
         return;
       }
       setSettingsRow(row);
-      const existingName = (row.note || '')
-        .replace(/^(dibackup|backup)\s+/i, '')
-        .trim();
+      const existingName = extractBackupHelperName(row.note);
       setSelectedBackupByName(existingName);
       setBackupSearchQuery('');
     },
@@ -737,7 +802,7 @@ export function AslabAssignPage({
       [settingsRow.memberId]: {
         ...prev[settingsRow.memberId],
         isBackup: true,
-        note: `Dibackup ${selectedBackupByName.trim()}`,
+        note: `BU ${selectedBackupByName.trim()}`,
       },
     }));
     setSettingsRow(null);
@@ -827,6 +892,7 @@ export function AslabAssignPage({
         return next;
       });
       setInlineOverrides({});
+      autoPenilaiIdsRef.current.clear();
       invalidateCache('aslab_archives_list');
       setConfirmAssignOpen(false);
       pushToast({
@@ -862,18 +928,6 @@ export function AslabAssignPage({
     } catch {
       pushToast({ type: 'error', title: 'Gagal menyalin ke clipboard' });
     }
-  };
-
-  const handleDownloadJson = (archive: AslabDailyArchive) => {
-    const blob = new Blob([JSON.stringify(archive, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `aslab-assign-${archive.date}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
   };
 
   const handleConfirmCompleteShift = async () => {
@@ -1012,16 +1066,16 @@ export function AslabAssignPage({
             : row.hasCheckedIn
               ? 'Asisten sudah hadir'
               : row.isBackup
-                ? `Ubah backup untuk ${row.name}`
-                : `Pilih backup untuk ${row.name}`;
+                ? `Ganti pembackup ${row.name}`
+                : `Pilih pembackup ${row.name}`;
           return (
-            <div className="inline-flex items-center justify-end gap-1.5">
+            <div className="inline-flex items-center justify-end gap-2">
               <select
                 aria-label={`Peran untuk ${row.name}`}
                 disabled={disableDropdown}
                 value={row.role}
                 onChange={(e) => handleInlineRoleChange(row.memberId, e.target.value as DraftRole)}
-                className={`h-8 px-2 text-xs rounded-[var(--radius-sm)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] ${
+                className={`h-8 px-2 text-xs rounded-[8px] border border-[var(--color-border-strong)] bg-[var(--color-surface)] ${
                   disableDropdown
                     ? 'opacity-45 cursor-not-allowed text-[var(--color-text-muted)]'
                     : row.role
@@ -1043,7 +1097,7 @@ export function AslabAssignPage({
                 onClick={() => openBackupPickerModal(row)}
                 title={backupTitle}
                 aria-label={backupTitle}
-                className={`inline-flex items-center justify-center w-8 h-8 rounded-[var(--radius-sm)] border transition-colors ${
+                className={`inline-flex items-center justify-center w-8 h-8 rounded-[8px] border transition-colors ${
                   !canClickBackup
                     ? 'border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] opacity-35 cursor-not-allowed'
                     : row.isBackup
@@ -1068,10 +1122,10 @@ export function AslabAssignPage({
   );
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {/* Page Title + 2 Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-2">
           <h1 className="text-2xl font-bold tracking-tight">Penugasan Aslab</h1>
           {dayState && !dayState.isToday && (
             <Badge variant="warning" label={`Arsip: ${dayState.date}`} />
@@ -1109,7 +1163,7 @@ export function AslabAssignPage({
 
       {/* TAB 1: ASSIGN (ACTIVE INLINE TABLE) */}
       {activeTab === 'main' && (
-        <div key="tab-main" className="oa-tab-panel space-y-5">
+        <div key="tab-main" className="oa-tab-panel space-y-6">
           {(!isOnline || offlineTimedOut) && !dayState ? (
             <NoInternetState
               onReload={() => {
@@ -1126,9 +1180,9 @@ export function AslabAssignPage({
           ) : (
             <>
               {/* Unified Card: Hari/Tanggal + Segarkan Header + Shift List */}
-              <div className="rounded-[var(--radius-lg)] bg-[var(--color-bg)] border border-[var(--color-border)] overflow-hidden">
+              <div className="rounded-[24px] bg-[var(--color-bg)] border border-[var(--color-border)] overflow-hidden">
                 <div
-                  className={`px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 ${
+                  className={`p-4 flex flex-wrap items-center justify-between gap-4 ${
                     !isHolidayDay ? 'border-b border-[var(--color-border)]' : ''
                   }`}
                 >
@@ -1168,7 +1222,7 @@ export function AslabAssignPage({
                 </div>
 
                 {!isHolidayDay && (
-                  <div data-tour="assign-shifts" className="p-3.5 sm:p-4 flex flex-wrap items-center gap-2">
+                  <div data-tour="assign-shifts" className="p-4 flex flex-wrap items-center gap-2">
                     {scheduleInfo.shifts.map((s) => {
                       const isActive = selectedShiftNum !== null && s.shiftNumber === selectedShiftNum;
                       const savedCount =
@@ -1177,7 +1231,7 @@ export function AslabAssignPage({
                         <div
                           key={s.shiftNumber}
                           aria-current={isActive ? 'true' : undefined}
-                          className={`px-3 py-1.5 rounded-[var(--radius-md)] border text-left select-none transition-colors ${
+                          className={`px-4 py-2 rounded-[8px] border text-left select-none transition-colors ${
                             isActive
                               ? s.isBreak
                                 ? 'bg-[var(--color-warning-soft)] text-[var(--color-warning)] border-[var(--color-warning-border)]'
@@ -1185,7 +1239,7 @@ export function AslabAssignPage({
                               : 'bg-[var(--color-surface)]/70 text-[var(--color-text-muted)] border-[var(--color-border)] opacity-75'
                           }`}
                         >
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-2">
                             <span className="text-xs font-semibold">{s.label}</span>
                             {s.isBreak ? (
                               <span
@@ -1271,7 +1325,7 @@ export function AslabAssignPage({
               <div data-tour="assign-container">
               <Card
                 action={
-                  <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-4">
                     {!currentShiftDef.isBuiltInBreak && (
                       <div className="flex items-center gap-2">
                         <span className="text-xs text-[var(--color-text-muted)] whitespace-nowrap">
@@ -1325,7 +1379,7 @@ export function AslabAssignPage({
                   </div>
                 }
                 title={
-                  <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex flex-wrap items-center gap-4">
                     <span>
                       {isBreakShift
                         ? `${currentShiftDef.label} · ${currentShiftDef.breakLabel || 'Jam Kos'}`
@@ -1392,30 +1446,17 @@ export function AslabAssignPage({
                 <Card
                   title="Hasil Penugasan"
                   action={
-                    <div className="flex items-center gap-2">
-                      {dayState && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => handleDownloadJson(dayState.archive)}
-                          title="Unduh Cadangan JSON"
-                          aria-label="Unduh Cadangan JSON"
-                        >
-                          <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        </Button>
+                    <Button size="sm" onClick={() => void handleCopyOutput()}>
+                      {copied ? (
+                        <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                       )}
-                      <Button size="sm" onClick={() => void handleCopyOutput()}>
-                        {copied ? (
-                          <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        )}
-                        {copied ? 'Disalin' : 'Salin'}
-                      </Button>
-                    </div>
+                      {copied ? 'Disalin' : 'Salin'}
+                    </Button>
                   }
                 >
-                  <pre className="p-4 rounded-[var(--radius-md)] bg-[var(--color-surface)] border border-[var(--color-border)] text-xs font-mono leading-relaxed whitespace-pre-wrap text-[var(--color-text)] select-all overflow-x-auto">
+                  <pre className="p-4 rounded-[8px] bg-[var(--color-surface)] border border-[var(--color-border)] text-xs font-mono leading-relaxed whitespace-pre-wrap text-[var(--color-text)] select-all overflow-x-auto">
                     {cumulativeCopyText}
                   </pre>
                 </Card>
@@ -1429,7 +1470,7 @@ export function AslabAssignPage({
 
       {/* TAB 2: DAFTAR ASISTEN */}
       {activeTab === 'assistants' && (
-        <div key="tab-assistants" className="oa-tab-panel space-y-5">
+        <div key="tab-assistants" className="oa-tab-panel space-y-6">
           {/* Jadwal Jaga Asisten (2 Tab: Tambah Manual / Import Excel + Container Shift 1–5 Hari Ini) */}
           <ScheduleImportCard
             allMembers={dayState?.allMembers || []}
@@ -1511,36 +1552,60 @@ export function AslabAssignPage({
             </label>
           )}
 
-          <div className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)] p-3 space-y-2">
-            <p className="text-xs font-semibold text-[var(--color-text)]">
-              Apakah pembagian berikut sudah benar? ({previewFinalizedMembers.length} orang)
-            </p>
+          <div className="rounded-[8px] border border-[var(--color-border)] bg-[var(--color-bg)] overflow-hidden">
+            <div className="p-4 border-b border-[var(--color-border)]">
+              <p className="text-xs font-semibold text-[var(--color-text)]">
+                Apakah pembagian berikut sudah benar? ({previewFinalizedMembers.length} orang)
+              </p>
+            </div>
             {previewFinalizedMembers.length === 0 ? (
-              <div className="py-3 flex flex-col items-center text-center gap-2">
+              <div className="p-4 flex flex-col items-center text-center gap-2">
                 <StoryIllustration variant="empty" className="w-24" />
                 <p className="text-xs text-[var(--color-text-muted)]">
                   Belum ada asisten yang hadir tepat waktu untuk di-assign.
                 </p>
               </div>
-            ) : (
-              <ul className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                {previewFinalizedMembers.map((m) => (
-                  <li
-                    key={m.memberId}
-                    className="flex items-center justify-between gap-2 text-xs"
-                  >
-                    <span className="font-medium text-[var(--color-text)] truncate">
-                      {m.name}
-                      {m.isBackup ? ` (${m.note || 'Backup'})` : ''}
-                    </span>
-                    <Badge
-                      variant={m.role === 'PJ' ? 'success' : m.role === 'PJL' ? 'warning' : 'neutral'}
-                      label={formatRoleBadge(m.role, m.rowLabel)}
-                    />
-                  </li>
-                ))}
-              </ul>
-            )}
+            ) : (() => {
+              const hasAnyBackup = previewFinalizedMembers.some((m) => m.isBackup);
+              return (
+                <div className="max-h-56 overflow-y-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead className="bg-[var(--color-surface)] border-b border-[var(--color-border)] text-[var(--color-text-muted)]">
+                      <tr>
+                        <th className="py-2 px-4 font-semibold">Nama</th>
+                        {hasAnyBackup && (
+                          <th className="py-2 px-4 font-semibold">Keterangan</th>
+                        )}
+                        <th className="py-2 px-4 font-semibold text-right">Role</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--color-border)]">
+                      {previewFinalizedMembers.map((m) => {
+                        const helperName = m.isBackup ? extractBackupHelperName(m.note) : '';
+                        return (
+                          <tr key={m.memberId}>
+                            <td className="py-2 px-4 font-medium text-[var(--color-text)]">
+                              {m.isBackup && helperName ? helperName : m.name}
+                            </td>
+                            {hasAnyBackup && (
+                              <td className="py-2 px-4 text-[var(--color-text-muted)]">
+                                {m.isBackup ? `BU ${m.name}` : '-'}
+                              </td>
+                            )}
+                            <td className="py-2 px-4 text-right">
+                              <Badge
+                                variant={m.role === 'PJ' ? 'success' : m.role === 'PJL' ? 'warning' : 'neutral'}
+                                label={formatRoleBadge(m.role, m.rowLabel)}
+                              />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
           </div>
         </div>
       </Modal>
@@ -1551,8 +1616,16 @@ export function AslabAssignPage({
         variant="info"
         mode="dialog"
         onClose={() => setSettingsRow(null)}
-        title={`Pilih Backup · ${settingsRow?.name || ''}`}
-        description={`Sertakan asisten pengganti untuk ${settingsRow?.name || 'asisten'} karena tidak hadir pada ${currentShiftDef?.label || 'shift ini'}. Daftar mengecualikan asisten yang terjadwal di ${currentShiftDef?.label || 'shift ini'}.`}
+        title={
+          settingsRow?.isBackup
+            ? `Ganti Pembackup ${settingsRow.name}`
+            : `Pilih Backup ${settingsRow?.name || ''}`
+        }
+        description={
+          settingsRow?.isBackup
+            ? `Ubah asisten pengganti untuk ${settingsRow.name} pada ${currentShiftDef?.label || 'shift ini'}.`
+            : `Sertakan asisten pengganti untuk ${settingsRow?.name || 'asisten'} karena tidak hadir pada ${currentShiftDef?.label || 'shift ini'}. Daftar mengecualikan asisten yang terjadwal di ${currentShiftDef?.label || 'shift ini'}.`
+        }
         footer={
           <div className="flex items-center justify-between gap-2 w-full">
             <div>
@@ -1577,7 +1650,7 @@ export function AslabAssignPage({
                 form="backup-picker-form"
                 disabled={!selectedBackupByName.trim()}
               >
-                Simpan Backup
+                {settingsRow?.isBackup ? 'Simpan Perubahan' : 'Simpan Backup'}
               </Button>
             </div>
           </div>
@@ -1586,13 +1659,13 @@ export function AslabAssignPage({
         <form
           id="backup-picker-form"
           onSubmit={handleSaveBackupPicker}
-          className="space-y-3 text-left"
+          className="space-y-4 text-left"
         >
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <label className="block text-xs font-medium text-[var(--color-text)]">
-              Keterangan / Nama yang Nge-backup
+              {settingsRow?.isBackup ? 'Pilih Pembackup Pengganti' : 'Keterangan / Nama yang Nge-backup'}
             </label>
-            <div className="rounded-[var(--radius-md)] border border-[var(--color-border-strong)] bg-[var(--color-surface)] overflow-hidden">
+            <div className="rounded-[8px] border border-[var(--color-border-strong)] bg-[var(--color-surface)] overflow-hidden">
               <div className="relative p-2 border-b border-[var(--color-border)] bg-[var(--color-bg)]">
                 <Search
                   className="w-3.5 h-3.5 text-[var(--color-text-subtle)] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"

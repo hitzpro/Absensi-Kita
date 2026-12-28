@@ -39,6 +39,29 @@ export function useAnimatedTableRows<T>(rows: T[], getKey: (row: T) => string | 
 
   const incomingSignature = rows.map((r) => String(getKey(r))).join('|');
   const prevIncomingSigRef = useRef<string>(incomingSignature);
+  const overflowTimerRef = useRef<number | null>(null);
+  const lockedWrapperRef = useRef<HTMLElement | null>(null);
+
+  const lockWrapperOverflow = (tbody: HTMLTableSectionElement, durationMs: number) => {
+    const wrapper = tbody.closest('.overflow-x-auto, .overflow-auto, .overflow-y-auto') as HTMLElement | null;
+    if (!wrapper) return;
+    if (overflowTimerRef.current !== null) {
+      window.clearTimeout(overflowTimerRef.current);
+      overflowTimerRef.current = null;
+    }
+    if (lockedWrapperRef.current && lockedWrapperRef.current !== wrapper) {
+      lockedWrapperRef.current.style.overflow = '';
+    }
+    wrapper.style.overflow = 'hidden';
+    lockedWrapperRef.current = wrapper;
+    overflowTimerRef.current = window.setTimeout(() => {
+      if (lockedWrapperRef.current) {
+        lockedWrapperRef.current.style.overflow = '';
+        lockedWrapperRef.current = null;
+      }
+      overflowTimerRef.current = null;
+    }, durationMs);
+  };
 
   // Sync incoming row changes: measure FIRST, exit filtered rows if any, then commit reorder
   useLayoutEffect(() => {
@@ -115,6 +138,7 @@ export function useAnimatedTableRows<T>(rows: T[], getKey: (row: T) => string | 
     };
 
     if (keluarTrs.length > 0 && typeof keluarTrs[0].animate === 'function') {
+      lockWrapperOverflow(tbody, EXIT_DURATION_MS + MOVE_DURATION_MS + 100);
       void Promise.allSettled(
         keluarTrs.map(
           (tr) =>
@@ -172,6 +196,7 @@ export function useAnimatedTableRows<T>(rows: T[], getKey: (row: T) => string | 
       return;
     }
 
+    let maxAnimMs = 0;
     for (const tr of domRows) {
       const key = tr.dataset.rowKey;
       if (!key || typeof tr.animate !== 'function') continue;
@@ -180,6 +205,7 @@ export function useAnimatedTableRows<T>(rows: T[], getKey: (row: T) => string | 
 
       if (!pending.lama.has(key)) {
         // Newly appearing row enters from left fading in
+        maxAnimMs = Math.max(maxAnimMs, ENTER_DURATION_MS);
         tr.animate(
           [
             { opacity: 0, transform: 'translateX(-40px)' },
@@ -199,6 +225,7 @@ export function useAnimatedTableRows<T>(rows: T[], getKey: (row: T) => string | 
       if (Math.abs(deltaY) < 1) continue;
 
       // Exact requested animation: translateY(posisiLama - posisiBaru) -> translateY(0), 1000ms
+      maxAnimMs = Math.max(maxAnimMs, MOVE_DURATION_MS);
       tr.classList.add('moving');
       const anim = tr.animate(
         [
@@ -214,6 +241,10 @@ export function useAnimatedTableRows<T>(rows: T[], getKey: (row: T) => string | 
       anim.finished
         .then(() => tr.classList.remove('moving'))
         .catch(() => tr.classList.remove('moving'));
+    }
+
+    if (maxAnimMs > 0) {
+      lockWrapperOverflow(tbody, maxAnimMs + 80);
     }
 
     lastTopsRef.current = nextTops;
